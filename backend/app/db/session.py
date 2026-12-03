@@ -1,0 +1,49 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from sqlalchemy import Engine, create_engine, event
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.db.base import Base
+import app.db.models  # noqa: F401 - register ORM metadata
+
+
+def _apply_sqlite_pragmas(dbapi_connection, _connection_record) -> None:
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA journal_mode=WAL;")
+        cursor.execute("PRAGMA busy_timeout=5000;")
+        cursor.execute("PRAGMA foreign_keys=ON;")
+        cursor.execute("PRAGMA synchronous=NORMAL;")
+    finally:
+        cursor.close()
+
+
+def create_db_engine(database_url: str) -> Engine:
+    is_sqlite = database_url.startswith("sqlite")
+    connect_args: dict = {}
+    if is_sqlite:
+        connect_args["check_same_thread"] = False
+        if database_url.startswith("sqlite:///"):
+            raw_path = database_url[len("sqlite:///") :]
+            if raw_path and raw_path != ":memory:":
+                Path(raw_path).parent.mkdir(parents=True, exist_ok=True)
+
+    engine = create_engine(
+        database_url,
+        connect_args=connect_args,
+        future=True,
+        pool_pre_ping=True,
+    )
+    if is_sqlite:
+        event.listen(engine, "connect", _apply_sqlite_pragmas)
+    return engine
+
+
+def create_session_factory(engine: Engine) -> sessionmaker[Session]:
+    return sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+
+
+def init_db(engine: Engine) -> None:
+    Base.metadata.create_all(bind=engine)

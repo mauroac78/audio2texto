@@ -1,0 +1,79 @@
+import pytest
+from sqlalchemy import inspect, text
+from sqlalchemy.exc import IntegrityError
+
+from app.db.models import ApiKey, IdempotencyKey, Job, JobLayer, UploadSession
+from app.db.session import create_db_engine, create_session_factory, init_db
+
+
+def test_sqlite_engine_enforces_wal_and_pragmas_and_creates_all_tables(tmp_path):
+    db_file = tmp_path / "test.db"
+    engine = create_db_engine(f"sqlite:///{db_file.as_posix()}")
+    init_db(engine)
+
+    with engine.connect() as conn:
+        assert conn.execute(text("PRAGMA journal_mode")).scalar().lower() == "wal"
+        assert conn.execute(text("PRAGMA foreign_keys")).scalar() == 1
+        assert conn.execute(text("PRAGMA busy_timeout")).scalar() == 5000
+
+    tables = set(inspect(engine).get_table_names())
+    assert {"jobs", "job_layers", "upload_sessions", "api_keys", "idempotency_keys"}.issubset(
+        tables
+    )
+    engine.dispose()
+
+
+def test_job_status_check_constraint_rejects_invalid_status(tmp_path):
+    db_file = tmp_path / "test.db"
+    engine = create_db_engine(f"sqlite:///{db_file.as_posix()}")
+    init_db(engine)
+    Session = create_session_factory(engine)
+
+    with Session() as session:
+        job = Job(
+            id="job-1",
+            status="bogus_status",
+            original_filename="a.wav",
+            file_size_bytes=100,
+            upload_source="direct",
+            options={},
+            reuse_mode="auto",
+        )
+        session.add(job)
+        with pytest.raises(IntegrityError):
+            session.commit()
+    engine.dispose()
+
+
+def test_job_layer_cascades_on_job_delete(tmp_path):
+    db_file = tmp_path / "test.db"
+    engine = create_db_engine(f"sqlite:///{db_file.as_posix()}")
+    init_db(engine)
+    Session = create_session_factory(engine)
+
+    with Session() as session:
+        job = Job(
+            id="job-cascade",
+            status="completed",
+            original_filename="clip.wav",
+            file_size_bytes=512,
+            upload_source="direct",
+            options={},
+            reuse_mode="auto",
+        )
+        session.add(job)
+        session.flush()
+        session.add(
+            JobLayer(
+                job_id="job-cascade",
+                layer="asr",
+                cache_key="abc123",
+                cache_key_components={"model_size": "tiny"},
+            )
+        )
+        session.commit()
+
+        session.delete(job)
+        session.commit()
+        assert session.query(JobLayer).filter_by(job_id="job-cascade").count() == 0
+    engine.dispose()
