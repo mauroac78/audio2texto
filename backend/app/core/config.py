@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     # Paths & database
     data_dir: Path = Field(default=Path("./data"))
     models_dir: Path | None = Field(default=None)
+    web_dist_dir: Path | None = Field(default=None)
     database_url: str | None = Field(default=None)
 
     # Security
@@ -108,6 +109,12 @@ class Settings(BaseSettings):
         if self.models_dir is not None:
             return self.models_dir.resolve()
         return (self.resolved_data_dir / "models").resolve()
+
+    @property
+    def resolved_web_dist_dir(self) -> Path:
+        if self.web_dist_dir is not None:
+            return self.web_dist_dir.resolve()
+        return (Path(__file__).resolve().parents[3] / "web" / "dist").resolve()
 
     @property
     def resolved_database_url(self) -> str:

@@ -3,12 +3,14 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import auth, dedup, health, jobs, uploads
 from app.core.config import Settings, get_settings
-from app.core.errors import register_error_handlers
+from app.core.errors import AppError, register_error_handlers
 from app.core.logging import configure_logging, get_logger
 from app.core.security import bootstrap_api_key_if_empty
 from app.db.session import create_db_engine, create_session_factory, init_db
@@ -86,6 +88,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(dedup.router, prefix="/api/v1")
     app.include_router(uploads.router, prefix="/api/v1")
     app.include_router(jobs.router, prefix="/api/v1")
+
+    @app.middleware("http")
+    async def security_headers_middleware(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; style-src 'self'; "
+            "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; "
+            "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+        )
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "same-origin")
+        return response
+
+    web_dist = cfg.resolved_web_dist_dir
+    index_html = web_dist / "index.html"
+    if index_html.is_file():
+        assets_dir = web_dist / "assets"
+        if assets_dir.is_dir():
+            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="web-assets")
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        def serve_spa(full_path: str) -> FileResponse:
+            if full_path == "api" or full_path.startswith("api/"):
+                raise AppError("NOT_FOUND", "API endpoint not found.", status_code=404)
+            if full_path:
+                candidate = (web_dist / full_path).resolve()
+                if web_dist in candidate.parents and candidate.is_file():
+                    return FileResponse(candidate)
+            return FileResponse(index_html)
+
     return app
 
 
