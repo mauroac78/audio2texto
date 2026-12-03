@@ -1,0 +1,136 @@
+# Normative Model Registry for Audio2text (§3.3, §10)
+# Every downloadable model MUST declare id, category, backend, repo_id, revision,
+# license, commercial_use ("true" | "false" | "conditional"), attribution, and obligations.
+
+models:
+  - id: whisper-tiny
+    alias: tiny
+    category: asr
+    backend: faster-whisper
+    repo_id: Systran/faster-whisper-tiny
+    revision: main
+    license: MIT
+    commercial_use: "true"
+    attribution: "OpenAI Whisper / Systran CTranslate2 conversion"
+    obligations: "Preserve MIT license notice."
+
+  - id: whisper-base
+    alias: base
+    category: asr
+    backend: faster-whisper
+    repo_id: Systran/faster-whisper-base
+    revision: main
+    license: MIT
+    commercial_use: "true"
+    attribution: "OpenAI Whisper / Systran CTranslate2 conversion"
+    obligations: "Preserve MIT license notice."
+
+  - id: whisper-small
+    alias: small
+    category: asr
+    backend: faster-whisper
+    repo_id: Systran/faster-whisper-small
+    revision: main
+    license: MIT
+    commercial_use: "true"
+    attribution: "OpenAI Whisper / Systran CTranslate2 conversion"
+    obligations: "Preserve MIT license notice."
+
+  - id: whisper-medium
+    alias: medium
+    category: asr
+    backend: faster-whisper
+    repo_id: Systran/faster-whisper-medium
+    revision: main
+    license: MIT
+    commercial_use: "true"
+    attribution: "OpenAI Whisper / Systran CTranslate2 conversion"
+    obligations: "Preserve MIT license notice."
+
+  - id: whisper-large-v3
+    alias: large-v3
+    category: asr
+    backend: faster-whisper
+    repo_id: Systran/faster-whisper-large-v3
+    revision: main
+    license: MIT
+    commercial_use: "true"
+    attribution: "OpenAI Whisper / Systran CTranslate2 conversion"
+    obligations: "Preserve MIT license notice."
+
+  - id: whisper-large-v3-turbo
+    alias: large-v3-turbo
+    category: asr
+    backend: faster-whisper
+    repo_id: mobiuslabsgmbh/faster-whisper-large-v3-turbo
+    revision: main
+    license: MIT
+    commercial_use: "true"
+    attribution: "OpenAI Whisper large-v3-turbo / CTranslate2 conversion"
+    obligations: "Preserve MIT license notice."
+
+  - id: pyannote-speaker-diarization-3.1
+    alias: pyannote-3.1
+    category: diarization
+    backend: pyannote
+    repo_id: pyannote/speaker-diarization-3.1
+    revision: main
+    license: MIT (gated HuggingFace terms)
+    commercial_use: "conditional"
+    attribution: "pyannote.audio"
+    obligations: "Verify HuggingFace gated model terms for exact pinned revision before commercial launch."
+
+  - id: argos-opus
+    alias: argos
+    category: translation
+    backend: argos
+    repo_id: argosopentech/argos-translate
+    revision: v1
+    license: MIT / CC-BY 4.0 (OPUS-MT packages)
+    commercial_use: "true"
+    attribution: "Argos Translate / OPUS-MT"
+    obligations: "Display CC-BY 4.0 attribution for installed OPUS-MT language packages."
+
+  - id: madlad400-3b-mt
+    alias: madlad
+    category: translation
+    backend: madlad
+    repo_id: google/madlad400-3b-mt
+    revision: main
+    license: Apache-2.0
+    commercial_use: "true"
+    attribution: "Google MADLAD-400"
+    obligations: "Include Apache-2.0 notice; validate benchmark chrF quality prior to production."
+
+  - id: translategemma-4b
+    alias: translategemma
+    category: translation
+    backend: translategemma
+    repo_id: google/translategemma-4b-it
+    revision: main
+    license: Gemma Terms of Use
+    commercial_use: "conditional"
+    attribution: "Google Gemma"
+    obligations: "Flow down Gemma Prohibited Use Policy into service terms and provide copy of Gemma terms."
+
+  - id: m2m100-418m
+    alias: m2m100
+    category: translation
+    backend: m2m100
+    repo_id: facebook/m2m100_418M
+    revision: main
+    license: MIT
+    commercial_use: "true"
+    attribution: "Meta M2M-100"
+    obligations: "Preserve MIT license notice."
+
+  - id: nllb-200
+    alias: nllb
+    category: translation
+    backend: nllb
+    repo_id: facebook/nllb-200-distilled-600M
+    revision: main
+    license: CC-BY-NC-4.0
+    commercial_use: "false"
+    attribution: "Meta NLLB-200"
+    obligations: "NON-COMMERCIAL ONLY. Blocked unless ALLOW_NONCOMMERCIAL_MODELS=true."
