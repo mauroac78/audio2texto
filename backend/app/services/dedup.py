@@ -265,6 +265,8 @@ def materialize_reused_result(
     storage: StorageService,
     new_job_id: str,
     plan: ReusePlan,
+    options: dict[str, Any] | None = None,
+    metrics: dict[str, Any] | None = None,
 ) -> str:
     """Create an independent result.json copy for new_job_id from reused layers (§3.6.4)."""
     src_path = storage.from_relpath(plan.source_job.result_relpath)  # type: ignore[arg-type]
@@ -273,6 +275,12 @@ def materialize_reused_result(
     payload.reused_from = {
         layer: src_id for layer, (src_id, _) in plan.layer_sources.items()
     }
+    if options is not None:
+        payload.options = {k: v for k, v in options.items() if not str(k).startswith("_")}
+    if plan.source_job.engine is not None:
+        payload.engine = dict(plan.source_job.engine)
+    if metrics is not None:
+        payload.metrics = dict(metrics)
     dest = storage.job_result_path(new_job_id)
     write_result_json(dest, payload)
     return storage.to_relpath(dest)

@@ -229,6 +229,11 @@ def test_end_to_end_job_execution_result_export_and_delete(tmp_path):
             assert exp.status_code == 200
             assert expected_sub in exp.text
             assert "attachment" in exp.headers["content-disposition"]
+            if fmt == "json":
+                exported_json = json.loads(exp.text)
+                assert exported_json["options"]["model_size"] == "tiny"
+                assert exported_json["engine"]["device"] == "cpu"
+                assert "rtf" in exported_json["metrics"]
 
         # Export translated when not translated -> 409
         no_tr = client.get(

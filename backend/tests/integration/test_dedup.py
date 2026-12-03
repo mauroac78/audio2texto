@@ -133,8 +133,12 @@ def test_dedup_exact_reuse_model_mismatch_force_and_delete_isolation(tmp_path):
         assert client.delete(f"/api/v1/jobs/{job1_id}", headers=headers).status_code == 204
         res2 = client.get(f"/api/v1/jobs/{job2_id}/result", headers=headers)
         assert res2.status_code == 200
-        assert res2.json()["job_id"] == job2_id
-        assert "Audio2text" in res2.json()["full_text"]
+        res2_body = res2.json()
+        assert res2_body["job_id"] == job2_id
+        assert "Audio2text" in res2_body["full_text"]
+        assert res2_body["options"]["model_size"] == "tiny"
+        assert res2_body["engine"]["device"] == "cpu"
+        assert "reused_layers" in res2_body["metrics"]
 
         # 7. Same file with different model_size -> queued for full processing
         r_diff = client.post(

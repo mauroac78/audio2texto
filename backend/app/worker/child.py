@@ -83,6 +83,15 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
                     }
                 )
 
+            public_options = {
+                k: v for k, v in options.items() if not str(k).startswith("_")
+            }
+            partial_metrics = {
+                "stage_seconds": stage_seconds,
+                "model_load_seconds": model_load_seconds,
+                "rtf": 0.0,
+                "reused_layers": ["asr"],
+            }
             event_queue.put({"type": "progress", "stage": "finalizing", "progress_pct": 95})
             result_payload = JobResultPayload(
                 job_id=job_id,
@@ -93,6 +102,9 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
                 segments=src_payload.segments,
                 warnings=warnings,
                 reused_from={"asr": reused_asr_job_id},
+                options=public_options,
+                engine=engine_info,
+                metrics=partial_metrics,
             )
             write_result_json(result_path, result_payload)
 
@@ -104,12 +116,7 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
                     "duration_seconds": duration_seconds,
                     "media_type": media_type,
                     "engine": engine_info,
-                    "metrics": {
-                        "stage_seconds": stage_seconds,
-                        "model_load_seconds": model_load_seconds,
-                        "rtf": 0.0,
-                        "reused_layers": ["asr"],
-                    },
+                    "metrics": partial_metrics,
                     "warnings": warnings,
                     "playback_generated": False,
                 }
@@ -179,22 +186,6 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
 
         # Immediate atomic persistence of base ASR result before any optional stages
         event_queue.put({"type": "progress", "stage": "finalizing", "progress_pct": 95})
-        full_text = " ".join(s.text.strip() for s in asr_out.segments if s.text.strip())
-        result_payload = JobResultPayload(
-            job_id=job_id,
-            detected_language=asr_out.detected_language,
-            language_probability=asr_out.language_probability,
-            duration_seconds=media_info.duration_seconds,
-            full_text=full_text,
-            segments=asr_out.segments,
-            warnings=warnings,
-        )
-        write_result_json(result_path, result_payload)
-
-        playback_generated = False
-        if payload.get("keep_playback_audio") and payload.get("playback_path"):
-            playback_generated = _encode_playback_opus(work_wav, Path(payload["playback_path"]))
-
         total_proc = sum(stage_seconds.values())
         rtf = round(total_proc / max(0.001, media_info.duration_seconds), 4)
         metrics = {
@@ -208,6 +199,26 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
                 "model_size": asr_request.model_size,
             },
         }
+        public_options = {k: v for k, v in options.items() if not str(k).startswith("_")}
+        full_text = " ".join(s.text.strip() for s in asr_out.segments if s.text.strip())
+        result_payload = JobResultPayload(
+            job_id=job_id,
+            detected_language=asr_out.detected_language,
+            language_probability=asr_out.language_probability,
+            duration_seconds=media_info.duration_seconds,
+            full_text=full_text,
+            segments=asr_out.segments,
+            warnings=warnings,
+            options=public_options,
+            engine=asr_out.engine_info,
+            metrics=metrics,
+        )
+        write_result_json(result_path, result_payload)
+
+        playback_generated = False
+        if payload.get("keep_playback_audio") and payload.get("playback_path"):
+            playback_generated = _encode_playback_opus(work_wav, Path(payload["playback_path"]))
+
         event_queue.put(
             {
                 "type": "completed",

@@ -106,6 +106,9 @@ export interface JobResult {
   speakers: Array<{ id: string; total_speech_seconds: number }>;
   warnings: Array<{ code: string; message: string }>;
   segments: SegmentItem[];
+  options?: Record<string, unknown> | null;
+  engine?: Record<string, unknown> | null;
+  metrics?: Record<string, unknown> | null;
   reused_from?: Record<string, string | null>;
 }
 

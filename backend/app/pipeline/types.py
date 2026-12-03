@@ -82,6 +82,9 @@ class JobResultPayload:
     speakers: list[dict[str, Any]] = field(default_factory=list)
     warnings: list[dict[str, str]] = field(default_factory=list)
     reused_from: dict[str, str | None] = field(default_factory=dict)
+    options: dict[str, Any] | None = None
+    engine: dict[str, Any] | None = None
+    metrics: dict[str, Any] | None = None
 
     def to_dict(self, include_words: bool = True) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -98,6 +101,14 @@ class JobResultPayload:
             "warnings": list(self.warnings),
             "segments": [s.to_dict(include_words=include_words) for s in self.segments],
         }
+        if self.options is not None:
+            payload["options"] = {
+                k: v for k, v in self.options.items() if not str(k).startswith("_")
+            }
+        if self.engine is not None:
+            payload["engine"] = dict(self.engine)
+        if self.metrics is not None:
+            payload["metrics"] = dict(self.metrics)
         if self.reused_from:
             payload["reused_from"] = dict(self.reused_from)
         return payload
@@ -145,4 +156,7 @@ class JobResultPayload:
             warnings=list(data.get("warnings", [])),
             segments=segments,
             reused_from=dict(data.get("reused_from", {})),
+            options=data.get("options"),
+            engine=data.get("engine"),
+            metrics=data.get("metrics"),
         )

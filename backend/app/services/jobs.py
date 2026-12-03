@@ -197,7 +197,20 @@ def create_job_with_dedup(
         )
         if plan is not None:
             if not plan.missing_layers:
-                result_relpath = materialize_reused_result(storage, job_id, plan)
+                reuse_metrics = {
+                    "stage_seconds": {},
+                    "model_load_seconds": 0.0,
+                    "rtf": 0.0,
+                    "reused_layers": plan.reusable_layers,
+                    "saved_seconds_estimate": plan.saved_seconds_estimate,
+                }
+                result_relpath = materialize_reused_result(
+                    storage,
+                    job_id,
+                    plan,
+                    options=validated_options,
+                    metrics=reuse_metrics,
+                )
                 final_input_relpath = input_relpath
                 if not settings.keep_original_media and input_relpath:
                     storage.cleanup_input_dir(job_id)
@@ -218,13 +231,7 @@ def create_job_with_dedup(
                     detected_language=plan.source_job.detected_language,
                     language_probability=plan.source_job.language_probability,
                     engine=plan.source_job.engine,
-                    metrics={
-                        "stage_seconds": {},
-                        "model_load_seconds": 0.0,
-                        "rtf": 0.0,
-                        "reused_layers": plan.reusable_layers,
-                        "saved_seconds_estimate": plan.saved_seconds_estimate,
-                    },
+                    metrics=reuse_metrics,
                     input_relpath=final_input_relpath,
                     result_relpath=result_relpath,
                     input_size_bytes=file_size_bytes,
@@ -465,7 +472,20 @@ def create_job_from_existing(
 
     job_id = str(uuid.uuid4())
     if not plan.missing_layers:
-        result_relpath = materialize_reused_result(storage, job_id, plan)
+        reuse_metrics = {
+            "stage_seconds": {},
+            "model_load_seconds": 0.0,
+            "rtf": 0.0,
+            "reused_layers": plan.reusable_layers,
+            "saved_seconds_estimate": plan.saved_seconds_estimate,
+        }
+        result_relpath = materialize_reused_result(
+            storage,
+            job_id,
+            plan,
+            options=validated_options,
+            metrics=reuse_metrics,
+        )
         now = datetime.now(timezone.utc)
         job = Job(
             id=job_id,
@@ -482,13 +502,7 @@ def create_job_from_existing(
             detected_language=plan.source_job.detected_language,
             language_probability=plan.source_job.language_probability,
             engine=plan.source_job.engine,
-            metrics={
-                "stage_seconds": {},
-                "model_load_seconds": 0.0,
-                "rtf": 0.0,
-                "reused_layers": plan.reusable_layers,
-                "saved_seconds_estimate": plan.saved_seconds_estimate,
-            },
+            metrics=reuse_metrics,
             input_relpath=None,
             result_relpath=result_relpath,
             input_size_bytes=plan.source_job.input_size_bytes,

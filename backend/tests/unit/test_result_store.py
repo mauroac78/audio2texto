@@ -38,3 +38,32 @@ def test_atomic_result_json_roundtrip_leaves_no_tmp_files(tmp_path):
     assert loaded.job_id == "job-1"
     assert loaded.full_text == "Hola mundo"
     assert loaded.segments[0].words[1].word == "mundo"
+    assert loaded.options is None
+    assert loaded.engine is None
+    assert loaded.metrics is None
+
+
+def test_result_json_persists_options_engine_metrics_and_strips_private_keys(tmp_path):
+    target = tmp_path / "jobs" / "job-2" / "result.json"
+    payload = JobResultPayload(
+        job_id="job-2",
+        detected_language="en",
+        language_probability=0.99,
+        duration_seconds=5.0,
+        full_text="Hello world",
+        segments=[],
+        options={"model_size": "small", "language": None, "_reused_asr_from": "internal-id"},
+        engine={"asr": "faster-whisper 1.2.1", "model": "small", "device": "cpu", "compute_type": "int8"},
+        metrics={"stage_seconds": {"transcribing": 1.2}, "rtf": 0.24},
+    )
+    write_result_json(target, payload)
+    raw = json.loads(target.read_text(encoding="utf-8"))
+    assert raw["options"] == {"model_size": "small", "language": None}
+    assert "_reused_asr_from" not in raw["options"]
+    assert raw["engine"]["model"] == "small"
+    assert raw["metrics"]["rtf"] == 0.24
+
+    loaded = read_result_json(target)
+    assert loaded.options == {"model_size": "small", "language": None}
+    assert loaded.engine == payload.engine
+    assert loaded.metrics == payload.metrics
