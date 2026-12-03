@@ -16,8 +16,13 @@ from app.core.errors import AppError
 from app.core.logging import get_logger
 from app.db.models import ApiKey, Job, UploadSession
 from app.models.manager import ModelManager
+from app.services.dedup import lookup_dedup
 from app.services.hashing import compute_quick_hash_v1, compute_sha256_file
-from app.services.jobs import validate_extension, validate_job_options
+from app.services.jobs import (
+    create_job_with_dedup,
+    validate_extension,
+    validate_job_options,
+)
 from app.services.storage import StorageService
 
 logger = get_logger("app.services.uploads")
@@ -78,7 +83,7 @@ def create_upload_session(
     settings: Settings,
     storage: StorageService,
     model_manager: ModelManager,
-) -> UploadSession:
+) -> tuple[UploadSession | None, dict | None]:
     original_filename = Path(req.filename).name or "upload.bin"
     validate_extension(original_filename)
     validated_options = validate_job_options(req.options, model_manager)
@@ -93,6 +98,21 @@ def create_upload_session(
 
     storage.ensure_dirs()
     storage.check_free_space(req.total_size)
+
+    # Early dedup check if client supplied full sha256 (§4.2)
+    if req.sha256 and settings.dedup_enabled and req.options.reuse == "auto":
+        dedup_res = lookup_dedup(
+            session=session,
+            owner=owner,
+            settings=settings,
+            storage=storage,
+            size=req.total_size,
+            quick_hash=req.quick_hash or "",
+            sha256=req.sha256,
+            options=validated_options,
+        )
+        if dedup_res.get("match") == "confirmed" and not dedup_res.get("missing_layers"):
+            return None, dedup_res
 
     upload_id = str(uuid.uuid4())
     part_path = storage.upload_part_path(upload_id)
@@ -120,7 +140,7 @@ def create_upload_session(
     session.add(up)
     session.commit()
     session.refresh(up)
-    return up
+    return up, None
 
 
 def append_upload_chunk(
@@ -246,12 +266,12 @@ def complete_upload_session(
     session: Session,
     settings: Settings,
     storage: StorageService,
-) -> Job:
+) -> tuple[Job, bool]:
     up = get_upload_session_or_404(session, upload_id, owner, settings, storage)
     if up.status == "completed" and up.job_id:
         existing_job = session.get(Job, up.job_id)
         if existing_job is not None:
-            return existing_job
+            return existing_job, False
     if up.status == "expired":
         raise AppError("UPLOAD_EXPIRED", "Upload session has expired.", status_code=409)
     if up.status != "uploading":
@@ -295,29 +315,27 @@ def complete_upload_session(
     shutil.move(str(part_path), str(dest_path))
 
     reuse_mode = str((up.options or {}).get("reuse", "auto"))
-    job = Job(
-        id=job_id,
-        status="queued",
-        stage=None,
-        progress_pct=0,
-        owner_key_id=owner.id,
-        upload_source="chunked",
+    job, is_dup_active = create_job_with_dedup(
+        job_id=job_id,
         original_filename=up.filename,
         file_size_bytes=up.total_size_bytes,
-        options=dict(up.options or {}),
         input_relpath=storage.to_relpath(dest_path),
-        input_size_bytes=up.total_size_bytes,
         input_quick_hash=server_quick_hash,
         input_sha256=server_sha256,
+        upload_source="chunked",
+        validated_options=dict(up.options or {}),
         reuse_mode=reuse_mode if reuse_mode in {"auto", "force"} else "auto",
+        owner=owner,
+        session=session,
+        settings=settings,
+        storage=storage,
     )
-    session.add(job)
     session.flush()
     up.status = "completed"
-    up.job_id = job_id
+    up.job_id = job.id
     up.hash_state = None
     up.updated_at = datetime.now(timezone.utc)
     session.commit()
     session.refresh(job)
     _drop_upload_lock(upload_id)
-    return job
+    return job, is_dup_active

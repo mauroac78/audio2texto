@@ -12,7 +12,7 @@ from app.pipeline.asr import (
     TranscriptionRequest,
 )
 from app.pipeline.media import FFmpegMediaProcessor
-from app.pipeline.result_store import write_result_json
+from app.pipeline.result_store import read_result_json, write_result_json
 from app.pipeline.types import JobResultPayload
 
 
@@ -51,7 +51,7 @@ def _is_oom_error(exc: BaseException) -> bool:
 def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
     """Entry point executed inside a spawned child process (one child per job, §2 & §3.4)."""
     job_id: str = payload["job_id"]
-    input_path = Path(payload["input_path"])
+    input_path = Path(payload["input_path"]) if payload.get("input_path") else None
     work_wav = Path(payload["work_wav"])
     result_path = Path(payload["result_path"])
     models_dir = Path(payload["models_dir"])
@@ -62,6 +62,63 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
     warnings: list[dict[str, Any]] = list(existing_warnings)
 
     try:
+        reused_asr_result = payload.get("reused_asr_result_path")
+        reused_asr_job_id = payload.get("reused_asr_job_id")
+
+        if reused_asr_result:
+            # Reuse existing ASR layer without running FFmpeg/ASR again (§3.6.3)
+            src_payload = read_result_json(Path(reused_asr_result))
+            detected_language = src_payload.detected_language
+            language_probability = src_payload.language_probability
+            duration_seconds = src_payload.duration_seconds
+            media_type = str(payload.get("known_media_type") or "audio")
+            engine_info = dict(payload.get("known_engine") or {"asr": "reused"})
+            model_load_seconds = 0.0
+
+            if options.get("translate_to") and options.get("translate_to") == detected_language:
+                warnings.append(
+                    {
+                        "code": "TRANSLATION_SKIPPED_SAME_LANGUAGE",
+                        "message": f"Target translation language '{detected_language}' matches source language.",
+                    }
+                )
+
+            event_queue.put({"type": "progress", "stage": "finalizing", "progress_pct": 95})
+            result_payload = JobResultPayload(
+                job_id=job_id,
+                detected_language=detected_language,
+                language_probability=language_probability,
+                duration_seconds=duration_seconds,
+                full_text=src_payload.full_text,
+                segments=src_payload.segments,
+                warnings=warnings,
+                reused_from={"asr": reused_asr_job_id},
+            )
+            write_result_json(result_path, result_payload)
+
+            event_queue.put(
+                {
+                    "type": "completed",
+                    "detected_language": detected_language,
+                    "language_probability": language_probability,
+                    "duration_seconds": duration_seconds,
+                    "media_type": media_type,
+                    "engine": engine_info,
+                    "metrics": {
+                        "stage_seconds": stage_seconds,
+                        "model_load_seconds": model_load_seconds,
+                        "rtf": 0.0,
+                        "reused_layers": ["asr"],
+                    },
+                    "warnings": warnings,
+                    "playback_generated": False,
+                }
+            )
+            return
+
+        if input_path is None:
+            raise AppError("INVALID_MEDIA", "Job has no input media path.", status_code=400)
+
         # Stage 1: Media probe + 16 kHz mono WAV extraction
         event_queue.put({"type": "progress", "stage": "extracting_audio", "progress_pct": 1})
         t0 = time.perf_counter()

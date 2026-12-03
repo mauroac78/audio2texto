@@ -4,7 +4,8 @@ import json
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, Response, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
@@ -74,12 +75,12 @@ async def create_job_direct(
     settings: Settings = Depends(get_app_settings),
     storage: StorageService = Depends(get_storage),
     model_manager: ModelManager = Depends(get_model_manager),
-) -> JobSummary:
+) -> Response:
     parsed_options = _parse_options(options)
     raw_cl = request.headers.get("content-length")
     content_length = int(raw_cl) if (raw_cl and raw_cl.isdigit()) else None
 
-    job = await create_direct_upload_job(
+    job, is_dup_active = await create_direct_upload_job(
         file=file,
         options=parsed_options,
         owner=owner,
@@ -90,7 +91,9 @@ async def create_job_direct(
         storage=storage,
         model_manager=model_manager,
     )
-    return job_to_summary(job)
+    summary = job_to_summary(job, duplicate_of_active=is_dup_active)
+    status_code = 200 if is_dup_active else (201 if job.status == "completed" else 202)
+    return JSONResponse(status_code=status_code, content=jsonable_encoder(summary))
 
 
 @router.get("", response_model=JobListResponse)
@@ -124,7 +127,7 @@ def get_job_detail(
     queue: SQLiteJobQueue = Depends(get_job_queue),
 ) -> JobDetail:
     job = get_job_or_404(session, job_id, owner, settings)
-    return job_to_detail(job, queue)
+    return job_to_detail(job, queue, session=session)
 
 
 @router.get("/{job_id}/result")

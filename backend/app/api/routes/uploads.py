@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Header, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
@@ -34,7 +36,7 @@ from app.services.uploads import (
 router = APIRouter(prefix="/uploads", tags=["uploads"])
 
 
-@router.post("", response_model=UploadCreateResponse, status_code=201)
+@router.post("", status_code=201)
 def start_upload(
     body: UploadCreateRequest,
     owner: ApiKey = Depends(require_api_key),
@@ -42,8 +44,8 @@ def start_upload(
     settings: Settings = Depends(get_app_settings),
     storage: StorageService = Depends(get_storage),
     model_manager: ModelManager = Depends(get_model_manager),
-) -> UploadCreateResponse:
-    up = create_upload_session(
+) -> Response:
+    up, dedup_res = create_upload_session(
         req=body,
         owner=owner,
         session=session,
@@ -51,11 +53,19 @@ def start_upload(
         storage=storage,
         model_manager=model_manager,
     )
-    return UploadCreateResponse(
-        upload_id=up.id,
-        chunk_size=up.chunk_size_bytes,
-        max_chunk_size=up.chunk_size_bytes * 2,
-        expires_at=up.expires_at,
+    if dedup_res is not None:
+        return JSONResponse(status_code=200, content={"dedup": dedup_res})
+    assert up is not None
+    return JSONResponse(
+        status_code=201,
+        content=jsonable_encoder(
+            UploadCreateResponse(
+                upload_id=up.id,
+                chunk_size=up.chunk_size_bytes,
+                max_chunk_size=up.chunk_size_bytes * 2,
+                expires_at=up.expires_at,
+            )
+        ),
     )
 
 
@@ -131,12 +141,14 @@ def complete_upload(
     session: Session = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
     storage: StorageService = Depends(get_storage),
-) -> JobSummary:
-    job = complete_upload_session(
+) -> Response:
+    job, is_dup_active = complete_upload_session(
         upload_id=upload_id,
         owner=owner,
         session=session,
         settings=settings,
         storage=storage,
     )
-    return job_to_summary(job)
+    summary = job_to_summary(job, duplicate_of_active=is_dup_active)
+    status_code = 200 if is_dup_active else (201 if job.status == "completed" else 202)
+    return JSONResponse(status_code=status_code, content=jsonable_encoder(summary))

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import hashlib
 import json
 import re
+import shutil
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,13 @@ from app.core.errors import AppError
 from app.db.models import ACTIVE_JOB_STATUSES, ApiKey, IdempotencyKey, Job, TERMINAL_JOB_STATUSES
 from app.models.manager import ModelManager
 from app.queue.sqlite_queue import SQLiteJobQueue
+from app.services.dedup import (
+    build_job_reuse_info,
+    find_active_duplicate,
+    find_reusable_layers,
+    materialize_reused_result,
+    record_job_layers,
+)
 from app.services.hashing import compute_quick_hash_v1
 from app.services.storage import StorageService
 
@@ -61,7 +69,7 @@ def validate_job_options(
     return data
 
 
-def job_to_summary(job: Job) -> JobSummary:
+def job_to_summary(job: Job, duplicate_of_active: bool = False) -> JobSummary:
     return JobSummary(
         id=job.id,
         status=job.status,
@@ -71,14 +79,16 @@ def job_to_summary(job: Job) -> JobSummary:
         media_type=job.media_type,
         created_at=job.created_at,
         updated_at=job.updated_at,
+        duplicate_of_active=duplicate_of_active,
     )
 
 
-def job_to_detail(job: Job, queue: SQLiteJobQueue) -> JobDetail:
+def job_to_detail(job: Job, queue: SQLiteJobQueue, session: Session | None = None) -> JobDetail:
     error_info = None
     if job.error_code:
         error_info = JobErrorInfo(code=job.error_code, message=job.error_message or "")
     qpos = queue.queue_position(job.id) if job.status == "queued" else None
+    reuse_info = build_job_reuse_info(session, job.id) if session is not None else None
     return JobDetail(
         id=job.id,
         status=job.status,
@@ -103,10 +113,159 @@ def job_to_detail(job: Job, queue: SQLiteJobQueue) -> JobDetail:
         started_at=job.started_at,
         completed_at=job.completed_at,
         input_sha256=job.input_sha256,
-        reuse=None,
+        reuse=reuse_info,
         depends_on_job_id=job.depends_on_job_id,
         has_playback=bool(job.playback_relpath),
     )
+
+
+def create_job_with_dedup(
+    *,
+    job_id: str,
+    original_filename: str,
+    file_size_bytes: int,
+    input_relpath: str | None,
+    input_quick_hash: str,
+    input_sha256: str,
+    upload_source: str,
+    validated_options: dict[str, Any],
+    reuse_mode: str,
+    owner: ApiKey,
+    session: Session,
+    settings: Settings,
+    storage: StorageService,
+) -> tuple[Job, bool]:
+    """Create a Job after applying layered server-side deduplication (§3.6.3)."""
+    if settings.dedup_enabled and reuse_mode == "auto":
+        active_dup = find_active_duplicate(
+            session=session,
+            owner=owner,
+            settings=settings,
+            input_sha256=input_sha256,
+            options=validated_options,
+        )
+        if active_dup is not None:
+            kind, active_job = active_dup
+            if kind == "exact_active":
+                storage.delete_job_dir(job_id)
+                return active_job, True
+            # Partial active: enqueue with depends_on_job_id
+            job = Job(
+                id=job_id,
+                status="queued",
+                stage=None,
+                progress_pct=0,
+                owner_key_id=owner.id,
+                upload_source=upload_source,
+                original_filename=original_filename,
+                file_size_bytes=file_size_bytes,
+                options=validated_options,
+                input_relpath=input_relpath,
+                input_size_bytes=file_size_bytes,
+                input_quick_hash=input_quick_hash,
+                input_sha256=input_sha256,
+                reuse_mode=reuse_mode,
+                depends_on_job_id=active_job.id,
+            )
+            session.add(job)
+            return job, False
+
+        plan = find_reusable_layers(
+            session=session,
+            owner=owner,
+            settings=settings,
+            storage=storage,
+            input_sha256=input_sha256,
+            options=validated_options,
+        )
+        if plan is not None:
+            if not plan.missing_layers:
+                result_relpath = materialize_reused_result(storage, job_id, plan)
+                final_input_relpath = input_relpath
+                if not settings.keep_original_media and input_relpath:
+                    storage.cleanup_input_dir(job_id)
+                    final_input_relpath = None
+                now = datetime.now(timezone.utc)
+                job = Job(
+                    id=job_id,
+                    status="completed",
+                    stage="finalizing",
+                    progress_pct=100,
+                    owner_key_id=owner.id,
+                    upload_source=upload_source,
+                    original_filename=original_filename,
+                    media_type=plan.source_job.media_type,
+                    file_size_bytes=file_size_bytes,
+                    duration_seconds=plan.source_job.duration_seconds,
+                    options=validated_options,
+                    detected_language=plan.source_job.detected_language,
+                    language_probability=plan.source_job.language_probability,
+                    engine=plan.source_job.engine,
+                    metrics={
+                        "stage_seconds": {},
+                        "model_load_seconds": 0.0,
+                        "rtf": 0.0,
+                        "reused_layers": plan.reusable_layers,
+                        "saved_seconds_estimate": plan.saved_seconds_estimate,
+                    },
+                    input_relpath=final_input_relpath,
+                    result_relpath=result_relpath,
+                    input_size_bytes=file_size_bytes,
+                    input_quick_hash=input_quick_hash,
+                    input_sha256=input_sha256,
+                    reuse_mode=reuse_mode,
+                    started_at=now,
+                    completed_at=now,
+                )
+                session.add(job)
+                record_job_layers(
+                    session=session,
+                    job_id=job_id,
+                    layer_keys=plan.layer_keys,
+                    reused_sources=plan.layer_sources,
+                )
+                return job, False
+
+            # Partial layer reuse (ASR exists, optional stage missing)
+            opts_with_reuse = dict(validated_options)
+            opts_with_reuse["_reused_asr_from"] = plan.source_job.id
+            job = Job(
+                id=job_id,
+                status="queued",
+                stage=None,
+                progress_pct=0,
+                owner_key_id=owner.id,
+                upload_source=upload_source,
+                original_filename=original_filename,
+                file_size_bytes=file_size_bytes,
+                options=opts_with_reuse,
+                input_relpath=input_relpath,
+                input_size_bytes=file_size_bytes,
+                input_quick_hash=input_quick_hash,
+                input_sha256=input_sha256,
+                reuse_mode=reuse_mode,
+            )
+            session.add(job)
+            return job, False
+
+    job = Job(
+        id=job_id,
+        status="queued",
+        stage=None,
+        progress_pct=0,
+        owner_key_id=owner.id,
+        upload_source=upload_source,
+        original_filename=original_filename,
+        file_size_bytes=file_size_bytes,
+        options=validated_options,
+        input_relpath=input_relpath,
+        input_size_bytes=file_size_bytes,
+        input_quick_hash=input_quick_hash,
+        input_sha256=input_sha256,
+        reuse_mode=reuse_mode,
+    )
+    session.add(job)
+    return job, False
 
 
 async def create_direct_upload_job(
@@ -120,7 +279,7 @@ async def create_direct_upload_job(
     settings: Settings,
     storage: StorageService,
     model_manager: ModelManager,
-) -> Job:
+) -> tuple[Job, bool]:
     original_filename = Path(file.filename or "upload.bin").name or "upload.bin"
     ext = validate_extension(original_filename)
     validated_options = validate_job_options(options, model_manager)
@@ -175,6 +334,7 @@ async def create_direct_upload_job(
     input_sha256 = hasher.hexdigest()
     input_quick_hash = compute_quick_hash_v1(dest_path)
 
+    req_hash = ""
     if idempotency_key:
         canonical = json.dumps(
             {
@@ -196,25 +356,167 @@ async def create_direct_upload_job(
                 )
             existing_job = session.get(Job, existing_idem.job_id)
             if existing_job is not None:
-                return existing_job
+                return existing_job, False
 
-    job = Job(
-        id=job_id,
-        status="queued",
-        stage=None,
-        progress_pct=0,
-        owner_key_id=owner.id,
-        upload_source="direct",
+    job, is_dup_active = create_job_with_dedup(
+        job_id=job_id,
         original_filename=original_filename,
         file_size_bytes=bytes_written,
-        options=validated_options,
         input_relpath=storage.to_relpath(dest_path),
-        input_size_bytes=bytes_written,
         input_quick_hash=input_quick_hash,
         input_sha256=input_sha256,
+        upload_source="direct",
+        validated_options=validated_options,
         reuse_mode=options.reuse,
+        owner=owner,
+        session=session,
+        settings=settings,
+        storage=storage,
     )
-    session.add(job)
+    if idempotency_key and not is_dup_active:
+        session.flush()
+        session.add(
+            IdempotencyKey(
+                key=idempotency_key,
+                owner_key_id=owner.id,
+                request_hash=req_hash,
+                job_id=job.id,
+            )
+        )
+    session.commit()
+    session.refresh(job)
+    return job, is_dup_active
+
+
+def create_job_from_existing(
+    *,
+    sha256: str,
+    filename: str,
+    options: JobOptions,
+    owner: ApiKey,
+    idempotency_key: str | None,
+    session: Session,
+    settings: Settings,
+    storage: StorageService,
+    model_manager: ModelManager,
+) -> Job:
+    original_filename = Path(filename).name or "upload.bin"
+    ext = validate_extension(original_filename)
+    validated_options = validate_job_options(options, model_manager)
+    norm_sha = sha256.strip().lower()
+
+    req_hash = ""
+    if idempotency_key:
+        canonical = json.dumps(
+            {"filename": original_filename, "sha256": norm_sha, "options": validated_options},
+            sort_keys=True,
+        )
+        req_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        existing_idem = session.get(IdempotencyKey, (idempotency_key, owner.id))
+        if existing_idem is not None:
+            if existing_idem.request_hash != req_hash:
+                raise AppError(
+                    code="IDEMPOTENCY_CONFLICT",
+                    message="Idempotency-Key was already used with a different request payload.",
+                    status_code=409,
+                )
+            existing_job = session.get(Job, existing_idem.job_id)
+            if existing_job is not None:
+                return existing_job
+
+    plan = find_reusable_layers(
+        session=session,
+        owner=owner,
+        settings=settings,
+        storage=storage,
+        input_sha256=norm_sha,
+        options=validated_options,
+    )
+    if plan is None:
+        raise AppError(
+            code="DEDUP_NOT_FOUND",
+            message=f"No reusable completed result found for sha256 '{norm_sha}'.",
+            status_code=404,
+        )
+
+    if "diarization" in plan.missing_layers and not plan.media_available:
+        raise AppError(
+            code="MEDIA_REQUIRED",
+            message="Diarization requires original audio, which has been purged; please upload the file.",
+            status_code=409,
+        )
+
+    job_id = str(uuid.uuid4())
+    if not plan.missing_layers:
+        result_relpath = materialize_reused_result(storage, job_id, plan)
+        now = datetime.now(timezone.utc)
+        job = Job(
+            id=job_id,
+            status="completed",
+            stage="finalizing",
+            progress_pct=100,
+            owner_key_id=owner.id,
+            upload_source="direct",
+            original_filename=original_filename,
+            media_type=plan.source_job.media_type,
+            file_size_bytes=plan.source_job.file_size_bytes,
+            duration_seconds=plan.source_job.duration_seconds,
+            options=validated_options,
+            detected_language=plan.source_job.detected_language,
+            language_probability=plan.source_job.language_probability,
+            engine=plan.source_job.engine,
+            metrics={
+                "stage_seconds": {},
+                "model_load_seconds": 0.0,
+                "rtf": 0.0,
+                "reused_layers": plan.reusable_layers,
+                "saved_seconds_estimate": plan.saved_seconds_estimate,
+            },
+            input_relpath=None,
+            result_relpath=result_relpath,
+            input_size_bytes=plan.source_job.input_size_bytes,
+            input_quick_hash=plan.source_job.input_quick_hash,
+            input_sha256=norm_sha,
+            reuse_mode="auto",
+            started_at=now,
+            completed_at=now,
+        )
+        session.add(job)
+        record_job_layers(
+            session=session,
+            job_id=job_id,
+            layer_keys=plan.layer_keys,
+            reused_sources=plan.layer_sources,
+        )
+    else:
+        copied_input_relpath: str | None = None
+        if "diarization" in plan.missing_layers and plan.source_job.input_relpath:
+            src_media = storage.from_relpath(plan.source_job.input_relpath)
+            dest_media = storage.job_input_path(job_id, ext)
+            shutil.copy2(src_media, dest_media)
+            copied_input_relpath = storage.to_relpath(dest_media)
+        opts_with_reuse = dict(validated_options)
+        opts_with_reuse["_reused_asr_from"] = plan.source_job.id
+        job = Job(
+            id=job_id,
+            status="queued",
+            stage=None,
+            progress_pct=0,
+            owner_key_id=owner.id,
+            upload_source="direct",
+            original_filename=original_filename,
+            media_type=plan.source_job.media_type,
+            file_size_bytes=plan.source_job.file_size_bytes,
+            duration_seconds=plan.source_job.duration_seconds,
+            options=opts_with_reuse,
+            input_relpath=copied_input_relpath,
+            input_size_bytes=plan.source_job.input_size_bytes,
+            input_quick_hash=plan.source_job.input_quick_hash,
+            input_sha256=norm_sha,
+            reuse_mode="auto",
+        )
+        session.add(job)
+
     if idempotency_key:
         session.flush()
         session.add(

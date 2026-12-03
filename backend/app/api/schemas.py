@@ -48,6 +48,7 @@ class JobSummary(BaseModel):
     media_type: str | None = None
     created_at: datetime
     updated_at: datetime
+    duplicate_of_active: bool = False
 
 
 class JobErrorInfo(BaseModel):
@@ -118,3 +119,34 @@ class UploadStatusResponse(BaseModel):
 class UploadPatchResponse(BaseModel):
     received_bytes: int
     next_offset: int
+
+
+class DedupLookupRequest(BaseModel):
+    size: int = Field(ge=0)
+    quick_hash: str = Field(min_length=3, max_length=80)
+    sha256: str | None = Field(default=None, min_length=64, max_length=64)
+    options: JobOptions = Field(default_factory=JobOptions)
+
+
+class DedupCandidate(BaseModel):
+    job_id: str
+    original_filename: str
+    model_size: str
+    detected_language: str | None = None
+    created_at: str
+
+
+class DedupLookupResponse(BaseModel):
+    match: Literal["none", "candidate", "confirmed"]
+    candidates: list[DedupCandidate] | None = None
+    source_job_id: str | None = None
+    reusable_layers: list[str] | None = None
+    missing_layers: list[str] | None = None
+    media_available: bool | None = None
+    saved_seconds_estimate: float | None = None
+
+
+class CreateFromExistingRequest(BaseModel):
+    sha256: str = Field(min_length=64, max_length=64)
+    filename: str = Field(min_length=1, max_length=512)
+    options: JobOptions = Field(default_factory=JobOptions)

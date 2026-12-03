@@ -11,8 +11,11 @@ from sqlalchemy import Engine
 
 from app.core.config import Settings
 from app.core.logging import get_logger
+from app.db.models import Job
+from app.db.session import create_session_factory
 from app.queue.base import ClaimedJob
 from app.queue.sqlite_queue import SQLiteJobQueue
+from app.services.dedup import record_completed_job_layers_and_unblock
 from app.services.retention import RetentionService
 from app.services.storage import StorageService
 from app.worker.child import run_job_in_child
@@ -56,11 +59,24 @@ class WorkerSupervisor:
 
     def _execute_claimed_job(self, claimed: ClaimedJob) -> None:
         job_id = claimed.job_id
-        if not claimed.input_relpath:
+        reused_asr_from = (claimed.options or {}).get("_reused_asr_from")
+        reused_asr_result_path: str | None = None
+        known_media_type: str | None = None
+        known_engine: dict[str, Any] | None = None
+
+        if reused_asr_from:
+            with create_session_factory(self.engine)() as s:
+                src = s.get(Job, str(reused_asr_from))
+                if src and src.result_relpath:
+                    reused_asr_result_path = str(self.storage.from_relpath(src.result_relpath))
+                    known_media_type = src.media_type
+                    known_engine = src.engine
+
+        if not claimed.input_relpath and not reused_asr_result_path:
             self.queue.fail_job(job_id, "INVALID_MEDIA", "Job has no input media path.")
             return
 
-        input_path = self.storage.from_relpath(claimed.input_relpath)
+        input_path = self.storage.from_relpath(claimed.input_relpath) if claimed.input_relpath else None
         work_wav = self.storage.job_work_wav_path(job_id)
         result_path = self.storage.job_result_path(job_id)
         playback_path = self.storage.job_playback_path(job_id)
@@ -73,7 +89,7 @@ class WorkerSupervisor:
             ipc_queue = ctx.Queue()
             payload = {
                 "job_id": job_id,
-                "input_path": str(input_path),
+                "input_path": str(input_path) if input_path is not None else None,
                 "work_wav": str(work_wav),
                 "result_path": str(result_path),
                 "playback_path": str(playback_path),
@@ -81,6 +97,10 @@ class WorkerSupervisor:
                 "models_dir": str(self.settings.resolved_models_dir),
                 "options": claimed.options,
                 "existing_warnings": claimed.existing_warnings,
+                "reused_asr_result_path": reused_asr_result_path,
+                "reused_asr_job_id": reused_asr_from,
+                "known_media_type": known_media_type,
+                "known_engine": known_engine,
                 "max_media_duration_seconds": self.settings.max_media_duration_seconds,
                 "asr_backend": self.settings.asr_backend,
                 "hf_hub_offline": self.settings.hf_hub_offline,
@@ -222,6 +242,15 @@ class WorkerSupervisor:
                 warnings=list(final_outcome["warnings"]),
                 playback_relpath=pb_rel,
             )
+            with create_session_factory(self.engine)() as session:
+                completed_job = session.get(Job, job_id)
+                if completed_job is not None:
+                    record_completed_job_layers_and_unblock(
+                        session=session,
+                        job=completed_job,
+                        settings=self.settings,
+                        storage=self.storage,
+                    )
             if not self.settings.keep_original_media:
                 self.storage.cleanup_input_dir(job_id)
         elif final_outcome and final_outcome.get("type") in {"failed", "oom"}:
