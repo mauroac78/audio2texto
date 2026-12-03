@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -8,6 +10,40 @@ import yaml
 
 from app.core.config import Settings
 from app.core.errors import AppError
+
+_CORE_MULTILINGUAL_CODES: tuple[str, ...] = ("es", "en", "pt", "fr", "de", "it", "ja", "zh")
+_FAKE_CODES: tuple[str, ...] = ("es", "en", "pt", "fr")
+
+
+def discover_argos_pairs(search_dirs: list[Path]) -> list[dict[str, Any]]:
+    """Scan installed Argos Translate metadata.json files without importing argostranslate."""
+    direct: set[tuple[str, str]] = set()
+    for base in search_dirs:
+        if not base or not base.exists() or not base.is_dir():
+            continue
+        for meta_file in base.rglob("metadata.json"):
+            try:
+                data = json.loads(meta_file.read_text(encoding="utf-8"))
+                src = str(data.get("from_code", "")).strip().lower()
+                tgt = str(data.get("to_code", "")).strip().lower()
+                if src and tgt and src != tgt:
+                    direct.add((src, tgt))
+            except Exception:  # noqa: BLE001
+                continue
+
+    pairs: dict[tuple[str, str], dict[str, Any]] = {
+        (s, t): {"source": s, "target": t, "pivot": False} for (s, t) in direct
+    }
+
+    # Add 1-hop pivot pairs through English ("en") when not already direct
+    sources_to_en = [s for (s, t) in direct if t == "en"]
+    targets_from_en = [t for (s, t) in direct if s == "en"]
+    for s in sources_to_en:
+        for t in targets_from_en:
+            if s != t and (s, t) not in pairs:
+                pairs[(s, t)] = {"source": s, "target": t, "pivot": True}
+
+    return [pairs[k] for k in sorted(pairs.keys())]
 
 REGISTRY_PATH = Path(__file__).resolve().parent / "registry.yaml"
 VALID_COMMERCIAL_VALUES = frozenset({"true", "false", "conditional"})
@@ -148,24 +184,68 @@ class ModelManager:
             for e in self.get_active_entries()
         ]
 
+    def _discover_translation_pairs(self) -> list[dict[str, Any]]:
+        backend = self.settings.translator_backend.strip().lower()
+        if backend == "fake":
+            return [
+                {"source": s, "target": t, "pivot": False}
+                for s in _FAKE_CODES
+                for t in _FAKE_CODES
+                if s != t
+            ]
+        if backend == "fake_fail":
+            return [
+                {"source": s, "target": t, "pivot": False}
+                for s in _FAKE_CODES
+                for t in _FAKE_CODES
+                if s != t
+            ]
+        if backend == "argos":
+            dirs: list[Path] = []
+            if self.settings.argos_packages_dir is not None:
+                dirs.append(self.settings.argos_packages_dir)
+            env_dir = os.environ.get("ARGOS_PACKAGES_DIR")
+            if env_dir:
+                dirs.append(Path(env_dir))
+            dirs.append(self.settings.resolved_models_dir / "translation" / "argos-opus")
+            dirs.append(Path.home() / ".local" / "share" / "argos-translate" / "packages")
+            return discover_argos_pairs(dirs)
+
+        entry = self.get_translator_entry()
+        if entry is None:
+            return []
+        if entry.commercial_use == "false" and not self.settings.allow_noncommercial_models:
+            return []
+        if not self.is_cached(entry):
+            return []
+        return [
+            {"source": s, "target": t, "pivot": False}
+            for s in _CORE_MULTILINGUAL_CODES
+            for t in _CORE_MULTILINGUAL_CODES
+            if s != t
+        ]
+
     def get_capabilities(self) -> dict[str, Any]:
         cached_asr = [
             alias
             for alias in self.settings.allowed_models_list
             if (e := self.registry.by_alias("asr", alias)) is not None and self.is_cached(e)
         ]
-        diar_entry = self.registry.by_alias("diarization", "pyannote-3.1")
-        diar_available = False
-        if diar_entry is not None:
-            diar_available = self.is_cached(diar_entry) or (
-                not self.settings.hf_hub_offline and bool(self.settings.hf_token)
-            )
+        if self.settings.diarization_backend in {"fake", "fake_fail"}:
+            diar_available = True
+        else:
+            diar_entry = self.registry.by_alias("diarization", "pyannote-3.1")
+            diar_available = False
+            if diar_entry is not None:
+                diar_available = self.is_cached(diar_entry) or (
+                    not self.settings.hf_hub_offline and bool(self.settings.hf_token)
+                )
         return {
             "asr_models_allowed": self.settings.allowed_models_list,
             "asr_models_cached": cached_asr,
             "diarization": diar_available,
             "translation_backend": self.settings.translator_backend,
-            "translation_pairs": [],
+            "translation_pairs": self._discover_translation_pairs(),
             "allow_noncommercial_models": self.settings.allow_noncommercial_models,
             "offline_mode": self.settings.hf_hub_offline,
         }

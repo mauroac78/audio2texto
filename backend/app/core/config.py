@@ -65,6 +65,7 @@ class Settings(BaseSettings):
     asr_mode: str = Field(default="sequential")
     asr_batch_size: int = Field(default=8)
     asr_backend: str = Field(default="faster-whisper")
+    diarization_backend: str = Field(default="pyannote")
     default_whisper_model: str = Field(default="small")
     allowed_models: str = Field(default="tiny,base,small")
     allow_noncommercial_models: bool = Field(default=False)
@@ -72,6 +73,8 @@ class Settings(BaseSettings):
     hf_token: str | None = Field(default=None)
     gpu_memory_mode: str = Field(default="sequential")
     translator_backend: str = Field(default="argos")
+    translation_max_tokens: int = Field(default=256)
+    argos_packages_dir: Path | None = Field(default=None)
     aligner_backend: str = Field(default="none")
     diarization_cpu_fallback: bool = Field(default=True)
 
@@ -93,7 +96,7 @@ class Settings(BaseSettings):
     # Logging
     log_level: str = Field(default="INFO")
 
-    @field_validator("database_url", "bootstrap_api_key", "hf_token", mode="before")
+    @field_validator("database_url", "bootstrap_api_key", "hf_token", "argos_packages_dir", "models_dir", "web_dist_dir", mode="before")
     @classmethod
     def _empty_str_to_none(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():

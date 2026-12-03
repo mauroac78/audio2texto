@@ -63,6 +63,32 @@ def validate_job_options(
             message="Speaker diarization is not available on this server.",
             status_code=400,
         )
+    if options.translate_to:
+        translator = model_manager.get_translator_entry()
+        if translator is not None:
+            model_manager._assert_commercial_policy(translator)
+        tgt = options.translate_to.strip().lower()
+        if options.language is not None:
+            src = options.language.strip().lower()
+            if src != tgt:
+                supported_pairs = {
+                    (str(p["source"]).lower(), str(p["target"]).lower())
+                    for p in capabilities.get("translation_pairs", [])
+                }
+                if (src, tgt) not in supported_pairs:
+                    raise AppError(
+                        code="TRANSLATION_PAIR_UNSUPPORTED",
+                        message=(
+                            f"Translation pair '{src} -> {tgt}' is not supported by "
+                            f"backend '{capabilities.get('translation_backend')}'."
+                        ),
+                        status_code=400,
+                        details={
+                            "source": src,
+                            "target": tgt,
+                            "backend": capabilities.get("translation_backend"),
+                        },
+                    )
     data = options.model_dump()
     if data.get("hotwords") is not None:
         data["hotwords"] = " ".join(data["hotwords"])
