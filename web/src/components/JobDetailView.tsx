@@ -282,6 +282,19 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
         )}
       </div>
 
+      {/* Speakers summary */}
+      {result && result.speakers.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs text-slate-300">
+          <span className="font-medium text-slate-400">Hablantes:</span>
+          {result.speakers.map((spk) => (
+            <span key={spk.id} className="rounded bg-slate-800 px-2 py-0.5 text-slate-200">
+              <strong className="text-emerald-300">{spk.id}</strong> ·{" "}
+              {formatTs(spk.total_speech_seconds)}
+            </span>
+          ))}
+        </div>
+      )}
+
       {/* Reuse banner */}
       {(detail.reuse || result?.reused_from) && (
         <div className="mt-3 rounded-lg border border-emerald-500/30 bg-emerald-950/30 px-3 py-2 text-xs text-emerald-200">
@@ -480,6 +493,11 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
                             )}
                           </div>
                           <p className="mt-1 text-slate-100">{seg.text}</p>
+                          {seg.translated_text && (
+                            <p className="mt-1 text-xs italic text-sky-300/90">
+                              {seg.translated_text}
+                            </p>
+                          )}
                         </div>
                       </div>
                     );

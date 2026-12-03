@@ -99,6 +99,20 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
   const diarizationAvailable = Boolean(capabilities?.diarization);
   const translationPairs = capabilities?.translation_pairs || [];
   const translationAvailable = translationPairs.length > 0;
+  const filteredTranslationPairs = language
+    ? translationPairs.filter((p) => p.source.toLowerCase() === language.toLowerCase())
+    : translationPairs;
+  const availableTargetsMap = new Map<string, boolean>();
+  for (const p of filteredTranslationPairs) {
+    if (language && p.target.toLowerCase() === language.toLowerCase()) continue;
+    const isPivot = Boolean(p.pivot);
+    const prev = availableTargetsMap.get(p.target);
+    availableTargetsMap.set(p.target, prev === undefined ? isPivot : prev && isPivot);
+  }
+  const availableTargetOptions = Array.from(availableTargetsMap.entries());
+  const effectiveTranslateTo = availableTargetOptions.some(([tgt]) => tgt === translateTo)
+    ? translateTo
+    : "";
   const allowedModels = systemStatus?.allowed_models || ["small"];
   const cachedModels = new Set(capabilities?.asr_models_cached || []);
 
@@ -115,7 +129,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
         diarizationAvailable && enableDiarization && numSpeakers
           ? Number(numSpeakers)
           : null,
-      translate_to: translationAvailable && translateTo ? translateTo : null,
+      translate_to: translationAvailable && effectiveTranslateTo ? effectiveTranslateTo : null,
       initial_prompt: initialPrompt.trim() || null,
       hotwords: hotwords.length > 0 ? hotwords : null,
       audio_track: audioTrack,
@@ -410,7 +424,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
           </label>
           {!diarizationAvailable ? (
             <p className="mt-1 text-xs text-slate-500">
-              Disponible en Hito 1C (requiere pipeline pyannote en caché o HF_TOKEN).
+              No disponible en este servidor (requiere pipeline pyannote en caché o HF_TOKEN).
             </p>
           ) : (
             enableDiarization && (
@@ -430,21 +444,22 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
         <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
           <label className="block text-xs font-medium text-slate-400">Traducir salida a</label>
           <select
-            value={translateTo}
+            value={effectiveTranslateTo}
             onChange={(e) => setTranslateTo(e.target.value)}
             disabled={busy || !translationAvailable}
             className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100 disabled:opacity-50"
           >
             <option value="">Sin traducción</option>
-            {Array.from(new Set(translationPairs.map((p) => p.target))).map((tgt) => (
+            {availableTargetOptions.map(([tgt, isPivot]) => (
               <option key={tgt} value={tgt}>
                 {tgt}
+                {isPivot ? " (vía en)" : ""}
               </option>
             ))}
           </select>
           {!translationAvailable && (
             <p className="mt-1 text-xs text-slate-500">
-              Traducción offline (Argos / MADLAD) se habilita en Hito 1C.
+              Sin pares de traducción instalados en este servidor.
             </p>
           )}
         </div>
