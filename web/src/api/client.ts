@@ -302,10 +302,14 @@ export class Audio2TextClient {
       "X-Chunk-Offset": String(offset),
     };
     if (chunkSha256) headers["X-Chunk-SHA256"] = chunkSha256;
-    const body: BodyInit =
-      chunk instanceof Uint8Array
-        ? chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength)
-        : chunk;
+    let body: BodyInit;
+    if (chunk instanceof Uint8Array) {
+      const ab = new ArrayBuffer(chunk.byteLength);
+      new Uint8Array(ab).set(chunk);
+      body = ab;
+    } else {
+      body = chunk;
+    }
     return this.request(`/uploads/${uploadId}`, {
       method: "PATCH",
       headers,

@@ -29,7 +29,9 @@ def test_serves_spa_index_assets_and_strict_csp_without_breaking_api_404(tmp_pat
         assert "Audio2text" in r_root.text
         csp = r_root.headers.get("content-security-policy", "")
         assert "default-src 'self'" in csp
-        assert "unsafe-inline" not in csp
+        assert "script-src 'self'" in csp
+        assert "worker-src 'self' blob:" in csp
+        assert "script-src 'self' 'unsafe-inline'" not in csp
         assert r_root.headers.get("x-content-type-options") == "nosniff"
         assert r_root.headers.get("x-frame-options") == "DENY"
 

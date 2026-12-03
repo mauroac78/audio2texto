@@ -1,0 +1,570 @@
+import React, { useEffect, useRef, useState } from "react";
+import {
+  ApiClientError,
+  Audio2TextClient,
+  DedupLookupResponse,
+  JobOptionsPayload,
+  JobSummary,
+  SystemStatus,
+} from "../api/client";
+import {
+  clearPendingUpload,
+  getPendingUpload,
+  PendingUploadRecord,
+  uploadFileSmart,
+  UploadStage,
+} from "../lib/uploader";
+
+export type ExportFormat = "txt" | "srt" | "vtt" | "json";
+const EXPORT_PREF_KEY = "a2t_pref_export_format";
+
+export function getPreferredExportFormat(): ExportFormat {
+  const val = localStorage.getItem(EXPORT_PREF_KEY);
+  if (val === "txt" || val === "srt" || val === "vtt" || val === "json") {
+    return val;
+  }
+  return "txt";
+}
+
+interface UploadPanelProps {
+  client: Audio2TextClient;
+  systemStatus: SystemStatus | null;
+  onJobCreated: (job: JobSummary) => void;
+  preferredExportFormat: ExportFormat;
+  onPreferredExportFormatChange: (fmt: ExportFormat) => void;
+}
+
+const LANGUAGE_OPTIONS = [
+  { code: "", label: "Automático (detectar idioma)" },
+  { code: "es", label: "Español (es)" },
+  { code: "en", label: "Inglés (en)" },
+  { code: "pt", label: "Portugués (pt)" },
+  { code: "fr", label: "Francés (fr)" },
+  { code: "de", label: "Alemán (de)" },
+  { code: "it", label: "Italiano (it)" },
+  { code: "ja", label: "Japonés (ja)" },
+  { code: "zh", label: "Chino (zh)" },
+];
+
+export const UploadPanel: React.FC<UploadPanelProps> = ({
+  client,
+  systemStatus,
+  onJobCreated,
+  preferredExportFormat,
+  onPreferredExportFormatChange,
+}) => {
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [pendingUpload, setPendingUpload] = useState<PendingUploadRecord | null>(() =>
+    getPendingUpload()
+  );
+  const [dragging, setDragging] = useState(false);
+
+  // Job options
+  const [language, setLanguage] = useState("");
+  const [modelSize, setModelSize] = useState(
+    () => systemStatus?.default_whisper_model || ""
+  );
+  const [enableDiarization, setEnableDiarization] = useState(false);
+  const [numSpeakers, setNumSpeakers] = useState("");
+  const [translateTo, setTranslateTo] = useState("");
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [initialPrompt, setInitialPrompt] = useState("");
+  const [hotwordsRaw, setHotwordsRaw] = useState("");
+  const [audioTrack, setAudioTrack] = useState(0);
+
+  // Upload state
+  const [busy, setBusy] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [stage, setStage] = useState<UploadStage | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [progressPct, setProgressPct] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [dedupPrompt, setDedupPrompt] = useState<{
+    info: DedupLookupResponse;
+    resolve: (choice: "reuse" | "force") => void;
+  } | null>(null);
+
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  const dedupAbortRef = useRef<AbortController | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const resumeInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!modelSize && systemStatus?.default_whisper_model) {
+      setModelSize(systemStatus.default_whisper_model);
+    }
+  }, [systemStatus, modelSize]);
+
+  const capabilities = systemStatus?.capabilities;
+  const diarizationAvailable = Boolean(capabilities?.diarization);
+  const translationPairs = capabilities?.translation_pairs || [];
+  const translationAvailable = translationPairs.length > 0;
+  const allowedModels = systemStatus?.allowed_models || ["small"];
+  const cachedModels = new Set(capabilities?.asr_models_cached || []);
+
+  const buildOptions = (): JobOptionsPayload => {
+    const hotwords = hotwordsRaw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return {
+      language: language || null,
+      model_size: modelSize || null,
+      enable_diarization: diarizationAvailable ? enableDiarization : false,
+      num_speakers:
+        diarizationAvailable && enableDiarization && numSpeakers
+          ? Number(numSpeakers)
+          : null,
+      translate_to: translationAvailable && translateTo ? translateTo : null,
+      initial_prompt: initialPrompt.trim() || null,
+      hotwords: hotwords.length > 0 ? hotwords : null,
+      audio_track: audioTrack,
+      reuse: "auto",
+    };
+  };
+
+  const runUpload = async (file: File, resumeRecord: PendingUploadRecord | null) => {
+    setBusy(true);
+    setPaused(false);
+    setError(null);
+    setProgressPct(0);
+    setStatusMessage(resumeRecord ? "Reanudando subida..." : "Preparando archivo...");
+
+    const upCtrl = new AbortController();
+    const dedupCtrl = new AbortController();
+    uploadAbortRef.current = upCtrl;
+    dedupAbortRef.current = dedupCtrl;
+
+    try {
+      const job = await uploadFileSmart({
+        client,
+        file,
+        options: resumeRecord ? resumeRecord.options : buildOptions(),
+        resumePending: resumeRecord,
+        signal: upCtrl.signal,
+        dedupSignal: dedupCtrl.signal,
+        onStageChange: (st, msg) => {
+          setStage(st);
+          setStatusMessage(msg);
+        },
+        onProgress: (pct) => setProgressPct(pct),
+        confirmDedupAction: (info) =>
+          new Promise<"reuse" | "force">((resolve) => {
+            setDedupPrompt({ info, resolve });
+          }),
+      });
+      setDedupPrompt(null);
+      setPendingUpload(getPendingUpload());
+      setSelectedFile(null);
+      setStatusMessage(null);
+      setStage(null);
+      setProgressPct(0);
+      onJobCreated(job);
+    } catch (err) {
+      setDedupPrompt(null);
+      setPendingUpload(getPendingUpload());
+      if (err instanceof Error && /paused/i.test(err.message)) {
+        setPaused(true);
+        setStatusMessage("Subida pausada. Podés reanudarla cuando quieras.");
+      } else if (err instanceof ApiClientError) {
+        setError(`${err.code}: ${err.message}`);
+      } else if (err instanceof Error) {
+        setError(err.message);
+      } else {
+        setError("Error inesperado durante la subida.");
+      }
+    } finally {
+      setBusy(false);
+      uploadAbortRef.current = null;
+      dedupAbortRef.current = null;
+    }
+  };
+
+  const handlePause = () => {
+    uploadAbortRef.current?.abort();
+  };
+
+  const handleSkipVerification = () => {
+    dedupAbortRef.current?.abort();
+  };
+
+  const handleResumeFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !pendingUpload) return;
+    if (
+      file.name !== pendingUpload.name ||
+      file.size !== pendingUpload.size ||
+      file.lastModified !== pendingUpload.lastModified
+    ) {
+      setError(
+        `El archivo seleccionado (${file.name}) no coincide con la subida pendiente (${pendingUpload.name}, ${pendingUpload.size} bytes).`
+      );
+      return;
+    }
+    setSelectedFile(file);
+    void runUpload(file, pendingUpload);
+  };
+
+  const handleDiscardPending = async () => {
+    if (pendingUpload) {
+      try {
+        await client.abortUpload(pendingUpload.upload_id);
+      } catch {
+        // ignore if already expired
+      }
+    }
+    clearPendingUpload();
+    setPendingUpload(null);
+    setPaused(false);
+    setStatusMessage(null);
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragging(false);
+    const f = e.dataTransfer.files?.[0];
+    if (f) {
+      setSelectedFile(f);
+      setError(null);
+    }
+  };
+
+  return (
+    <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 shadow-lg">
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <h2 className="text-lg font-semibold text-white">Nuevo trabajo</h2>
+        <div className="flex items-center gap-2 text-xs text-slate-400">
+          <label htmlFor="pref-format">Formato preferido:</label>
+          <select
+            id="pref-format"
+            value={preferredExportFormat}
+            onChange={(e) => {
+              const fmt = e.target.value as ExportFormat;
+              localStorage.setItem(EXPORT_PREF_KEY, fmt);
+              onPreferredExportFormatChange(fmt);
+            }}
+            className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-200"
+          >
+            <option value="txt">.txt</option>
+            <option value="srt">.srt</option>
+            <option value="vtt">.vtt</option>
+            <option value="json">.json</option>
+          </select>
+        </div>
+      </div>
+
+      {pendingUpload && !busy && (
+        <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-950/30 p-3.5 text-sm text-amber-100">
+          <p className="font-medium">Tenés una subida interrumpida pendiente</p>
+          <p className="mt-1 text-xs text-amber-200/80">
+            Archivo: <strong>{pendingUpload.name}</strong> (
+            {(pendingUpload.size / (1024 * 1024)).toFixed(1)} MB). Seleccioná el mismo archivo para
+            reanudar desde donde quedó.
+          </p>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            <input
+              ref={resumeInputRef}
+              type="file"
+              className="hidden"
+              onChange={handleResumeFilePicked}
+            />
+            {selectedFile &&
+            selectedFile.name === pendingUpload.name &&
+            selectedFile.size === pendingUpload.size ? (
+              <button
+                type="button"
+                onClick={() => void runUpload(selectedFile, pendingUpload)}
+                className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+              >
+                Reanudar subida
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => resumeInputRef.current?.click()}
+                className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+              >
+                Seleccionar archivo y reanudar
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleDiscardPending()}
+              className="rounded-lg border border-amber-400/40 px-3 py-1.5 text-xs text-amber-200 hover:bg-amber-900/40"
+            >
+              Descartar
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Drag & drop area */}
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={handleDrop}
+        onClick={() => !busy && fileInputRef.current?.click()}
+        className={`cursor-pointer rounded-xl border-2 border-dashed p-6 text-center transition ${
+          dragging
+            ? "border-sky-400 bg-sky-950/30"
+            : "border-slate-700 bg-slate-950/60 hover:border-slate-500"
+        }`}
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="audio/*,video/*,.mp3,.wav,.m4a,.ogg,.opus,.flac,.aac,.wma,.webm,.mp4,.mkv,.mov,.avi,.m4v"
+          className="hidden"
+          disabled={busy}
+          onChange={(e) => {
+            const f = e.target.files?.[0] || null;
+            setSelectedFile(f);
+            setError(null);
+          }}
+        />
+        {selectedFile ? (
+          <div>
+            <p className="font-medium text-sky-300">{selectedFile.name}</p>
+            <p className="mt-1 text-xs text-slate-400">
+              {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB —{" "}
+              {selectedFile.size > 20 * 1024 * 1024
+                ? "Subida por bloques reanudable"
+                : "Subida directa"}
+            </p>
+          </div>
+        ) : (
+          <div>
+            <p className="text-sm font-medium text-slate-200">
+              Arrastrá un audio o video acá, o hacé clic para elegir
+            </p>
+            <p className="mt-1 text-xs text-slate-500">
+              MP3, WAV, M4A, OGG, OPUS, FLAC, MP4, MKV, MOV, WEBM (hasta 5 GB)
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* Options */}
+      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div>
+          <label className="block text-xs font-medium text-slate-400">Idioma del audio</label>
+          <select
+            value={language}
+            onChange={(e) => setLanguage(e.target.value)}
+            disabled={busy}
+            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+          >
+            {LANGUAGE_OPTIONS.map((opt) => (
+              <option key={opt.code} value={opt.code}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-slate-400">Modelo Whisper</label>
+          <select
+            value={modelSize}
+            onChange={(e) => setModelSize(e.target.value)}
+            disabled={busy}
+            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+          >
+            {allowedModels.map((m) => (
+              <option key={m} value={m}>
+                {m} {cachedModels.has(m) ? "(en caché)" : ""}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+          <label className="flex items-center gap-2 text-sm text-slate-200">
+            <input
+              type="checkbox"
+              checked={enableDiarization}
+              disabled={busy || !diarizationAvailable}
+              onChange={(e) => setEnableDiarization(e.target.checked)}
+              className="rounded border-slate-600 bg-slate-900"
+            />
+            <span>Identificar hablantes (diarización)</span>
+          </label>
+          {!diarizationAvailable ? (
+            <p className="mt-1 text-xs text-slate-500">
+              Disponible en Hito 1C (requiere pipeline pyannote en caché o HF_TOKEN).
+            </p>
+          ) : (
+            enableDiarization && (
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={numSpeakers}
+                onChange={(e) => setNumSpeakers(e.target.value)}
+                placeholder="Nº hablantes (opcional)"
+                className="mt-2 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white"
+              />
+            )
+          )}
+        </div>
+
+        <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+          <label className="block text-xs font-medium text-slate-400">Traducir salida a</label>
+          <select
+            value={translateTo}
+            onChange={(e) => setTranslateTo(e.target.value)}
+            disabled={busy || !translationAvailable}
+            className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100 disabled:opacity-50"
+          >
+            <option value="">Sin traducción</option>
+            {Array.from(new Set(translationPairs.map((p) => p.target))).map((tgt) => (
+              <option key={tgt} value={tgt}>
+                {tgt}
+              </option>
+            ))}
+          </select>
+          {!translationAvailable && (
+            <p className="mt-1 text-xs text-slate-500">
+              Traducción offline (Argos / MADLAD) se habilita en Hito 1C.
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Advanced options */}
+      <div className="mt-3">
+        <button
+          type="button"
+          onClick={() => setShowAdvanced((v) => !v)}
+          className="text-xs text-sky-400 hover:underline"
+        >
+          {showAdvanced ? "Ocultar opciones avanzadas" : "Mostrar opciones avanzadas"}
+        </button>
+        {showAdvanced && (
+          <div className="mt-2 grid grid-cols-1 gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3 sm:grid-cols-3">
+            <div className="sm:col-span-2">
+              <label className="block text-xs text-slate-400">
+                Prompt inicial (vocabulario o contexto)
+              </label>
+              <input
+                type="text"
+                maxLength={500}
+                value={initialPrompt}
+                onChange={(e) => setInitialPrompt(e.target.value)}
+                className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-400">Pista de audio (índice)</label>
+              <input
+                type="number"
+                min={0}
+                max={32}
+                value={audioTrack}
+                onChange={(e) => setAudioTrack(Number(e.target.value) || 0)}
+                className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+              />
+            </div>
+            <div className="sm:col-span-3">
+              <label className="block text-xs text-slate-400">
+                Palabras clave / hotwords (separadas por coma)
+              </label>
+              <input
+                type="text"
+                value={hotwordsRaw}
+                onChange={(e) => setHotwordsRaw(e.target.value)}
+                placeholder="Audio2text, FastAPI, Whisper"
+                className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Dedup confirmation prompt */}
+      {dedupPrompt && (
+        <div className="mt-4 rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-3.5 text-sm text-emerald-100">
+          <p className="font-medium">
+            Este archivo ya se procesó anteriormente (ahorro estimado:{" "}
+            {Math.round(dedupPrompt.info.saved_seconds_estimate || 0)} s).
+          </p>
+          <p className="mt-1 text-xs text-emerald-200/80">
+            Capas reutilizables: {(dedupPrompt.info.reusable_layers || []).join(", ") || "asr"}.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => dedupPrompt.resolve("reuse")}
+              className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+            >
+              Usar resultado existente
+            </button>
+            <button
+              type="button"
+              onClick={() => dedupPrompt.resolve("force")}
+              className="rounded-lg border border-emerald-400/50 px-3 py-1.5 text-xs text-emerald-200 hover:bg-emerald-900/40"
+            >
+              Reprocesar igual
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Progress / status */}
+      {(busy || paused || statusMessage) && (
+        <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/80 p-3">
+          <div className="flex items-center justify-between text-xs text-slate-300">
+            <span>{statusMessage || "Procesando..."}</span>
+            <span>{progressPct}%</span>
+          </div>
+          <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+            <div
+              className="h-full bg-sky-500 transition-all duration-200"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            {busy && stage === "hashing_full" && (
+              <button
+                type="button"
+                onClick={handleSkipVerification}
+                className="rounded border border-slate-600 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-800"
+              >
+                Omitir verificación
+              </button>
+            )}
+            {busy && stage === "uploading" && selectedFile && selectedFile.size > 20 * 1024 * 1024 && (
+              <button
+                type="button"
+                onClick={handlePause}
+                className="rounded border border-amber-500/50 px-2.5 py-1 text-xs text-amber-200 hover:bg-amber-950/50"
+              >
+                Pausar subida
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {error && (
+        <div className="mt-4 rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-sm text-rose-200">
+          {error}
+        </div>
+      )}
+
+      <div className="mt-4 flex justify-end">
+        <button
+          type="button"
+          disabled={!selectedFile || busy}
+          onClick={() => selectedFile && void runUpload(selectedFile, null)}
+          className="rounded-lg bg-sky-600 px-5 py-2 text-sm font-semibold text-white transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          {busy ? "Subiendo..." : "Transcribir"}
+        </button>
+      </div>
+    </section>
+  );
+};
