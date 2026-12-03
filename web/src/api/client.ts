@@ -1,0 +1,368 @@
+export interface ApiErrorEnvelope {
+  error: {
+    code: string;
+    message: string;
+    details: Record<string, unknown>;
+  };
+}
+
+export class ApiClientError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly code: string,
+    message: string,
+    public readonly details: Record<string, unknown> = {}
+  ) {
+    super(message);
+    this.name = "ApiClientError";
+  }
+}
+
+export interface JobOptionsPayload {
+  language?: string | null;
+  enable_diarization?: boolean;
+  num_speakers?: number | null;
+  min_speakers?: number | null;
+  max_speakers?: number | null;
+  translate_to?: string | null;
+  model_size?: string | null;
+  initial_prompt?: string | null;
+  hotwords?: string[] | null;
+  audio_track?: number;
+  reuse?: "auto" | "force";
+}
+
+export interface JobSummary {
+  id: string;
+  status: "queued" | "running" | "cancelling" | "completed" | "failed" | "cancelled";
+  stage: string | null;
+  progress_pct: number;
+  original_filename: string;
+  media_type: "audio" | "video" | null;
+  created_at: string;
+  updated_at: string;
+  duplicate_of_active?: boolean;
+}
+
+export interface JobDetail extends JobSummary {
+  options: Record<string, unknown>;
+  file_size_bytes: number;
+  duration_seconds: number | null;
+  detected_language: string | null;
+  language_probability: number | null;
+  queue_position: number | null;
+  eta_seconds: number | null;
+  attempts: number;
+  engine: Record<string, unknown> | null;
+  metrics: {
+    stage_seconds?: Record<string, number>;
+    model_load_seconds?: number;
+    rtf?: number;
+    effective_config?: Record<string, unknown>;
+    reused_layers?: string[];
+    saved_seconds_estimate?: number;
+  } | null;
+  warnings: Array<{ code: string; message: string }>;
+  error: { code: string; message: string } | null;
+  started_at: string | null;
+  completed_at: string | null;
+  input_sha256: string | null;
+  reuse: {
+    layers: Record<string, string | null>;
+    saved_seconds_estimate: number;
+  } | null;
+  depends_on_job_id: string | null;
+  has_playback: boolean;
+}
+
+export interface SegmentItem {
+  id: number;
+  source_segment_id: number;
+  start: number;
+  end: number;
+  speaker: string | null;
+  text: string;
+  translated_text: string | null;
+  flags: string[];
+}
+
+export interface JobResult {
+  schema_version: number;
+  job_id: string;
+  detected_language: string;
+  language_probability: number;
+  duration_seconds: number;
+  translated_to: string | null;
+  translation_backend: string | null;
+  full_text: string;
+  translated_full_text: string | null;
+  speakers: Array<{ id: string; total_speech_seconds: number }>;
+  warnings: Array<{ code: string; message: string }>;
+  segments: SegmentItem[];
+  reused_from?: Record<string, string | null>;
+}
+
+export interface SystemStatus {
+  device: string;
+  compute_type: string;
+  asr_mode: string;
+  default_whisper_model: string;
+  allowed_models: string[];
+  python_version: string;
+  ffmpeg_version: string | null;
+  free_disk_bytes: number;
+  queue_length: number;
+  capabilities: {
+    asr_models_allowed: string[];
+    asr_models_cached: string[];
+    diarization: boolean;
+    translation_backend: string;
+    translation_pairs: Array<{ source: string; target: string; pivot?: boolean }>;
+    allow_noncommercial_models: boolean;
+    offline_mode: boolean;
+  };
+  licenses: Array<{
+    id: string;
+    category: string;
+    license: string;
+    commercial_use: string;
+    obligations: string;
+  }>;
+}
+
+export interface DedupCandidate {
+  job_id: string;
+  original_filename: string;
+  model_size: string;
+  detected_language: string | null;
+  created_at: string;
+}
+
+export interface DedupLookupResponse {
+  match: "none" | "candidate" | "confirmed";
+  candidates?: DedupCandidate[] | null;
+  source_job_id?: string | null;
+  reusable_layers?: string[] | null;
+  missing_layers?: string[] | null;
+  media_available?: boolean | null;
+  saved_seconds_estimate?: number | null;
+}
+
+export interface UploadCreateResponse {
+  upload_id: string;
+  chunk_size: number;
+  max_chunk_size: number;
+  expires_at: string;
+}
+
+export interface UploadStatusResponse {
+  id: string;
+  status: string;
+  received_bytes: number;
+  total_size: number;
+  chunk_size: number;
+  expires_at: string;
+  job_id: string | null;
+}
+
+export class Audio2TextClient {
+  constructor(
+    private readonly apiKey: string,
+    private readonly baseUrl = "/api/v1",
+    private readonly fetchImpl: typeof fetch = fetch.bind(globalThis)
+  ) {}
+
+  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const headers = new Headers(init.headers);
+    headers.set("X-API-Key", this.apiKey);
+
+    const resp = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      ...init,
+      headers,
+    });
+
+    if (!resp.ok) {
+      let code = "HTTP_ERROR";
+      let message = `HTTP ${resp.status}`;
+      let details: Record<string, unknown> = {};
+      try {
+        const parsed = (await resp.json()) as Partial<ApiErrorEnvelope>;
+        if (parsed?.error) {
+          code = parsed.error.code || code;
+          message = parsed.error.message || message;
+          details = parsed.error.details || {};
+        }
+      } catch {
+        // non-JSON response
+      }
+      throw new ApiClientError(resp.status, code, message, details);
+    }
+
+    if (resp.status === 204) {
+      return undefined as T;
+    }
+    return (await resp.json()) as T;
+  }
+
+  verifyAuth(): Promise<{ valid: boolean; label: string }> {
+    return this.request("/auth/verify", { method: "POST" });
+  }
+
+  getSystemStatus(): Promise<SystemStatus> {
+    return this.request("/system/status");
+  }
+
+  listJobs(params: { limit?: number; offset?: number; status?: string; q?: string } = {}): Promise<{
+    items: JobSummary[];
+    total: number;
+  }> {
+    const qs = new URLSearchParams();
+    if (params.limit !== undefined) qs.set("limit", String(params.limit));
+    if (params.offset !== undefined) qs.set("offset", String(params.offset));
+    if (params.status) qs.set("status", params.status);
+    if (params.q) qs.set("q", params.q);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request(`/jobs${suffix}`);
+  }
+
+  getJob(jobId: string): Promise<JobDetail> {
+    return this.request(`/jobs/${jobId}`);
+  }
+
+  getJobResult(jobId: string, includeWords = false): Promise<JobResult> {
+    return this.request(`/jobs/${jobId}/result?include_words=${includeWords ? "true" : "false"}`);
+  }
+
+  createDirectJob(
+    file: Blob,
+    filename: string,
+    options: JobOptionsPayload,
+    idempotencyKey?: string
+  ): Promise<JobSummary> {
+    const form = new FormData();
+    form.append("file", file, filename);
+    form.append("options", JSON.stringify(options));
+    const headers: Record<string, string> = {};
+    if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+    return this.request("/jobs", { method: "POST", body: form, headers });
+  }
+
+  dedupLookup(payload: {
+    size: number;
+    quick_hash: string;
+    sha256?: string;
+    options: JobOptionsPayload;
+  }): Promise<DedupLookupResponse> {
+    return this.request("/dedup/lookup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  createJobFromExisting(
+    payload: { sha256: string; filename: string; options: JobOptionsPayload },
+    idempotencyKey?: string
+  ): Promise<JobSummary> {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+    return this.request("/jobs/from-existing", {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+  }
+
+  startUpload(payload: {
+    filename: string;
+    total_size: number;
+    options: JobOptionsPayload;
+    sha256?: string;
+    quick_hash?: string;
+  }): Promise<UploadCreateResponse | { dedup: DedupLookupResponse }> {
+    return this.request("/uploads", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  getUploadStatus(uploadId: string): Promise<UploadStatusResponse> {
+    return this.request(`/uploads/${uploadId}`);
+  }
+
+  patchUploadChunk(
+    uploadId: string,
+    offset: number,
+    chunk: Blob | ArrayBuffer | Uint8Array,
+    chunkSha256?: string
+  ): Promise<{ received_bytes: number; next_offset: number }> {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/offset+octet-stream",
+      "X-Chunk-Offset": String(offset),
+    };
+    if (chunkSha256) headers["X-Chunk-SHA256"] = chunkSha256;
+    const body: BodyInit =
+      chunk instanceof Uint8Array
+        ? chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength)
+        : chunk;
+    return this.request(`/uploads/${uploadId}`, {
+      method: "PATCH",
+      headers,
+      body,
+    });
+  }
+
+  completeUpload(uploadId: string): Promise<JobSummary> {
+    return this.request(`/uploads/${uploadId}/complete`, { method: "POST" });
+  }
+
+  abortUpload(uploadId: string): Promise<void> {
+    return this.request(`/uploads/${uploadId}`, { method: "DELETE" });
+  }
+
+  cancelJob(jobId: string): Promise<JobSummary> {
+    return this.request(`/jobs/${jobId}/cancel`, { method: "POST" });
+  }
+
+  retryJob(jobId: string): Promise<JobSummary> {
+    return this.request(`/jobs/${jobId}/retry`, { method: "POST" });
+  }
+
+  deleteJob(jobId: string): Promise<void> {
+    return this.request(`/jobs/${jobId}`, { method: "DELETE" });
+  }
+
+  async exportBlob(
+    jobId: string,
+    format: "txt" | "srt" | "vtt" | "json",
+    variant: "original" | "translated" = "original",
+    includeSpeakers = false
+  ): Promise<{ blob: Blob; filename: string }> {
+    const qs = new URLSearchParams({
+      format,
+      variant,
+      include_speakers: String(includeSpeakers),
+    });
+    const resp = await this.fetchImpl(`${this.baseUrl}/jobs/${jobId}/export?${qs.toString()}`, {
+      headers: { "X-API-Key": this.apiKey },
+    });
+    if (!resp.ok) {
+      throw new ApiClientError(resp.status, "EXPORT_ERROR", `Export failed (${resp.status})`);
+    }
+    const cd = resp.headers.get("content-disposition") || "";
+    const match = cd.match(/filename="([^"]+)"/);
+    const filename = match ? match[1] : `transcript.${format}`;
+    return { blob: await resp.blob(), filename };
+  }
+
+  async fetchPlaybackBlob(jobId: string): Promise<Blob> {
+    const resp = await this.fetchImpl(`${this.baseUrl}/jobs/${jobId}/playback`, {
+      headers: { "X-API-Key": this.apiKey },
+    });
+    if (!resp.ok) {
+      throw new ApiClientError(resp.status, "PLAYBACK_ERROR", `Playback failed (${resp.status})`);
+    }
+    return await resp.blob();
+  }
+}
