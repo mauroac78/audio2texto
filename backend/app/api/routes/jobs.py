@@ -4,6 +4,7 @@ import json
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, Response, UploadFile
+from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
@@ -24,12 +25,14 @@ from app.pipeline.exporters import export_result
 from app.pipeline.result_store import read_result_json
 from app.queue.sqlite_queue import SQLiteJobQueue
 from app.services.jobs import (
+    cancel_job,
     create_direct_upload_job,
     delete_terminal_job,
     get_job_or_404,
     job_to_detail,
     job_to_summary,
     list_jobs,
+    retry_job,
     safe_export_filename,
 )
 from app.services.storage import StorageService
@@ -179,6 +182,114 @@ def export_job(
         media_type=media_type,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.get("/{job_id}/playback")
+def stream_playback(
+    job_id: str,
+    request: Request,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    storage: StorageService = Depends(get_storage),
+) -> Response:
+    job = get_job_or_404(session, job_id, owner, settings)
+    if not job.playback_relpath:
+        raise AppError("NOT_FOUND", f"Playback audio for job '{job_id}' is not available.", status_code=404)
+    pb_path = storage.from_relpath(job.playback_relpath)
+    if not pb_path.exists():
+        raise AppError("NOT_FOUND", f"Playback audio file for job '{job_id}' is missing.", status_code=404)
+
+    file_size = pb_path.stat().st_size
+    range_header = request.headers.get("range")
+    if not range_header:
+        def _iter_full():
+            with pb_path.open("rb") as fh:
+                while chunk := fh.read(65536):
+                    yield chunk
+
+        return StreamingResponse(
+            _iter_full(),
+            status_code=200,
+            media_type="audio/ogg",
+            headers={
+                "Accept-Ranges": "bytes",
+                "Content-Length": str(file_size),
+            },
+        )
+
+    if not range_header.startswith("bytes="):
+        raise AppError("VALIDATION_ERROR", "Invalid Range header.", status_code=416)
+    spec = range_header[len("bytes=") :].split(",")[0].strip()
+    parts = spec.split("-", 1)
+    if len(parts) != 2:
+        raise AppError("VALIDATION_ERROR", "Invalid Range header.", status_code=416)
+    try:
+        if parts[0] == "":
+            suffix = int(parts[1])
+            start = max(0, file_size - suffix)
+            end = file_size - 1
+        else:
+            start = int(parts[0])
+            end = int(parts[1]) if parts[1] else file_size - 1
+    except ValueError as exc:
+        raise AppError("VALIDATION_ERROR", "Invalid Range bounds.", status_code=416) from exc
+
+    if start < 0 or end >= file_size or start > end:
+        return Response(
+            status_code=416,
+            headers={"Content-Range": f"bytes */{file_size}"},
+        )
+
+    length = end - start + 1
+
+    def _iter_range():
+        remaining = length
+        with pb_path.open("rb") as fh:
+            fh.seek(start)
+            while remaining > 0:
+                chunk = fh.read(min(65536, remaining))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+                yield chunk
+
+    return StreamingResponse(
+        _iter_range(),
+        status_code=206,
+        media_type="audio/ogg",
+        headers={
+            "Accept-Ranges": "bytes",
+            "Content-Range": f"bytes {start}-{end}/{file_size}",
+            "Content-Length": str(length),
+        },
+    )
+
+
+@router.post("/{job_id}/cancel", response_model=JobSummary)
+def cancel_job_endpoint(
+    job_id: str,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    storage: StorageService = Depends(get_storage),
+) -> JobSummary:
+    job = get_job_or_404(session, job_id, owner, settings)
+    updated = cancel_job(session, job, storage)
+    return job_to_summary(updated)
+
+
+@router.post("/{job_id}/retry", response_model=JobSummary, status_code=202)
+def retry_job_endpoint(
+    job_id: str,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    storage: StorageService = Depends(get_storage),
+) -> JobSummary:
+    job = get_job_or_404(session, job_id, owner, settings)
+    updated = retry_job(session, job, storage)
+    return job_to_summary(updated)
 
 
 @router.delete("/{job_id}", status_code=204)

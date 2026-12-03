@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import hashlib
 import json
 import re
@@ -14,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.api.schemas import JobDetail, JobErrorInfo, JobOptions, JobSummary
 from app.core.config import ALLOWED_EXTENSIONS, Settings
 from app.core.errors import AppError
-from app.db.models import ACTIVE_JOB_STATUSES, ApiKey, IdempotencyKey, Job
+from app.db.models import ACTIVE_JOB_STATUSES, ApiKey, IdempotencyKey, Job, TERMINAL_JOB_STATUSES
 from app.models.manager import ModelManager
 from app.queue.sqlite_queue import SQLiteJobQueue
 from app.services.hashing import compute_quick_hash_v1
@@ -281,3 +282,79 @@ def delete_terminal_job(
     storage.delete_job_dir(job.id)
     session.delete(job)
     session.commit()
+
+
+def cancel_job(
+    session: Session,
+    job: Job,
+    storage: StorageService,
+) -> Job:
+    if job.status in TERMINAL_JOB_STATUSES:
+        raise AppError(
+            code="JOB_NOT_CANCELLABLE",
+            message=f"Job '{job.id}' cannot be cancelled in status '{job.status}'.",
+            status_code=409,
+        )
+    now = datetime.now(timezone.utc)
+    if job.status == "queued":
+        storage.cleanup_work_dir(job.id)
+        job.status = "cancelled"
+        job.cancel_requested = True
+        job.lease_expires_at = None
+        job.completed_at = now
+    elif job.status in {"running", "cancelling"}:
+        job.status = "cancelling"
+        job.cancel_requested = True
+    job.updated_at = now
+    session.commit()
+    session.refresh(job)
+    return job
+
+
+def retry_job(
+    session: Session,
+    job: Job,
+    storage: StorageService,
+) -> Job:
+    if job.status in ACTIVE_JOB_STATUSES:
+        raise AppError(
+            code="JOB_ACTIVE",
+            message="Active job cannot be retried while running or queued.",
+            status_code=409,
+        )
+    if job.status == "completed":
+        raise AppError(
+            code="JOB_NOT_RETRYABLE",
+            message="Completed jobs cannot be retried.",
+            status_code=409,
+        )
+    input_exists = False
+    if job.input_relpath:
+        try:
+            input_exists = storage.from_relpath(job.input_relpath).exists()
+        except ValueError:
+            input_exists = False
+    if not input_exists:
+        raise AppError(
+            code="MEDIA_NOT_AVAILABLE",
+            message="Original media file is no longer available on disk for retry.",
+            status_code=409,
+        )
+
+    storage.cleanup_work_dir(job.id)
+    now = datetime.now(timezone.utc)
+    job.status = "queued"
+    job.stage = None
+    job.progress_pct = 0
+    job.cancel_requested = False
+    job.attempts = 0
+    job.worker_id = None
+    job.lease_expires_at = None
+    job.error_code = None
+    job.error_message = None
+    job.started_at = None
+    job.completed_at = None
+    job.updated_at = now
+    session.commit()
+    session.refresh(job)
+    return job

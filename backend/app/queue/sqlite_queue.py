@@ -124,6 +124,7 @@ class SQLiteJobQueue:
         engine: dict[str, Any],
         metrics: dict[str, Any],
         warnings: list[dict[str, Any]],
+        playback_relpath: str | None = None,
     ) -> None:
         now = datetime.now(timezone.utc)
         with self.Session() as session:
@@ -134,6 +135,8 @@ class SQLiteJobQueue:
             job.stage = "finalizing"
             job.progress_pct = 100
             job.result_relpath = result_relpath
+            if playback_relpath is not None:
+                job.playback_relpath = playback_relpath
             job.detected_language = detected_language
             job.language_probability = language_probability
             job.duration_seconds = duration_seconds

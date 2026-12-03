@@ -13,6 +13,7 @@ from app.core.config import Settings
 from app.core.logging import get_logger
 from app.queue.base import ClaimedJob
 from app.queue.sqlite_queue import SQLiteJobQueue
+from app.services.retention import RetentionService
 from app.services.storage import StorageService
 from app.worker.child import run_job_in_child
 from app.worker.lock import WorkerLock
@@ -62,6 +63,7 @@ class WorkerSupervisor:
         input_path = self.storage.from_relpath(claimed.input_relpath)
         work_wav = self.storage.job_work_wav_path(job_id)
         result_path = self.storage.job_result_path(job_id)
+        playback_path = self.storage.job_playback_path(job_id)
         ctx = multiprocessing.get_context("spawn")
 
         ladder = self._build_oom_ladder()
@@ -74,6 +76,8 @@ class WorkerSupervisor:
                 "input_path": str(input_path),
                 "work_wav": str(work_wav),
                 "result_path": str(result_path),
+                "playback_path": str(playback_path),
+                "keep_playback_audio": self.settings.keep_playback_audio,
                 "models_dir": str(self.settings.resolved_models_dir),
                 "options": claimed.options,
                 "existing_warnings": claimed.existing_warnings,
@@ -201,6 +205,11 @@ class WorkerSupervisor:
         self.storage.cleanup_work_dir(job_id)
 
         if final_outcome and final_outcome.get("type") == "completed":
+            pb_rel = (
+                self.storage.to_relpath(playback_path)
+                if final_outcome.get("playback_generated") and playback_path.exists()
+                else None
+            )
             self.queue.complete_job(
                 job_id=job_id,
                 result_relpath=self.storage.to_relpath(result_path),
@@ -211,6 +220,7 @@ class WorkerSupervisor:
                 engine=dict(final_outcome["engine"]),
                 metrics=dict(final_outcome["metrics"]),
                 warnings=list(final_outcome["warnings"]),
+                playback_relpath=pb_rel,
             )
             if not self.settings.keep_original_media:
                 self.storage.cleanup_input_dir(job_id)
@@ -240,14 +250,16 @@ class WorkerSupervisor:
 
     def _run_loop(self) -> None:
         self.storage.ensure_dirs()
+        retention = RetentionService(self.settings, self.engine, self.storage)
         last_reap = 0.0
         while not self._stop_event.is_set():
             now_m = time.monotonic()
             if now_m - last_reap >= self.settings.reaper_interval_seconds:
                 try:
                     self.queue.reap_expired_leases(self.storage)
+                    retention.run_maintenance()
                 except Exception:  # noqa: BLE001
-                    logger.exception("Reaper error", extra={"worker_id": self.worker_id})
+                    logger.exception("Reaper/maintenance error", extra={"worker_id": self.worker_id})
                 last_reap = now_m
 
             try:

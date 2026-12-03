@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,33 @@ from app.pipeline.asr import (
 from app.pipeline.media import FFmpegMediaProcessor
 from app.pipeline.result_store import write_result_json
 from app.pipeline.types import JobResultPayload
+
+
+def _encode_playback_opus(wav_path: Path, output_opus: Path) -> bool:
+    output_opus.parent.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            str(wav_path),
+            "-c:a",
+            "libopus",
+            "-b:a",
+            "32k",
+            str(output_opus),
+        ],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    return proc.returncode == 0 and output_opus.exists() and output_opus.stat().st_size > 0
 
 
 def _is_oom_error(exc: BaseException) -> bool:
@@ -106,6 +134,10 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
         )
         write_result_json(result_path, result_payload)
 
+        playback_generated = False
+        if payload.get("keep_playback_audio") and payload.get("playback_path"):
+            playback_generated = _encode_playback_opus(work_wav, Path(payload["playback_path"]))
+
         total_proc = sum(stage_seconds.values())
         rtf = round(total_proc / max(0.001, media_info.duration_seconds), 4)
         metrics = {
@@ -129,6 +161,7 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
                 "engine": asr_out.engine_info,
                 "metrics": metrics,
                 "warnings": warnings,
+                "playback_generated": playback_generated,
             }
         )
     except AppError as exc:
