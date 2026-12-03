@@ -105,6 +105,7 @@ def job_to_detail(job: Job, queue: SQLiteJobQueue) -> JobDetail:
         input_sha256=job.input_sha256,
         reuse=None,
         depends_on_job_id=job.depends_on_job_id,
+        has_playback=bool(job.playback_relpath),
     )
 
 

@@ -73,6 +73,7 @@ class JobDetail(JobSummary):
     input_sha256: str | None = None
     reuse: dict[str, Any] | None = None
     depends_on_job_id: str | None = None
+    has_playback: bool = False
 
 
 class JobListResponse(BaseModel):
@@ -87,3 +88,33 @@ class HealthResponse(BaseModel):
 class AuthVerifyResponse(BaseModel):
     valid: bool = True
     label: str
+
+
+class UploadCreateRequest(BaseModel):
+    filename: str = Field(min_length=1, max_length=512)
+    total_size: int = Field(gt=0)
+    options: JobOptions = Field(default_factory=JobOptions)
+    sha256: str | None = Field(default=None, min_length=64, max_length=64)
+    quick_hash: str | None = Field(default=None, max_length=80)
+
+
+class UploadCreateResponse(BaseModel):
+    upload_id: str
+    chunk_size: int
+    max_chunk_size: int
+    expires_at: datetime
+
+
+class UploadStatusResponse(BaseModel):
+    id: str
+    status: str
+    received_bytes: int
+    total_size: int
+    chunk_size: int
+    expires_at: datetime
+    job_id: str | None = None
+
+
+class UploadPatchResponse(BaseModel):
+    received_bytes: int
+    next_offset: int
