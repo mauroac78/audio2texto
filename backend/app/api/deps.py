@@ -1,0 +1,52 @@
+from __future__ import annotations
+
+from collections.abc import Generator
+
+from fastapi import Depends, Header, Request
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings
+from app.core.errors import AppError
+from app.core.security import verify_api_key
+from app.db.models import ApiKey
+from app.models.manager import ModelManager
+from app.queue.sqlite_queue import SQLiteJobQueue
+from app.services.storage import StorageService
+
+
+def get_app_settings(request: Request) -> Settings:
+    return request.app.state.settings
+
+
+def get_db(request: Request) -> Generator[Session, None, None]:
+    session = request.app.state.session_factory()
+    try:
+        yield session
+    finally:
+        session.close()
+
+
+def get_model_manager(request: Request) -> ModelManager:
+    return request.app.state.model_manager
+
+
+def get_storage(request: Request) -> StorageService:
+    return request.app.state.storage
+
+
+def get_job_queue(request: Request) -> SQLiteJobQueue:
+    return request.app.state.job_queue
+
+
+def require_api_key(
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+    session: Session = Depends(get_db),
+) -> ApiKey:
+    record = verify_api_key(session, x_api_key)
+    if record is None:
+        raise AppError(
+            code="UNAUTHORIZED",
+            message="Missing, invalid, or revoked X-API-Key.",
+            status_code=401,
+        )
+    return record
