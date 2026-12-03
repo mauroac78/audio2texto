@@ -24,11 +24,13 @@ worker-cpu = [
     "faster-whisper>=1.1.0,<2.0.0",
     "ctranslate2>=4.5.0,<5.0.0",
     "huggingface-hub>=0.24.0,<1.0.0",
+    "truststore>=0.10.0,<1.0.0",
 ]
 worker-gpu = [
     "faster-whisper>=1.1.0,<2.0.0",
     "ctranslate2>=4.5.0,<5.0.0",
     "huggingface-hub>=0.24.0,<1.0.0",
+    "truststore>=0.10.0,<1.0.0",
     "nvidia-ml-py>=12.560.0,<13.0.0",
 ]
 diarization = [
@@ -59,6 +61,7 @@ include = ["app*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+addopts = "-m 'not slow'"
 markers = [
     "slow: tests that load real ML models (opt-in via -m slow)",
 ]

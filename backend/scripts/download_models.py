@@ -13,7 +13,53 @@ from app.core.config import get_settings
 from app.models.manager import ModelEntry, ModelManager
 
 
+def _patch_proxy_head_content_length() -> None:
+    """Recover true Content-Length via streaming GET when proxies rewrite HEAD 200 to 0."""
+    import dataclasses
+    from huggingface_hub import file_download
+
+    if getattr(file_download.get_hf_file_metadata, "_a2t_patched", False):
+        return
+
+    original = file_download.get_hf_file_metadata
+
+    def _wrapped(*args, **kwargs):
+        meta = original(*args, **kwargs)
+        if meta.size == 0 and meta.location:
+            req_headers = dict(kwargs.get("headers") or {})
+            req_headers["Accept-Encoding"] = "identity"
+            token = kwargs.get("token")
+            if token and "authorization" not in {k.lower() for k in req_headers}:
+                req_headers["Authorization"] = f"Bearer {token}"
+            resp = file_download._request_wrapper(
+                method="GET",
+                url=meta.location,
+                headers=req_headers,
+                stream=True,
+                proxies=kwargs.get("proxies"),
+                timeout=kwargs.get("timeout") or 10,
+            )
+            try:
+                cl = resp.headers.get("Content-Length")
+                if cl is not None and cl.isdigit():
+                    return dataclasses.replace(meta, size=int(cl))
+            finally:
+                resp.close()
+        return meta
+
+    _wrapped._a2t_patched = True  # type: ignore[attr-defined]
+    file_download.get_hf_file_metadata = _wrapped
+
+
 def _download_entry(manager: ModelManager, entry: ModelEntry) -> Path:
+    try:
+        import truststore
+
+        truststore.inject_into_ssl()
+    except ImportError:
+        pass
+
+    _patch_proxy_head_content_length()
     from huggingface_hub import snapshot_download
 
     target = manager.cache_path_for(entry)
