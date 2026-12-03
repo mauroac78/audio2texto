@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+AUDIO_EXTENSIONS: frozenset[str] = frozenset(
+    {".mp3", ".wav", ".m4a", ".ogg", ".opus", ".flac", ".aac", ".wma", ".webm"}
+)
+VIDEO_EXTENSIONS: frozenset[str] = frozenset(
+    {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
+)
+ALLOWED_EXTENSIONS: frozenset[str] = AUDIO_EXTENSIONS | VIDEO_EXTENSIONS
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # Paths & database
+    data_dir: Path = Field(default=Path("./data"))
+    models_dir: Path | None = Field(default=None)
+    database_url: str | None = Field(default=None)
+
+    # Security
+    bootstrap_api_key: str | None = Field(default=None)
+    scope_jobs_by_key: bool = Field(default=False)
+    cors_origins: str = Field(default="")
+
+    # Upload & media limits
+    max_direct_upload_bytes: int = Field(default=209_715_200)
+    max_upload_size_bytes: int = Field(default=5_368_709_120)
+    upload_chunk_size_bytes: int = Field(default=5_242_880)
+    max_media_duration_seconds: int = Field(default=28_800)
+    min_free_disk_bytes: int = Field(default=2_147_483_648)
+    upload_session_ttl_hours: int = Field(default=24)
+
+    # Retention
+    keep_original_media: bool = Field(default=False)
+    keep_playback_audio: bool = Field(default=False)
+    failed_media_retention_hours: int = Field(default=48)
+    job_retention_days: int | None = Field(default=None)
+
+    # Worker & queue
+    embedded_worker: bool = Field(default=True)
+    worker_reuse_process: bool = Field(default=False)
+    job_max_attempts: int = Field(default=2)
+    lease_duration_seconds: int = Field(default=60)
+    heartbeat_interval_seconds: int = Field(default=10)
+    reaper_interval_seconds: int = Field(default=60)
+    worker_poll_interval_seconds: float = Field(default=0.5)
+    job_timeout_factor: float = Field(default=4.0)
+    job_timeout_base_seconds: int = Field(default=300)
+
+    # Models, hardware & licensing
+    device: str = Field(default="cpu")
+    compute_type: str = Field(default="int8")
+    asr_mode: str = Field(default="sequential")
+    asr_batch_size: int = Field(default=8)
+    asr_backend: str = Field(default="faster-whisper")
+    default_whisper_model: str = Field(default="small")
+    allowed_models: str = Field(default="tiny,base,small")
+    allow_noncommercial_models: bool = Field(default=False)
+    hf_hub_offline: bool = Field(default=True)
+    hf_token: str | None = Field(default=None)
+    gpu_memory_mode: str = Field(default="sequential")
+    translator_backend: str = Field(default="argos")
+    aligner_backend: str = Field(default="none")
+    diarization_cpu_fallback: bool = Field(default=True)
+
+    # ASR quality & dedup
+    lang_detect_windows: int = Field(default=3)
+    lang_confidence_warn: float = Field(default=0.5)
+    dedup_enabled: bool = Field(default=True)
+    dedup_client_min_bytes: int = Field(default=26_214_400)
+    reuse_across_engine_versions: bool = Field(default=True)
+    reuse_strict_compute: bool = Field(default=False)
+    asr_params_version: int = Field(default=1)
+
+    # Subtitles
+    sub_max_chars_per_line: int = Field(default=42)
+    sub_max_lines: int = Field(default=2)
+    sub_min_duration: float = Field(default=1.0)
+    sub_max_duration: float = Field(default=7.0)
+
+    # Logging
+    log_level: str = Field(default="INFO")
+
+    @field_validator("database_url", "bootstrap_api_key", "hf_token", mode="before")
+    @classmethod
+    def _empty_str_to_none(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @property
+    def resolved_data_dir(self) -> Path:
+        return self.data_dir.resolve()
+
+    @property
+    def resolved_models_dir(self) -> Path:
+        if self.models_dir is not None:
+            return self.models_dir.resolve()
+        return (self.resolved_data_dir / "models").resolve()
+
+    @property
+    def resolved_database_url(self) -> str:
+        if self.database_url:
+            return self.database_url
+        db_path = (self.resolved_data_dir / "app.db").resolve()
+        return f"sqlite:///{db_path.as_posix()}"
+
+    @property
+    def allowed_models_list(self) -> list[str]:
+        return [m.strip() for m in self.allowed_models.split(",") if m.strip()]
+
+    @property
+    def cors_origins_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()

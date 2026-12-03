@@ -1,0 +1,64 @@
+[build-system]
+requires = ["setuptools>=69.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "audio2text-backend"
+version = "0.1.0"
+description = "Audio2text modular backend API and worker"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+api = [
+    "fastapi>=0.115.0,<1.0.0",
+    "uvicorn[standard]>=0.30.0,<1.0.0",
+    "python-multipart>=0.0.9,<1.0.0",
+    "sqlalchemy>=2.0.30,<3.0.0",
+    "alembic>=1.13.0,<2.0.0",
+    "pydantic>=2.8.0,<3.0.0",
+    "pydantic-settings>=2.4.0,<3.0.0",
+    "pyyaml>=6.0.1,<7.0.0",
+]
+worker-cpu = [
+    "faster-whisper>=1.1.0,<2.0.0",
+    "ctranslate2>=4.5.0,<5.0.0",
+    "huggingface-hub>=0.24.0,<1.0.0",
+]
+worker-gpu = [
+    "faster-whisper>=1.1.0,<2.0.0",
+    "ctranslate2>=4.5.0,<5.0.0",
+    "huggingface-hub>=0.24.0,<1.0.0",
+    "nvidia-ml-py>=12.560.0,<13.0.0",
+]
+diarization = [
+    "pyannote.audio>=3.3.0,<4.0.0",
+]
+translation = [
+    "argostranslate>=1.9.6,<2.0.0",
+    "ctranslate2>=4.5.0,<5.0.0",
+    "sentencepiece>=0.2.0,<1.0.0",
+]
+alignment = [
+    "whisperx>=3.1.0,<4.0.0",
+]
+bench = [
+    "jiwer>=3.0.4,<4.0.0",
+    "sacrebleu>=2.4.0,<3.0.0",
+    "psutil>=6.0.0,<7.0.0",
+]
+dev = [
+    "pytest>=8.3.0,<9.0.0",
+    "httpx>=0.27.0,<1.0.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = [
+    "slow: tests that load real ML models (opt-in via -m slow)",
+]
