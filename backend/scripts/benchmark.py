@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import ctypes
 import importlib.metadata
 import inspect
 import json
@@ -81,6 +82,32 @@ def _ffmpeg_version() -> str:
     return "unavailable"
 
 
+def _windows_total_ram_gb() -> float | None:
+    if sys.platform != "win32":
+        return None
+    try:
+        class _MemoryStatusEx(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+
+        mem = _MemoryStatusEx()
+        mem.dwLength = ctypes.sizeof(_MemoryStatusEx)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(mem)):
+            return round(mem.ullTotalPhys / (1024**3), 1)
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
 def _collect_hardware_info() -> dict[str, Any]:
     ram_gb: float | None = None
     try:
@@ -88,7 +115,7 @@ def _collect_hardware_info() -> dict[str, Any]:
 
         ram_gb = round(psutil.virtual_memory().total / (1024**3), 1)
     except ImportError:
-        pass
+        ram_gb = _windows_total_ram_gb()
 
     gpu_name = "None"
     driver_version = "N/A"
