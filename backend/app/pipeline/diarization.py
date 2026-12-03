@@ -1,0 +1,293 @@
+from __future__ import annotations
+
+import contextlib
+import inspect
+import wave
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+from app.pipeline.types import Segment, WordTiming
+
+
+@dataclass(frozen=True)
+class SpeakerTurn:
+    """Contiguous time interval attributed to a raw speaker label."""
+
+    start: float
+    end: float
+    speaker: str
+
+
+class DiarizationEngine(Protocol):
+    """Protocol implemented by speaker diarization engines."""
+
+    def diarize(
+        self,
+        audio_path: Path,
+        *,
+        num_speakers: int | None = None,
+        min_speakers: int | None = None,
+        max_speakers: int | None = None,
+        device: str = "cpu",
+    ) -> list[SpeakerTurn]: ...
+
+
+def _best_speaker_for_interval(
+    start: float,
+    end: float,
+    sorted_turns: list[SpeakerTurn],
+) -> str:
+    """Return raw speaker label with maximum overlap, or nearest turn when disjoint."""
+    best_overlap = -1.0
+    best_speaker = sorted_turns[0].speaker
+    for turn in sorted_turns:
+        overlap = min(end, turn.end) - max(start, turn.start)
+        if overlap > best_overlap:
+            best_overlap = overlap
+            best_speaker = turn.speaker
+    if best_overlap > 0.0:
+        return best_speaker
+
+    best_dist = float("inf")
+    nearest_speaker = sorted_turns[0].speaker
+    for turn in sorted_turns:
+        dist = max(0.0, turn.start - end, start - turn.end)
+        if dist < best_dist:
+            best_dist = dist
+            nearest_speaker = turn.speaker
+    return nearest_speaker
+
+
+def assign_speakers_to_segments(
+    segments: list[Segment],
+    turns: list[SpeakerTurn],
+) -> tuple[list[Segment], list[dict[str, Any]]]:
+    """Assign word/segment speakers by turn overlap, normalize IDs, and re-segment (§3.2-3)."""
+    if not segments or not turns:
+        return list(segments), []
+
+    sorted_turns = sorted(turns, key=lambda t: (t.start, t.end))
+    speaker_map: dict[str, str] = {}
+
+    def _normalize(raw_label: str) -> str:
+        if raw_label not in speaker_map:
+            speaker_map[raw_label] = f"SPEAKER_{len(speaker_map):02d}"
+        return speaker_map[raw_label]
+
+    resegmented: list[Segment] = []
+    speech_totals: dict[str, float] = {}
+
+    for seg in segments:
+        if not seg.words:
+            raw = _best_speaker_for_interval(seg.start, seg.end, sorted_turns)
+            norm = _normalize(raw)
+            speech_totals[norm] = speech_totals.get(norm, 0.0) + max(0.0, seg.end - seg.start)
+            resegmented.append(
+                Segment(
+                    id=len(resegmented),
+                    source_segment_id=seg.source_segment_id,
+                    start=seg.start,
+                    end=seg.end,
+                    text=seg.text,
+                    speaker=norm,
+                    translated_text=seg.translated_text,
+                    avg_logprob=seg.avg_logprob,
+                    no_speech_prob=seg.no_speech_prob,
+                    flags=list(seg.flags),
+                    words=[],
+                )
+            )
+            continue
+
+        labeled_words: list[tuple[str, WordTiming]] = []
+        for word in seg.words:
+            raw = _best_speaker_for_interval(word.start, word.end, sorted_turns)
+            norm = _normalize(raw)
+            labeled_words.append(
+                (
+                    norm,
+                    WordTiming(
+                        start=word.start,
+                        end=word.end,
+                        word=word.word,
+                        probability=word.probability,
+                        speaker=norm,
+                    ),
+                )
+            )
+
+        run_speaker = labeled_words[0][0]
+        run_words: list[WordTiming] = []
+
+        def _flush_run(spk: str, words_run: list[WordTiming]) -> None:
+            if not words_run:
+                return
+            run_text = " ".join(w.word.strip() for w in words_run if w.word.strip())
+            if not run_text:
+                run_text = seg.text.strip()
+            run_start = words_run[0].start
+            run_end = words_run[-1].end
+            speech_totals[spk] = speech_totals.get(spk, 0.0) + max(0.0, run_end - run_start)
+            resegmented.append(
+                Segment(
+                    id=len(resegmented),
+                    source_segment_id=seg.source_segment_id,
+                    start=run_start,
+                    end=run_end,
+                    text=run_text,
+                    speaker=spk,
+                    translated_text=None,
+                    avg_logprob=seg.avg_logprob,
+                    no_speech_prob=seg.no_speech_prob,
+                    flags=list(seg.flags),
+                    words=list(words_run),
+                )
+            )
+
+        for spk, wt in labeled_words:
+            if spk != run_speaker:
+                _flush_run(run_speaker, run_words)
+                run_speaker = spk
+                run_words = [wt]
+            else:
+                run_words.append(wt)
+        _flush_run(run_speaker, run_words)
+
+    speakers = [
+        {"id": spk_id, "total_speech_seconds": round(speech_totals[spk_id], 3)}
+        for spk_id in sorted(speech_totals.keys())
+    ]
+    return resegmented, speakers
+
+
+def _wav_duration_seconds(audio_path: Path, default: float = 10.0) -> float:
+    try:
+        with contextlib.closing(wave.open(str(audio_path), "rb")) as wf:
+            frames = wf.getnframes()
+            rate = wf.getframerate()
+            if rate > 0 and frames > 0:
+                return frames / float(rate)
+    except Exception:  # noqa: BLE001
+        pass
+    return default
+
+
+class FakeDiarizationEngine:
+    """Deterministic zero-ML diarization engine for fast unit, contract & integration tests."""
+
+    def __init__(self, fail_mode: str | None = None) -> None:
+        self.fail_mode = fail_mode
+
+    def diarize(
+        self,
+        audio_path: Path,
+        *,
+        num_speakers: int | None = None,
+        min_speakers: int | None = None,
+        max_speakers: int | None = None,
+        device: str = "cpu",
+    ) -> list[SpeakerTurn]:
+        if self.fail_mode == "error":
+            raise RuntimeError("Simulated diarization backend failure.")
+        if self.fail_mode == "oom_once" and device == "cuda":
+            raise RuntimeError("CUDA out of memory while running diarization.")
+
+        duration = max(1.0, _wav_duration_seconds(audio_path))
+        if num_speakers is not None:
+            k = max(1, min(20, num_speakers))
+        else:
+            k = 2
+            if min_speakers is not None:
+                k = max(k, min_speakers)
+            if max_speakers is not None:
+                k = min(k, max_speakers)
+            k = max(1, k)
+
+        turns: list[SpeakerTurn] = []
+        slice_sec = duration / float(k)
+        for idx in range(k):
+            t_start = round(idx * slice_sec, 3)
+            t_end = round(duration if idx == k - 1 else (idx + 1) * slice_sec, 3)
+            if t_end > t_start:
+                turns.append(SpeakerTurn(start=t_start, end=t_end, speaker=f"RAW_SPK_{idx}"))
+        return turns
+
+
+class PyannoteDiarizationEngine:
+    """Offline-capable pyannote.audio diarization engine with lazy ML imports."""
+
+    MODEL_ID = "pyannote-speaker-diarization-3.1"
+    REPO_ID = "pyannote/speaker-diarization-3.1"
+
+    def __init__(
+        self,
+        models_dir: Path,
+        offline: bool = True,
+        hf_token: str | None = None,
+    ) -> None:
+        self.models_dir = models_dir
+        self.offline = offline
+        self.hf_token = hf_token
+
+    def _resolve_model_source(self) -> str:
+        local_dir = self.models_dir / "diarization" / self.MODEL_ID
+        if local_dir.exists() and (local_dir / "config.yaml").exists():
+            return str(local_dir)
+        if local_dir.exists() and any(local_dir.iterdir()):
+            return str(local_dir)
+        return self.REPO_ID
+
+    def diarize(
+        self,
+        audio_path: Path,
+        *,
+        num_speakers: int | None = None,
+        min_speakers: int | None = None,
+        max_speakers: int | None = None,
+        device: str = "cpu",
+    ) -> list[SpeakerTurn]:
+        import torch  # noqa: PLC0415
+        from pyannote.audio import Pipeline  # noqa: PLC0415
+
+        source = self._resolve_model_source()
+        load_kwargs: dict[str, Any] = {}
+        sig = inspect.signature(Pipeline.from_pretrained)
+        if "token" in sig.parameters:
+            load_kwargs["token"] = self.hf_token
+        elif "use_auth_token" in sig.parameters:
+            load_kwargs["use_auth_token"] = self.hf_token
+        if "local_files_only" in sig.parameters and self.offline:
+            load_kwargs["local_files_only"] = True
+
+        pipeline = Pipeline.from_pretrained(source, **load_kwargs)
+        if pipeline is None:
+            raise RuntimeError(f"Failed to load pyannote pipeline from '{source}'.")
+
+        try:
+            pipeline.to(torch.device(device))
+            infer_kwargs: dict[str, Any] = {}
+            if num_speakers is not None:
+                infer_kwargs["num_speakers"] = num_speakers
+            else:
+                if min_speakers is not None:
+                    infer_kwargs["min_speakers"] = min_speakers
+                if max_speakers is not None:
+                    infer_kwargs["max_speakers"] = max_speakers
+
+            diarization = pipeline(str(audio_path), **infer_kwargs)
+            turns: list[SpeakerTurn] = []
+            for turn, _, speaker in diarization.itertracks(yield_label=True):
+                if float(turn.end) > float(turn.start):
+                    turns.append(
+                        SpeakerTurn(
+                            start=float(turn.start),
+                            end=float(turn.end),
+                            speaker=str(speaker),
+                        )
+                    )
+            return turns
+        finally:
+            del pipeline
+            if device == "cuda" and torch.cuda.is_available():
+                torch.cuda.empty_cache()
