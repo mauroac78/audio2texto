@@ -1,0 +1,291 @@
+from __future__ import annotations
+
+import multiprocessing
+import queue as stdlib_queue
+import threading
+import time
+import uuid
+from typing import Any
+
+from sqlalchemy import Engine
+
+from app.core.config import Settings
+from app.core.logging import get_logger
+from app.queue.base import ClaimedJob
+from app.queue.sqlite_queue import SQLiteJobQueue
+from app.services.storage import StorageService
+from app.worker.child import run_job_in_child
+from app.worker.lock import WorkerLock
+
+logger = get_logger("app.worker.supervisor")
+
+
+class WorkerSupervisor:
+    """Supervises one spawned child process per job with leases, heartbeats, reaper, and OOM ladder."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        engine: Engine,
+        worker_id: str | None = None,
+    ) -> None:
+        self.settings = settings
+        self.engine = engine
+        self.worker_id = worker_id or f"worker-{uuid.uuid4().hex[:8]}"
+        self.storage = StorageService(settings)
+        self.queue = SQLiteJobQueue(
+            engine=engine,
+            lease_duration_seconds=settings.lease_duration_seconds,
+            max_attempts=settings.job_max_attempts,
+        )
+        self.lock = WorkerLock(settings.resolved_data_dir / "worker.lock")
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def _build_oom_ladder(self) -> list[tuple[str, str]]:
+        """Ordered (asr_mode, compute_type) attempts on CUDA OOM (§3.4)."""
+        initial = (self.settings.asr_mode, self.settings.compute_type)
+        ladder = [initial]
+        if self.settings.device == "cuda":
+            if initial[0] == "batched":
+                ladder.append(("sequential", initial[1]))
+            if initial[1] == "float16":
+                ladder.append(("sequential", "int8_float16"))
+        return ladder
+
+    def _execute_claimed_job(self, claimed: ClaimedJob) -> None:
+        job_id = claimed.job_id
+        if not claimed.input_relpath:
+            self.queue.fail_job(job_id, "INVALID_MEDIA", "Job has no input media path.")
+            return
+
+        input_path = self.storage.from_relpath(claimed.input_relpath)
+        work_wav = self.storage.job_work_wav_path(job_id)
+        result_path = self.storage.job_result_path(job_id)
+        ctx = multiprocessing.get_context("spawn")
+
+        ladder = self._build_oom_ladder()
+        final_outcome: dict[str, Any] | None = None
+
+        for attempt_idx, (asr_mode, compute_type) in enumerate(ladder):
+            ipc_queue = ctx.Queue()
+            payload = {
+                "job_id": job_id,
+                "input_path": str(input_path),
+                "work_wav": str(work_wav),
+                "result_path": str(result_path),
+                "models_dir": str(self.settings.resolved_models_dir),
+                "options": claimed.options,
+                "existing_warnings": claimed.existing_warnings,
+                "max_media_duration_seconds": self.settings.max_media_duration_seconds,
+                "asr_backend": self.settings.asr_backend,
+                "hf_hub_offline": self.settings.hf_hub_offline,
+                "default_whisper_model": self.settings.default_whisper_model,
+                "asr_mode": asr_mode,
+                "asr_batch_size": self.settings.asr_batch_size,
+                "device": self.settings.device,
+                "compute_type": compute_type,
+                "lang_detect_windows": self.settings.lang_detect_windows,
+                "lang_confidence_warn": self.settings.lang_confidence_warn,
+            }
+
+            proc = ctx.Process(target=run_job_in_child, args=(payload, ipc_queue), daemon=False)
+            proc.start()
+
+            last_heartbeat = time.monotonic()
+            last_progress_persist = 0.0
+            last_progress_pct = -1
+            last_stage = ""
+            started_mono = time.monotonic()
+            known_duration: float | None = None
+            cancelled = False
+            timed_out = False
+            outcome: dict[str, Any] | None = None
+
+            while True:
+                # Drain IPC messages
+                while True:
+                    try:
+                        msg = ipc_queue.get_nowait()
+                    except stdlib_queue.Empty:
+                        break
+                    msg_type = msg.get("type")
+                    if msg_type == "progress":
+                        stage = str(msg["stage"])
+                        pct = int(msg["progress_pct"])
+                        now_m = time.monotonic()
+                        if msg.get("duration_seconds") is not None:
+                            known_duration = float(msg["duration_seconds"])
+                        if (
+                            stage != last_stage
+                            or abs(pct - last_progress_pct) >= 1
+                            and (now_m - last_progress_persist) >= 2.0
+                            or pct in {1, 5, 95, 100}
+                        ):
+                            self.queue.update_progress(
+                                job_id=job_id,
+                                stage=stage,
+                                progress_pct=pct,
+                                media_type=msg.get("media_type"),
+                                duration_seconds=msg.get("duration_seconds"),
+                            )
+                            last_stage = stage
+                            last_progress_pct = pct
+                            last_progress_persist = now_m
+                    elif msg_type in {"completed", "failed", "oom"}:
+                        outcome = msg
+
+                now_m = time.monotonic()
+                if now_m - last_heartbeat >= self.settings.heartbeat_interval_seconds:
+                    self.queue.renew_lease(job_id, self.worker_id)
+                    last_heartbeat = now_m
+
+                if self.queue.is_cancel_requested(job_id):
+                    cancelled = True
+                    proc.terminate()
+                    proc.join(timeout=10)
+                    if proc.is_alive():
+                        proc.kill()
+                        proc.join(timeout=5)
+                    break
+
+                timeout_limit = (
+                    (known_duration or 600.0) * self.settings.job_timeout_factor
+                    + self.settings.job_timeout_base_seconds
+                )
+                if (now_m - started_mono) > timeout_limit:
+                    timed_out = True
+                    proc.terminate()
+                    proc.join(timeout=10)
+                    if proc.is_alive():
+                        proc.kill()
+                        proc.join(timeout=5)
+                    break
+
+                if not proc.is_alive():
+                    # Drain any remaining IPC messages emitted just before exit
+                    while True:
+                        try:
+                            msg = ipc_queue.get_nowait()
+                        except stdlib_queue.Empty:
+                            break
+                        if msg.get("type") in {"completed", "failed", "oom"}:
+                            outcome = msg
+                    break
+
+                time.sleep(0.1)
+
+            proc.join(timeout=5)
+            ipc_queue.close()
+
+            if cancelled:
+                self.storage.cleanup_work_dir(job_id)
+                self.queue.mark_cancelled(job_id)
+                return
+
+            if timed_out:
+                self.storage.cleanup_work_dir(job_id)
+                self.queue.fail_job(job_id, "JOB_TIMEOUT", "Job exceeded maximum allowed duration.")
+                return
+
+            if outcome and outcome.get("type") == "oom" and attempt_idx < len(ladder) - 1:
+                logger.warning(
+                    "CUDA OOM detected; retrying with reduced configuration",
+                    extra={"job_id": job_id, "worker_id": self.worker_id},
+                )
+                continue
+
+            final_outcome = outcome
+            break
+
+        self.storage.cleanup_work_dir(job_id)
+
+        if final_outcome and final_outcome.get("type") == "completed":
+            self.queue.complete_job(
+                job_id=job_id,
+                result_relpath=self.storage.to_relpath(result_path),
+                detected_language=str(final_outcome["detected_language"]),
+                language_probability=float(final_outcome["language_probability"]),
+                duration_seconds=float(final_outcome["duration_seconds"]),
+                media_type=str(final_outcome["media_type"]),
+                engine=dict(final_outcome["engine"]),
+                metrics=dict(final_outcome["metrics"]),
+                warnings=list(final_outcome["warnings"]),
+            )
+            if not self.settings.keep_original_media:
+                self.storage.cleanup_input_dir(job_id)
+        elif final_outcome and final_outcome.get("type") in {"failed", "oom"}:
+            self.queue.fail_job(
+                job_id=job_id,
+                error_code=str(final_outcome["error_code"]),
+                error_message=str(final_outcome["error_message"]),
+                warnings=list(final_outcome.get("warnings") or []),
+            )
+        else:
+            self.queue.fail_job(
+                job_id=job_id,
+                error_code="INTERNAL_ERROR",
+                error_message="Worker child exited unexpectedly without reporting an outcome.",
+            )
+
+    def process_one(self) -> bool:
+        """Claim and execute a single queued job synchronously (useful for tests & CLI)."""
+        self.storage.ensure_dirs()
+        self.queue.reap_expired_leases(self.storage)
+        claimed = self.queue.claim_next(self.worker_id)
+        if claimed is None:
+            return False
+        self._execute_claimed_job(claimed)
+        return True
+
+    def _run_loop(self) -> None:
+        self.storage.ensure_dirs()
+        last_reap = 0.0
+        while not self._stop_event.is_set():
+            now_m = time.monotonic()
+            if now_m - last_reap >= self.settings.reaper_interval_seconds:
+                try:
+                    self.queue.reap_expired_leases(self.storage)
+                except Exception:  # noqa: BLE001
+                    logger.exception("Reaper error", extra={"worker_id": self.worker_id})
+                last_reap = now_m
+
+            try:
+                claimed = self.queue.claim_next(self.worker_id)
+            except Exception:  # noqa: BLE001
+                logger.exception("Claim error", extra={"worker_id": self.worker_id})
+                claimed = None
+
+            if claimed is not None:
+                self._execute_claimed_job(claimed)
+            else:
+                self._stop_event.wait(timeout=self.settings.worker_poll_interval_seconds)
+
+    def start_background(self) -> bool:
+        if not self.lock.acquire():
+            logger.info(
+                "Another worker supervisor holds worker.lock; skipping embedded worker start.",
+                extra={"worker_id": self.worker_id},
+            )
+            return False
+        self._stop_event.clear()
+        self._thread = threading.Thread(
+            target=self._run_loop, name=f"supervisor-{self.worker_id}", daemon=True
+        )
+        self._thread.start()
+        return True
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        if self._thread is not None:
+            self._thread.join(timeout=15)
+            self._thread = None
+        self.lock.release()
+
+    def run_forever(self) -> None:
+        if not self.lock.acquire():
+            raise RuntimeError("Could not acquire worker.lock; another supervisor is running.")
+        try:
+            self._run_loop()
+        finally:
+            self.lock.release()
