@@ -59,14 +59,17 @@ class WorkerSupervisor:
 
     def _execute_claimed_job(self, claimed: ClaimedJob) -> None:
         job_id = claimed.job_id
-        reused_asr_from = (claimed.options or {}).get("_reused_asr_from")
+        opts = claimed.options or {}
+        reused_asr_from = opts.get("_reused_asr_from")
+        reused_diar_from = opts.get("_reused_diarization_from")
+        base_result_job_id = reused_diar_from or reused_asr_from
         reused_asr_result_path: str | None = None
         known_media_type: str | None = None
         known_engine: dict[str, Any] | None = None
 
-        if reused_asr_from:
+        if base_result_job_id:
             with create_session_factory(self.engine)() as s:
-                src = s.get(Job, str(reused_asr_from))
+                src = s.get(Job, str(base_result_job_id))
                 if src and src.result_relpath:
                     reused_asr_result_path = str(self.storage.from_relpath(src.result_relpath))
                     known_media_type = src.media_type
@@ -99,16 +102,29 @@ class WorkerSupervisor:
                 "existing_warnings": claimed.existing_warnings,
                 "reused_asr_result_path": reused_asr_result_path,
                 "reused_asr_job_id": reused_asr_from,
+                "reused_diarization_job_id": reused_diar_from,
                 "known_media_type": known_media_type,
                 "known_engine": known_engine,
                 "max_media_duration_seconds": self.settings.max_media_duration_seconds,
                 "asr_backend": self.settings.asr_backend,
+                "diarization_backend": self.settings.diarization_backend,
+                "diarization_cpu_fallback": self.settings.diarization_cpu_fallback,
+                "aligner_backend": self.settings.aligner_backend,
                 "hf_hub_offline": self.settings.hf_hub_offline,
+                "hf_token": self.settings.hf_token,
                 "default_whisper_model": self.settings.default_whisper_model,
                 "asr_mode": asr_mode,
                 "asr_batch_size": self.settings.asr_batch_size,
                 "device": self.settings.device,
                 "compute_type": compute_type,
+                "translator_backend": self.settings.translator_backend,
+                "translation_max_tokens": self.settings.translation_max_tokens,
+                "allow_noncommercial_models": self.settings.allow_noncommercial_models,
+                "argos_packages_dir": (
+                    str(self.settings.argos_packages_dir)
+                    if self.settings.argos_packages_dir is not None
+                    else None
+                ),
                 "lang_detect_windows": self.settings.lang_detect_windows,
                 "lang_confidence_warn": self.settings.lang_confidence_warn,
             }
@@ -144,7 +160,7 @@ class WorkerSupervisor:
                             stage != last_stage
                             or abs(pct - last_progress_pct) >= 1
                             and (now_m - last_progress_persist) >= 2.0
-                            or pct in {1, 5, 95, 100}
+                            or pct in {1, 5, 70, 85, 95, 100}
                         ):
                             self.queue.update_progress(
                                 job_id=job_id,

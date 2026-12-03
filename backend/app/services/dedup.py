@@ -167,7 +167,7 @@ def find_reusable_layers(
             Job.status == "completed",
             Job.result_relpath.is_not(None),
         )
-        .order_by(Job.created_at.desc())
+        .order_by(JobLayer.source_job_id.is_(None).desc(), Job.created_at.desc())
     )
     stmt = _scope_query(stmt, owner, settings)
 
@@ -201,7 +201,7 @@ def find_reusable_layers(
                 Job.status == "completed",
                 Job.result_relpath.is_not(None),
             )
-            .order_by(Job.created_at.desc())
+            .order_by(JobLayer.source_job_id.is_(None).desc(), Job.created_at.desc())
         )
         opt_stmt = _scope_query(opt_stmt, owner, settings)
         found_opt: tuple[JobLayer, Job] | None = None
@@ -269,12 +269,39 @@ def materialize_reused_result(
     metrics: dict[str, Any] | None = None,
 ) -> str:
     """Create an independent result.json copy for new_job_id from reused layers (§3.6.4)."""
-    src_path = storage.from_relpath(plan.source_job.result_relpath)  # type: ignore[arg-type]
+    # Choose the richest reusable source job (translation > diarization > asr)
+    chosen_relpath = plan.source_job.result_relpath
+    if "translation" in plan.layer_sources:
+        tr_job_id = plan.layer_sources["translation"][0]
+        if tr_job_id != plan.source_job.id:
+            candidate = storage.job_result_path(tr_job_id)
+            if candidate.exists():
+                chosen_relpath = storage.to_relpath(candidate)
+    elif "diarization" in plan.layer_sources:
+        diar_job_id = plan.layer_sources["diarization"][0]
+        if diar_job_id != plan.source_job.id:
+            candidate = storage.job_result_path(diar_job_id)
+            if candidate.exists():
+                chosen_relpath = storage.to_relpath(candidate)
+
+    src_path = storage.from_relpath(chosen_relpath)  # type: ignore[arg-type]
     payload = read_result_json(src_path)
     payload.job_id = new_job_id
     payload.reused_from = {
         layer: src_id for layer, (src_id, _) in plan.layer_sources.items()
     }
+    if "translation" not in plan.layer_sources:
+        payload.translated_to = None
+        payload.translation_backend = None
+        payload.translated_full_text = None
+        for seg in payload.segments:
+            seg.translated_text = None
+    if "diarization" not in plan.layer_sources:
+        payload.speakers = []
+        for seg in payload.segments:
+            seg.speaker = None
+            for w in seg.words:
+                w.speaker = None
     if options is not None:
         payload.options = {k: v for k, v in options.items() if not str(k).startswith("_")}
     if plan.source_job.engine is not None:
@@ -354,10 +381,22 @@ def record_completed_job_layers_and_unblock(
         return
     options = dict(job.options or {})
     reused_asr_from = options.get("_reused_asr_from")
+    reused_diar_from = options.get("_reused_diarization_from")
     engine_ver = None
     if job.engine:
         engine_ver = f"{job.engine.get('asr', '')}:{job.engine.get('ctranslate2', '')}"
     keys = compute_layer_keys(job.input_sha256, options, settings, engine_version=engine_ver)
+
+    warning_codes = {str(w.get("code", "")) for w in (job.warnings or [])}
+    if "DIARIZATION_FAILED" in warning_codes:
+        keys.pop("diarization", None)
+    if warning_codes & {
+        "TRANSLATION_FAILED",
+        "TRANSLATION_PAIR_UNSUPPORTED",
+        "TRANSLATION_SKIPPED_SAME_LANGUAGE",
+    }:
+        keys.pop("translation", None)
+
     stage_secs = dict((job.metrics or {}).get("stage_seconds") or {})
     reused_sources: dict[str, tuple[str, float]] = {}
     if reused_asr_from:
@@ -365,6 +404,12 @@ def record_completed_job_layers_and_unblock(
         reused_sources["asr"] = (
             str(reused_asr_from),
             float(src_layer.stage_seconds or 0.0) if src_layer else 0.0,
+        )
+    if reused_diar_from and "diarization" in keys:
+        src_diar = session.get(JobLayer, (reused_diar_from, "diarization"))
+        reused_sources["diarization"] = (
+            str(reused_diar_from),
+            float(src_diar.stage_seconds or 0.0) if src_diar else 0.0,
         )
     record_job_layers(
         session=session,

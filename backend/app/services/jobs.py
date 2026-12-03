@@ -278,7 +278,9 @@ def create_job_with_dedup(
 
             # Partial layer reuse (ASR exists, optional stage missing)
             opts_with_reuse = dict(validated_options)
-            opts_with_reuse["_reused_asr_from"] = plan.source_job.id
+            opts_with_reuse["_reused_asr_from"] = plan.layer_sources["asr"][0]
+            if "diarization" in plan.reusable_layers:
+                opts_with_reuse["_reused_diarization_from"] = plan.layer_sources["diarization"][0]
             job = Job(
                 id=job_id,
                 status="queued",
@@ -553,7 +555,9 @@ def create_job_from_existing(
             shutil.copy2(src_media, dest_media)
             copied_input_relpath = storage.to_relpath(dest_media)
         opts_with_reuse = dict(validated_options)
-        opts_with_reuse["_reused_asr_from"] = plan.source_job.id
+        opts_with_reuse["_reused_asr_from"] = plan.layer_sources["asr"][0]
+        if "diarization" in plan.reusable_layers:
+            opts_with_reuse["_reused_diarization_from"] = plan.layer_sources["diarization"][0]
         job = Job(
             id=job_id,
             status="queued",

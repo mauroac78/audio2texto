@@ -6,14 +6,21 @@ from pathlib import Path
 from typing import Any
 
 from app.core.errors import AppError
+from app.pipeline.alignment import WhisperXAlignmentEngine
 from app.pipeline.asr import (
     FakeTranscriptionEngine,
     FasterWhisperEngine,
     TranscriptionRequest,
 )
+from app.pipeline.diarization import (
+    FakeDiarizationEngine,
+    PyannoteDiarizationEngine,
+    assign_speakers_to_segments,
+)
 from app.pipeline.media import FFmpegMediaProcessor
 from app.pipeline.result_store import read_result_json, write_result_json
-from app.pipeline.types import JobResultPayload
+from app.pipeline.translation import create_translation_engine, translate_segments
+from app.pipeline.types import JobResultPayload, Segment, WordTiming
 
 
 def _encode_playback_opus(wav_path: Path, output_opus: Path) -> bool:
@@ -48,6 +55,65 @@ def _is_oom_error(exc: BaseException) -> bool:
     return "out of memory" in msg or "cuda error: out of memory" in msg or "cublas" in msg
 
 
+def _create_diarization_engine(
+    payload: dict[str, Any],
+    models_dir: Path,
+) -> FakeDiarizationEngine | PyannoteDiarizationEngine:
+    backend = str(payload.get("diarization_backend", "pyannote")).strip().lower()
+    if backend == "fake":
+        return FakeDiarizationEngine()
+    if backend == "fake_fail":
+        return FakeDiarizationEngine(fail_mode="error")
+    if backend == "fake_oom_once":
+        return FakeDiarizationEngine(fail_mode="oom_once")
+    return PyannoteDiarizationEngine(
+        models_dir=models_dir,
+        offline=bool(payload.get("hf_hub_offline", True)),
+        hf_token=payload.get("hf_token"),
+    )
+
+
+def _persist_result_snapshot(
+    *,
+    result_path: Path,
+    job_id: str,
+    detected_language: str,
+    language_probability: float,
+    duration_seconds: float,
+    full_text: str,
+    segments: list[Segment],
+    speakers: list[dict[str, Any]],
+    translated_to: str | None,
+    translation_backend: str | None,
+    translated_full_text: str | None,
+    warnings: list[dict[str, Any]],
+    reused_from: dict[str, str | None],
+    public_options: dict[str, Any],
+    engine_info: dict[str, Any],
+    metrics: dict[str, Any],
+) -> None:
+    write_result_json(
+        result_path,
+        JobResultPayload(
+            job_id=job_id,
+            detected_language=detected_language,
+            language_probability=language_probability,
+            duration_seconds=duration_seconds,
+            full_text=full_text,
+            segments=segments,
+            translated_to=translated_to,
+            translation_backend=translation_backend,
+            translated_full_text=translated_full_text,
+            speakers=speakers,
+            warnings=warnings,
+            reused_from=reused_from,
+            options=public_options,
+            engine=engine_info,
+            metrics=metrics,
+        ),
+    )
+
+
 def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
     """Entry point executed inside a spawned child process (one child per job, §2 & §3.4)."""
     job_id: str = payload["job_id"]
@@ -60,13 +126,29 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
 
     stage_seconds: dict[str, float] = {}
     warnings: list[dict[str, Any]] = list(existing_warnings)
+    public_options = {k: v for k, v in options.items() if not str(k).startswith("_")}
 
     try:
         reused_asr_result = payload.get("reused_asr_result_path")
         reused_asr_job_id = payload.get("reused_asr_job_id")
+        reused_diar_job_id = payload.get("reused_diarization_job_id")
+
+        want_diar = bool(options.get("enable_diarization")) and not reused_diar_job_id
+        want_trans = bool(options.get("translate_to"))
+
+        asr_end = 70 if (want_diar or want_trans) else 95
+        diar_start, diar_end = 70, (85 if want_trans else 95)
+        trans_start, trans_end = (85 if want_diar else 70), 95
+
+        speakers: list[dict[str, Any]] = []
+        translated_to: str | None = None
+        translation_backend: str | None = None
+        translated_full_text: str | None = None
+        reused_from: dict[str, str | None] = {}
+        reused_layers: list[str] = []
 
         if reused_asr_result:
-            # Reuse existing ASR layer without running FFmpeg/ASR again (§3.6.3)
+            # Reuse existing ASR layer (§3.6.3); extract audio only if diarization is newly requested
             src_payload = read_result_json(Path(reused_asr_result))
             detected_language = src_payload.detected_language
             language_probability = src_payload.language_probability
@@ -74,160 +156,351 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
             media_type = str(payload.get("known_media_type") or "audio")
             engine_info = dict(payload.get("known_engine") or {"asr": "reused"})
             model_load_seconds = 0.0
-
-            if options.get("translate_to") and options.get("translate_to") == detected_language:
-                warnings.append(
-                    {
-                        "code": "TRANSLATION_SKIPPED_SAME_LANGUAGE",
-                        "message": f"Target translation language '{detected_language}' matches source language.",
-                    }
+            full_text = src_payload.full_text
+            speakers = list(src_payload.speakers) if reused_diar_job_id else []
+            segments = [
+                Segment(
+                    id=s.id,
+                    source_segment_id=s.source_segment_id,
+                    start=s.start,
+                    end=s.end,
+                    text=s.text,
+                    speaker=s.speaker if reused_diar_job_id else None,
+                    translated_text=None,
+                    avg_logprob=s.avg_logprob,
+                    no_speech_prob=s.no_speech_prob,
+                    flags=list(s.flags),
+                    words=(
+                        list(s.words)
+                        if reused_diar_job_id
+                        else [
+                            WordTiming(
+                                start=w.start,
+                                end=w.end,
+                                word=w.word,
+                                probability=w.probability,
+                                speaker=None,
+                            )
+                            for w in s.words
+                        ]
+                    ),
                 )
+                for s in src_payload.segments
+            ]
+            reused_from = {"asr": reused_asr_job_id}
+            reused_layers = ["asr"]
+            if reused_diar_job_id:
+                reused_from["diarization"] = reused_diar_job_id
+                reused_layers.append("diarization")
 
-            public_options = {
-                k: v for k, v in options.items() if not str(k).startswith("_")
+            if want_diar:
+                if input_path is None or not input_path.exists():
+                    warnings.append(
+                        {
+                            "code": "DIARIZATION_FAILED",
+                            "message": "Original media is unavailable on disk for diarization.",
+                        }
+                    )
+                    want_diar = False
+                else:
+                    event_queue.put({"type": "progress", "stage": "extracting_audio", "progress_pct": 1})
+                    t0 = time.perf_counter()
+                    media_proc = FFmpegMediaProcessor(
+                        max_duration_seconds=int(payload["max_media_duration_seconds"])
+                    )
+                    media_info = media_proc.probe_and_extract(
+                        input_path=input_path,
+                        output_wav=work_wav,
+                        audio_track=int(options.get("audio_track", 0)),
+                    )
+                    stage_seconds["extracting_audio"] = round(time.perf_counter() - t0, 3)
+                    warnings.extend(media_info.warnings)
+
+            effective_cfg: dict[str, Any] = {
+                "device": str(payload["device"]),
+                "compute_type": str(payload["compute_type"]),
+                "asr_mode": str(payload["asr_mode"]),
+                "model_size": str(options.get("model_size") or payload["default_whisper_model"]),
             }
-            partial_metrics = {
-                "stage_seconds": stage_seconds,
-                "model_load_seconds": model_load_seconds,
-                "rtf": 0.0,
-                "reused_layers": ["asr"],
-            }
-            event_queue.put({"type": "progress", "stage": "finalizing", "progress_pct": 95})
-            result_payload = JobResultPayload(
-                job_id=job_id,
-                detected_language=detected_language,
-                language_probability=language_probability,
-                duration_seconds=duration_seconds,
-                full_text=src_payload.full_text,
-                segments=src_payload.segments,
-                warnings=warnings,
-                reused_from={"asr": reused_asr_job_id},
-                options=public_options,
-                engine=engine_info,
-                metrics=partial_metrics,
+        else:
+            if input_path is None:
+                raise AppError("INVALID_MEDIA", "Job has no input media path.", status_code=400)
+
+            # Stage 1: Media probe + 16 kHz mono WAV extraction
+            event_queue.put({"type": "progress", "stage": "extracting_audio", "progress_pct": 1})
+            t0 = time.perf_counter()
+            media_proc = FFmpegMediaProcessor(
+                max_duration_seconds=int(payload["max_media_duration_seconds"])
             )
-            write_result_json(result_path, result_payload)
-
+            media_info = media_proc.probe_and_extract(
+                input_path=input_path,
+                output_wav=work_wav,
+                audio_track=int(options.get("audio_track", 0)),
+            )
+            stage_seconds["extracting_audio"] = round(time.perf_counter() - t0, 3)
+            warnings.extend(media_info.warnings)
             event_queue.put(
                 {
-                    "type": "completed",
-                    "detected_language": detected_language,
-                    "language_probability": language_probability,
-                    "duration_seconds": duration_seconds,
-                    "media_type": media_type,
-                    "engine": engine_info,
-                    "metrics": partial_metrics,
-                    "warnings": warnings,
-                    "playback_generated": False,
+                    "type": "progress",
+                    "stage": "transcribing",
+                    "progress_pct": 5,
+                    "media_type": media_info.media_type,
+                    "duration_seconds": media_info.duration_seconds,
                 }
             )
-            return
 
-        if input_path is None:
-            raise AppError("INVALID_MEDIA", "Job has no input media path.", status_code=400)
+            # Stage 2: ASR (faster-whisper or fake)
+            asr_backend = str(payload.get("asr_backend", "faster-whisper"))
+            if asr_backend == "fake":
+                engine = FakeTranscriptionEngine()
+            else:
+                engine = FasterWhisperEngine(
+                    models_dir=models_dir,
+                    offline=bool(payload.get("hf_hub_offline", True)),
+                )
 
-        # Stage 1: Media probe + 16 kHz mono WAV extraction
-        event_queue.put({"type": "progress", "stage": "extracting_audio", "progress_pct": 1})
-        t0 = time.perf_counter()
-        media_proc = FFmpegMediaProcessor(
-            max_duration_seconds=int(payload["max_media_duration_seconds"])
-        )
-        media_info = media_proc.probe_and_extract(
-            input_path=input_path,
-            output_wav=work_wav,
-            audio_track=int(options.get("audio_track", 0)),
-        )
-        stage_seconds["extracting_audio"] = round(time.perf_counter() - t0, 3)
-        warnings.extend(media_info.warnings)
-        event_queue.put(
-            {
-                "type": "progress",
-                "stage": "transcribing",
-                "progress_pct": 5,
-                "media_type": media_info.media_type,
-                "duration_seconds": media_info.duration_seconds,
-            }
-        )
-
-        # Stage 2: ASR (faster-whisper or fake)
-        asr_backend = str(payload.get("asr_backend", "faster-whisper"))
-        if asr_backend == "fake":
-            engine = FakeTranscriptionEngine()
-        else:
-            engine = FasterWhisperEngine(
-                models_dir=models_dir,
-                offline=bool(payload.get("hf_hub_offline", True)),
+            asr_request = TranscriptionRequest(
+                audio_path=work_wav,
+                duration_seconds=media_info.duration_seconds,
+                model_size=str(options.get("model_size") or payload["default_whisper_model"]),
+                language=options.get("language"),
+                initial_prompt=options.get("initial_prompt"),
+                hotwords=options.get("hotwords"),
+                beam_size=5,
+                asr_mode=str(payload["asr_mode"]),
+                batch_size=int(payload["asr_batch_size"]),
+                device=str(payload["device"]),
+                compute_type=str(payload["compute_type"]),
+                lang_detect_windows=int(payload["lang_detect_windows"]),
+                lang_confidence_warn=float(payload["lang_confidence_warn"]),
             )
 
-        asr_request = TranscriptionRequest(
-            audio_path=work_wav,
-            duration_seconds=media_info.duration_seconds,
-            model_size=str(options.get("model_size") or payload["default_whisper_model"]),
-            language=options.get("language"),
-            initial_prompt=options.get("initial_prompt"),
-            hotwords=options.get("hotwords"),
-            beam_size=5,
-            asr_mode=str(payload["asr_mode"]),
-            batch_size=int(payload["asr_batch_size"]),
-            device=str(payload["device"]),
-            compute_type=str(payload["compute_type"]),
-            lang_detect_windows=int(payload["lang_detect_windows"]),
-            lang_confidence_warn=float(payload["lang_confidence_warn"]),
-        )
+            def _on_asr_progress(fraction: float) -> None:
+                span = asr_end - 5
+                pct = 5 + int(max(0.0, min(1.0, fraction)) * span)
+                event_queue.put({"type": "progress", "stage": "transcribing", "progress_pct": pct})
 
-        def _on_asr_progress(fraction: float) -> None:
-            pct = 5 + int(max(0.0, min(1.0, fraction)) * 90)
-            event_queue.put({"type": "progress", "stage": "transcribing", "progress_pct": pct})
+            t1 = time.perf_counter()
+            asr_out = engine.transcribe(asr_request, on_progress=_on_asr_progress)
+            stage_seconds["transcribing"] = round(time.perf_counter() - t1, 3)
+            warnings.extend(asr_out.warnings)
 
-        t1 = time.perf_counter()
-        asr_out = engine.transcribe(asr_request, on_progress=_on_asr_progress)
-        stage_seconds["transcribing"] = round(time.perf_counter() - t1, 3)
-        warnings.extend(asr_out.warnings)
-
-        # Immediate atomic persistence of base ASR result before any optional stages
-        event_queue.put({"type": "progress", "stage": "finalizing", "progress_pct": 95})
-        total_proc = sum(stage_seconds.values())
-        rtf = round(total_proc / max(0.001, media_info.duration_seconds), 4)
-        metrics = {
-            "stage_seconds": stage_seconds,
-            "model_load_seconds": asr_out.model_load_seconds,
-            "rtf": rtf,
-            "effective_config": {
+            detected_language = asr_out.detected_language
+            language_probability = asr_out.language_probability
+            duration_seconds = media_info.duration_seconds
+            media_type = media_info.media_type
+            engine_info = dict(asr_out.engine_info)
+            model_load_seconds = asr_out.model_load_seconds
+            segments = list(asr_out.segments)
+            full_text = " ".join(s.text.strip() for s in segments if s.text.strip())
+            effective_cfg = {
                 "device": asr_request.device,
                 "compute_type": asr_request.compute_type,
                 "asr_mode": asr_request.asr_mode,
                 "model_size": asr_request.model_size,
-            },
-        }
-        public_options = {k: v for k, v in options.items() if not str(k).startswith("_")}
-        full_text = " ".join(s.text.strip() for s in asr_out.segments if s.text.strip())
-        result_payload = JobResultPayload(
+            }
+
+        def _build_metrics() -> dict[str, Any]:
+            total_proc = sum(stage_seconds.values())
+            rtf = round(total_proc / max(0.001, duration_seconds), 4) if stage_seconds else 0.0
+            m: dict[str, Any] = {
+                "stage_seconds": dict(stage_seconds),
+                "model_load_seconds": model_load_seconds,
+                "rtf": rtf,
+                "effective_config": dict(effective_cfg),
+            }
+            if reused_layers:
+                m["reused_layers"] = list(reused_layers)
+            return m
+
+        # Immediate atomic persistence of base ASR result before optional stages (§3.2-2, M10)
+        _persist_result_snapshot(
+            result_path=result_path,
             job_id=job_id,
-            detected_language=asr_out.detected_language,
-            language_probability=asr_out.language_probability,
-            duration_seconds=media_info.duration_seconds,
+            detected_language=detected_language,
+            language_probability=language_probability,
+            duration_seconds=duration_seconds,
             full_text=full_text,
-            segments=asr_out.segments,
+            segments=segments,
+            speakers=speakers,
+            translated_to=translated_to,
+            translation_backend=translation_backend,
+            translated_full_text=translated_full_text,
             warnings=warnings,
-            options=public_options,
-            engine=asr_out.engine_info,
-            metrics=metrics,
+            reused_from=reused_from,
+            public_options=public_options,
+            engine_info=engine_info,
+            metrics=_build_metrics(),
         )
-        write_result_json(result_path, result_payload)
+
+        # Stage 3: Optional diarization (+ optional forced alignment) (§3.2-3)
+        if want_diar:
+            event_queue.put({"type": "progress", "stage": "diarizing", "progress_pct": diar_start})
+            t_diar = time.perf_counter()
+            try:
+                if str(payload.get("aligner_backend", "none")).lower() == "whisperx":
+                    segments, align_warns = WhisperXAlignmentEngine().align(
+                        work_wav,
+                        segments,
+                        detected_language,
+                        device=str(payload["device"]),
+                    )
+                    warnings.extend(align_warns)
+
+                diar_engine = _create_diarization_engine(payload, models_dir)
+                run_device = str(payload["device"])
+                try:
+                    turns = diar_engine.diarize(
+                        work_wav,
+                        num_speakers=options.get("num_speakers"),
+                        min_speakers=options.get("min_speakers"),
+                        max_speakers=options.get("max_speakers"),
+                        device=run_device,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    if (
+                        run_device == "cuda"
+                        and _is_oom_error(exc)
+                        and bool(payload.get("diarization_cpu_fallback", True))
+                    ):
+                        run_device = "cpu"
+                        turns = diar_engine.diarize(
+                            work_wav,
+                            num_speakers=options.get("num_speakers"),
+                            min_speakers=options.get("min_speakers"),
+                            max_speakers=options.get("max_speakers"),
+                            device="cpu",
+                        )
+                    else:
+                        raise
+
+                segments, speakers = assign_speakers_to_segments(segments, turns)
+                stage_seconds["diarizing"] = round(time.perf_counter() - t_diar, 3)
+                engine_info["diarization"] = str(payload.get("diarization_backend", "pyannote"))
+                effective_cfg["diarization_device"] = run_device
+
+                _persist_result_snapshot(
+                    result_path=result_path,
+                    job_id=job_id,
+                    detected_language=detected_language,
+                    language_probability=language_probability,
+                    duration_seconds=duration_seconds,
+                    full_text=full_text,
+                    segments=segments,
+                    speakers=speakers,
+                    translated_to=translated_to,
+                    translation_backend=translation_backend,
+                    translated_full_text=translated_full_text,
+                    warnings=warnings,
+                    reused_from=reused_from,
+                    public_options=public_options,
+                    engine_info=engine_info,
+                    metrics=_build_metrics(),
+                )
+            except Exception as exc:  # noqa: BLE001
+                warnings.append(
+                    {
+                        "code": "DIARIZATION_FAILED",
+                        "message": f"Speaker diarization failed; keeping base transcript: {exc}"[:500],
+                    }
+                )
+            event_queue.put({"type": "progress", "stage": "diarizing", "progress_pct": diar_end})
+
+        # Stage 4: Optional context-block translation (§3.2-4)
+        if want_trans:
+            event_queue.put({"type": "progress", "stage": "translating", "progress_pct": trans_start})
+            src_lang = (detected_language or "").strip().lower()
+            tgt_lang = str(options["translate_to"]).strip().lower()
+            if src_lang == tgt_lang:
+                warnings.append(
+                    {
+                        "code": "TRANSLATION_SKIPPED_SAME_LANGUAGE",
+                        "message": f"Target translation language '{tgt_lang}' matches source language.",
+                    }
+                )
+            else:
+                t_tr = time.perf_counter()
+                try:
+                    tr_backend = str(payload.get("translator_backend", "argos"))
+                    tr_engine = create_translation_engine(
+                        tr_backend,
+                        models_dir=models_dir,
+                        device=str(payload["device"]),
+                        compute_type=str(payload["compute_type"]),
+                        offline=bool(payload.get("hf_hub_offline", True)),
+                        allow_noncommercial=bool(payload.get("allow_noncommercial_models", False)),
+                        argos_packages_dir=(
+                            Path(payload["argos_packages_dir"])
+                            if payload.get("argos_packages_dir")
+                            else None
+                        ),
+                    )
+                    if not tr_engine.supports_pair(src_lang, tgt_lang):
+                        warnings.append(
+                            {
+                                "code": "TRANSLATION_PAIR_UNSUPPORTED",
+                                "message": (
+                                    f"Translation pair '{src_lang} -> {tgt_lang}' is not supported by "
+                                    f"backend '{tr_engine.backend_name}'."
+                                ),
+                            }
+                        )
+                    else:
+                        segments, translated_full_text = translate_segments(
+                            engine=tr_engine,
+                            segments=segments,
+                            source_lang=src_lang,
+                            target_lang=tgt_lang,
+                            max_tokens=int(payload.get("translation_max_tokens", 256)),
+                        )
+                        translated_to = tgt_lang
+                        translation_backend = tr_engine.backend_name
+                        stage_seconds["translating"] = round(time.perf_counter() - t_tr, 3)
+                        engine_info["translation"] = tr_engine.backend_name
+                except Exception as exc:  # noqa: BLE001
+                    warnings.append(
+                        {
+                            "code": "TRANSLATION_FAILED",
+                            "message": f"Translation failed; keeping base transcript: {exc}"[:500],
+                        }
+                    )
+            event_queue.put({"type": "progress", "stage": "translating", "progress_pct": trans_end})
+
+        # Stage 5: Finalize result.json and optional Opus playback
+        event_queue.put({"type": "progress", "stage": "finalizing", "progress_pct": 95})
+        final_metrics = _build_metrics()
+        _persist_result_snapshot(
+            result_path=result_path,
+            job_id=job_id,
+            detected_language=detected_language,
+            language_probability=language_probability,
+            duration_seconds=duration_seconds,
+            full_text=full_text,
+            segments=segments,
+            speakers=speakers,
+            translated_to=translated_to,
+            translation_backend=translation_backend,
+            translated_full_text=translated_full_text,
+            warnings=warnings,
+            reused_from=reused_from,
+            public_options=public_options,
+            engine_info=engine_info,
+            metrics=final_metrics,
+        )
 
         playback_generated = False
-        if payload.get("keep_playback_audio") and payload.get("playback_path"):
+        if payload.get("keep_playback_audio") and payload.get("playback_path") and work_wav.exists():
             playback_generated = _encode_playback_opus(work_wav, Path(payload["playback_path"]))
 
         event_queue.put(
             {
                 "type": "completed",
-                "detected_language": asr_out.detected_language,
-                "language_probability": asr_out.language_probability,
-                "duration_seconds": media_info.duration_seconds,
-                "media_type": media_info.media_type,
-                "engine": asr_out.engine_info,
-                "metrics": metrics,
+                "detected_language": detected_language,
+                "language_probability": language_probability,
+                "duration_seconds": duration_seconds,
+                "media_type": media_type,
+                "engine": engine_info,
+                "metrics": final_metrics,
                 "warnings": warnings,
                 "playback_generated": playback_generated,
             }
