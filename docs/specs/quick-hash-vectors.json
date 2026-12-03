@@ -1,0 +1,41 @@
+{
+  "algorithm": "a2t-qh-v1",
+  "formula": "byte j = (j * 31 + 7) % 251",
+  "vectors": [
+    {
+      "size": 0,
+      "quick_hash": "v1:3fecc3dff151c1447df9ca0c71d1401efffeb03df683dbc15311e61ebc1b2c96",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "size": 1,
+      "quick_hash": "v1:f0e39ed17e2498efc049cd3963a0e5b5a124a30638a9791b6b1cc98141635fc9",
+      "sha256": "ca358758f6d27e6cf45272937977a748fd88391db679ceda7dc7bf1f005ee879"
+    },
+    {
+      "size": 1000,
+      "quick_hash": "v1:2cf223543fd65180d650c8b196f2aea4a7d504babb21c7184313a493a5fc86d7",
+      "sha256": "008549d94fa71e7a0a483d84380d05a923a4b18e79ba1f8a8ddac923956d32ef"
+    },
+    {
+      "size": 5242880,
+      "quick_hash": "v1:bfe1d6436463de18bf13f0c6bf0d5b29916ea1e23fbf03384de2f0b9a98a146f",
+      "sha256": "8fe7b73f659d909daa4328740dd7b0b197b9ac615dbbe82c8bcabcd4ac49148f"
+    },
+    {
+      "size": 5242881,
+      "quick_hash": "v1:ce65f8eaf135b7cced2415f8b523d07ec32f12f847b5cb3e2c3f700545d58e49",
+      "sha256": "b3e40b9df9f21c39fc5d715000c583c1d07ce7729fab2fe0c441aa799a766806"
+    },
+    {
+      "size": 10498105,
+      "quick_hash": "v1:58459f8c5d55595d4babe7a3199815bb6ca4e9a2a4050939be65c9e13764900a",
+      "sha256": "3bb74f634ada2292500a48ded66e69e9f10fd02c46ded23936fde8bec231e6ca"
+    },
+    {
+      "size": 76547047,
+      "quick_hash": "v1:fcbc7403b32564f42e4909c935dee1a66e9174f36b67aacf2b3e5458f973be61",
+      "sha256": "fcde9d7bbfa8ed8c1ed9a27fad215d27411d895a0ace82bcc50f243e0e7eb9af"
+    }
+  ]
+}
