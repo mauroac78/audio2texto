@@ -39,6 +39,13 @@ export interface JobSummary {
   progress_pct: number;
   original_filename: string;
   media_type: "audio" | "video" | null;
+  model_size?: string | null;
+  detected_language?: string | null;
+  requested_language?: string | null;
+  enable_diarization?: boolean;
+  translate_to?: string | null;
+  device?: string | null;
+  compute_type?: string | null;
   created_at: string;
   updated_at: string;
   duplicate_of_active?: boolean;

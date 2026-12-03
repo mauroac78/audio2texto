@@ -161,6 +161,32 @@ export const JobList: React.FC<JobListProps> = ({
                       {new Date(job.created_at).toLocaleString()}
                       {job.stage ? ` · ${job.stage}` : ""}
                     </p>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px]">
+                      {job.model_size && (
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-sky-300">
+                          modelo: {job.model_size}
+                        </span>
+                      )}
+                      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">
+                        idioma: {job.detected_language || job.requested_language || "auto"}
+                      </span>
+                      {job.device && (
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-400">
+                          {job.device}
+                          {job.compute_type ? `·${job.compute_type}` : ""}
+                        </span>
+                      )}
+                      {job.enable_diarization && (
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-indigo-300">
+                          hablantes
+                        </span>
+                      )}
+                      {job.translate_to && (
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-emerald-300">
+                          → {job.translate_to}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <span
                     className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_BADGE[job.status]}`}

@@ -69,6 +69,21 @@ def validate_job_options(
     return data
 
 
+def _extract_summary_config(job: Job) -> dict[str, Any]:
+    opts = job.options or {}
+    eng = job.engine or {}
+    eff = (job.metrics or {}).get("effective_config") or {}
+    return {
+        "model_size": eng.get("model") or eff.get("model_size") or opts.get("model_size"),
+        "detected_language": job.detected_language,
+        "requested_language": opts.get("language"),
+        "enable_diarization": bool(opts.get("enable_diarization", False)),
+        "translate_to": opts.get("translate_to"),
+        "device": eng.get("device") or eff.get("device"),
+        "compute_type": eng.get("compute_type") or eff.get("compute_type"),
+    }
+
+
 def job_to_summary(job: Job, duplicate_of_active: bool = False) -> JobSummary:
     return JobSummary(
         id=job.id,
@@ -80,6 +95,7 @@ def job_to_summary(job: Job, duplicate_of_active: bool = False) -> JobSummary:
         created_at=job.created_at,
         updated_at=job.updated_at,
         duplicate_of_active=duplicate_of_active,
+        **_extract_summary_config(job),
     )
 
 
@@ -89,6 +105,7 @@ def job_to_detail(job: Job, queue: SQLiteJobQueue, session: Session | None = Non
         error_info = JobErrorInfo(code=job.error_code, message=job.error_message or "")
     qpos = queue.queue_position(job.id) if job.status == "queued" else None
     reuse_info = build_job_reuse_info(session, job.id) if session is not None else None
+    cfg = _extract_summary_config(job)
     return JobDetail(
         id=job.id,
         status=job.status,
@@ -101,7 +118,6 @@ def job_to_detail(job: Job, queue: SQLiteJobQueue, session: Session | None = Non
         options=dict(job.options or {}),
         file_size_bytes=job.file_size_bytes,
         duration_seconds=job.duration_seconds,
-        detected_language=job.detected_language,
         language_probability=job.language_probability,
         queue_position=qpos,
         eta_seconds=None,
@@ -116,6 +132,7 @@ def job_to_detail(job: Job, queue: SQLiteJobQueue, session: Session | None = Non
         reuse=reuse_info,
         depends_on_job_id=job.depends_on_job_id,
         has_playback=bool(job.playback_relpath),
+        **cfg,
     )
 
 

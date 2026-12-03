@@ -203,6 +203,11 @@ def test_end_to_end_job_execution_result_export_and_delete(tmp_path):
         listed = client.get("/api/v1/jobs?q=meeting", headers=headers)
         assert listed.status_code == 200
         assert listed.json()["total"] == 1
+        item = listed.json()["items"][0]
+        assert item["model_size"] == "tiny"
+        assert item["detected_language"] == "es"
+        assert item["enable_diarization"] is False
+        assert item["device"] == "cpu"
 
         # Result with include_words=false vs true
         res_compact = client.get(f"/api/v1/jobs/{job_id}/result?include_words=false", headers=headers)

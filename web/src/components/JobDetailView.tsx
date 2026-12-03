@@ -223,6 +223,65 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
         )}
       </div>
 
+      {/* Config used summary */}
+      <div className="mt-3 flex flex-wrap gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs text-slate-300">
+        <span className="font-medium text-slate-400">Configuración:</span>
+        <span className="rounded bg-slate-800 px-2 py-0.5">
+          Modelo:{" "}
+          <strong className="text-sky-300">
+            {detail.model_size || String(detail.options.model_size || "default")}
+          </strong>
+        </span>
+        {detail.device && (
+          <span className="rounded bg-slate-800 px-2 py-0.5">
+            Hardware:{" "}
+            <strong className="text-slate-100">
+              {detail.device}
+              {detail.compute_type ? ` (${detail.compute_type})` : ""}
+            </strong>
+          </span>
+        )}
+        <span className="rounded bg-slate-800 px-2 py-0.5">
+          Idioma pedido:{" "}
+          <strong className="text-slate-100">
+            {detail.requested_language || "Automático"}
+          </strong>
+        </span>
+        <span className="rounded bg-slate-800 px-2 py-0.5">
+          Diarización:{" "}
+          <strong className="text-slate-100">
+            {detail.enable_diarization
+              ? detail.options.num_speakers
+                ? `Sí (${String(detail.options.num_speakers)} habl.)`
+                : "Sí"
+              : "No"}
+          </strong>
+        </span>
+        <span className="rounded bg-slate-800 px-2 py-0.5">
+          Traducción:{" "}
+          <strong className="text-slate-100">{detail.translate_to || "No"}</strong>
+        </span>
+        <span className="rounded bg-slate-800 px-2 py-0.5">
+          Caché:{" "}
+          <strong className="text-slate-100">{String(detail.options.reuse || "auto")}</strong>
+        </span>
+        {Number(detail.options.audio_track || 0) > 0 && (
+          <span className="rounded bg-slate-800 px-2 py-0.5">
+            Pista: #{String(detail.options.audio_track)}
+          </span>
+        )}
+        {Boolean(detail.options.initial_prompt) && (
+          <span className="rounded bg-slate-800 px-2 py-0.5 text-slate-300">
+            Prompt: &ldquo;{String(detail.options.initial_prompt)}&rdquo;
+          </span>
+        )}
+        {Boolean(detail.options.hotwords) && (
+          <span className="rounded bg-slate-800 px-2 py-0.5 text-slate-300">
+            Hotwords: {String(detail.options.hotwords)}
+          </span>
+        )}
+      </div>
+
       {/* Reuse banner */}
       {(detail.reuse || result?.reused_from) && (
         <div className="mt-3 rounded-lg border border-emerald-500/30 bg-emerald-950/30 px-3 py-2 text-xs text-emerald-200">

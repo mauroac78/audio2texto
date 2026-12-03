@@ -46,6 +46,13 @@ class JobSummary(BaseModel):
     progress_pct: int
     original_filename: str
     media_type: str | None = None
+    model_size: str | None = None
+    detected_language: str | None = None
+    requested_language: str | None = None
+    enable_diarization: bool = False
+    translate_to: str | None = None
+    device: str | None = None
+    compute_type: str | None = None
     created_at: datetime
     updated_at: datetime
     duplicate_of_active: bool = False
@@ -60,7 +67,6 @@ class JobDetail(JobSummary):
     options: dict[str, Any]
     file_size_bytes: int
     duration_seconds: float | None = None
-    detected_language: str | None = None
     language_probability: float | None = None
     queue_position: int | None = None
     eta_seconds: float | None = None

@@ -156,6 +156,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
       setDedupPrompt(null);
       setPendingUpload(getPendingUpload());
       setSelectedFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
       setStatusMessage(null);
       setStage(null);
       setProgressPct(0);
@@ -190,6 +191,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
 
   const handleResumeFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file || !pendingUpload) return;
     if (
       file.name !== pendingUpload.name ||
@@ -321,6 +323,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
           disabled={busy}
           onChange={(e) => {
             const f = e.target.files?.[0] || null;
+            e.target.value = "";
             setSelectedFile(f);
             setError(null);
           }}
@@ -334,6 +337,19 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
                 ? "Subida por bloques reanudable"
                 : "Subida directa"}
             </p>
+            {!busy && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedFile(null);
+                  if (fileInputRef.current) fileInputRef.current.value = "";
+                }}
+                className="mt-2 rounded border border-slate-700 px-2.5 py-0.5 text-xs text-slate-300 hover:bg-slate-800"
+              >
+                Quitar
+              </button>
+            )}
           </div>
         ) : (
           <div>
