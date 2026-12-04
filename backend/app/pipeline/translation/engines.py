@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -142,22 +143,118 @@ class FakeTranslationEngine:
         return [f"[{tgt}] {text.strip()}" if text.strip() else "" for text in texts]
 
 
+class _SubwordNmtBpe:
+    """Minimal pure-Python SubwordNMT BPE encoder/decoder for Argos v1.9+ models."""
+
+    _TOKEN_RE = re.compile(r"([.,!?;:()\[\]\"'¡¿])")
+    _CLOSE_PUNCT_RE = re.compile(r"\s+([.,!?;:)\]])")
+    _OPEN_PUNCT_RE = re.compile(r"([(\[¡¿])\s+")
+
+    def __init__(self, codes_path: Path, separator: str = "@@") -> None:
+        self.separator = separator
+        self.ranks: dict[tuple[str, str], int] = {}
+        self._cache: dict[str, list[str]] = {}
+        rank = 0
+        for line in codes_path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#version:"):
+                continue
+            parts = line.split()
+            if len(parts) == 2:
+                self.ranks[(parts[0], parts[1])] = rank
+                rank += 1
+
+    def _encode_word(self, orig: str) -> list[str]:
+        if orig in self._cache:
+            return self._cache[orig]
+        if len(orig) == 1:
+            self._cache[orig] = [orig]
+            return [orig]
+        word = tuple(orig[:-1]) + (orig[-1] + "</w>",)
+        while len(word) > 1:
+            pairs = [(word[i], word[i + 1]) for i in range(len(word) - 1)]
+            best = min(pairs, key=lambda p: self.ranks.get(p, 10**12))
+            if best not in self.ranks:
+                break
+            first, second = best
+            new_word: list[str] = []
+            i = 0
+            while i < len(word):
+                if i < len(word) - 1 and word[i] == first and word[i + 1] == second:
+                    new_word.append(first + second)
+                    i += 2
+                else:
+                    new_word.append(word[i])
+                    i += 1
+            word = tuple(new_word)
+        tokens: list[str] = []
+        for idx, tok in enumerate(word):
+            if tok.endswith("</w>"):
+                cleaned = tok[:-4]
+                if cleaned:
+                    tokens.append(cleaned)
+            elif idx < len(word) - 1:
+                tokens.append(tok + self.separator)
+            else:
+                tokens.append(tok)
+        res = tokens or [orig]
+        self._cache[orig] = res
+        return res
+
+    def encode_sentence(self, sentence: str) -> list[str]:
+        spaced = self._TOKEN_RE.sub(r" \1 ", sentence)
+        out: list[str] = []
+        for word in spaced.split():
+            if (
+                len(word) > 2
+                and "-" in word
+                and not word.startswith("-")
+                and not word.endswith("-")
+            ):
+                subparts = word.split("-")
+                for idx, part in enumerate(subparts):
+                    if part:
+                        out.extend(self._encode_word(part))
+                    if idx < len(subparts) - 1:
+                        out.append("@-@")
+            else:
+                out.extend(self._encode_word(word))
+        return out
+
+    def decode_tokens(self, tokens: list[str]) -> str:
+        filtered = [t for t in tokens if t not in {"<s>", "</s>", "<pad>"}]
+        joined = " ".join(filtered)
+        joined = joined.replace(f"{self.separator} ", "")
+        joined = joined.replace(" @-@ ", "-")
+        joined = self._CLOSE_PUNCT_RE.sub(r"\1", joined)
+        joined = self._OPEN_PUNCT_RE.sub(r"\1", joined)
+        return re.sub(r"\s+", " ", joined).strip()
+
+
 class ArgosTranslationEngine:
-    """Argos Translate backend (CPU, MIT/CC0 + OPUS-MT CC-BY 4.0)."""
+    """Argos OPUS-MT backend executed directly via CTranslate2 + SentencePiece (or argostranslate)."""
 
     backend_name = "argos"
 
     def __init__(self, packages_dir: Path | None = None) -> None:
         self.packages_dir = packages_dir
 
+    def _search_dirs(self) -> list[Path]:
+        import os  # noqa: PLC0415
+
+        dirs: list[Path] = []
+        if self.packages_dir is not None:
+            dirs.append(self.packages_dir)
+        env_dir = os.environ.get("ARGOS_PACKAGES_DIR")
+        if env_dir:
+            dirs.append(Path(env_dir))
+        dirs.append(Path.home() / ".local" / "share" / "argos-translate" / "packages")
+        return dirs
+
     def available_pairs(self) -> list[TranslationPair]:
         from app.models.manager import discover_argos_pairs  # noqa: PLC0415
 
-        search_dirs: list[Path] = []
-        if self.packages_dir is not None:
-            search_dirs.append(self.packages_dir)
-        search_dirs.append(Path.home() / ".local" / "share" / "argos-translate" / "packages")
-        raw_pairs = discover_argos_pairs(search_dirs)
+        raw_pairs = discover_argos_pairs(self._search_dirs())
         return [
             TranslationPair(
                 source=p["source"],
@@ -175,22 +272,162 @@ class ArgosTranslationEngine:
             return False
         return any(p.source == s and p.target == t for p in self.available_pairs())
 
+    def _find_package_dir(self, source_lang: str, target_lang: str) -> Path | None:
+        import json  # noqa: PLC0415
+
+        for base in self._search_dirs():
+            if not base or not base.exists() or not base.is_dir():
+                continue
+            for meta_file in base.rglob("metadata.json"):
+                try:
+                    data = json.loads(meta_file.read_text(encoding="utf-8"))
+                    if (
+                        str(data.get("from_code", "")).strip().lower() == source_lang
+                        and str(data.get("to_code", "")).strip().lower() == target_lang
+                    ):
+                        return meta_file.parent
+                except Exception:  # noqa: BLE001
+                    continue
+        return None
+
+    def _translate_direct_ct2(
+        self,
+        pkg_dir: Path,
+        texts: list[str],
+    ) -> list[str]:
+        import json  # noqa: PLC0415
+        import re  # noqa: PLC0415
+        import ctranslate2  # noqa: PLC0415
+
+        model_dir = pkg_dir / "model"
+        if not model_dir.exists():
+            raise FileNotFoundError(f"Argos CTranslate2 model directory missing in {pkg_dir}")
+
+        add_source_eos = False
+        cfg_file = model_dir / "config.json"
+        if cfg_file.exists():
+            try:
+                cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
+                add_source_eos = bool(cfg.get("add_source_eos", False))
+            except Exception:  # noqa: BLE001
+                add_source_eos = False
+
+        sp_file = pkg_dir / "sentencepiece.model"
+        bpe_file = pkg_dir / "bpe.model"
+        if not sp_file.exists():
+            for cand in ("spiece.model", "source.spm"):
+                p = pkg_dir / cand
+                if p.exists():
+                    sp_file = p
+                    break
+
+        translator = ctranslate2.Translator(str(model_dir), device="cpu")
+        try:
+            sent_split_re = re.compile(r"(?<=[.!?…])\s+")
+            sentence_lists: list[list[str] | None] = []
+            flat_sentences: list[str] = []
+            for text in texts:
+                cleaned = text.strip()
+                if not cleaned:
+                    sentence_lists.append(None)
+                    continue
+                sents = [s.strip() for s in sent_split_re.split(cleaned) if s.strip()]
+                sentence_lists.append(sents)
+                flat_sentences.extend(sents)
+
+            if not flat_sentences:
+                return [""] * len(texts)
+
+            if sp_file.exists():
+                import sentencepiece as spm  # noqa: PLC0415
+
+                sp = spm.SentencePieceProcessor()
+                sp.Load(str(sp_file))
+                flat_tokens = [
+                    sp.EncodeAsPieces(s) + (["</s>"] if add_source_eos else [])
+                    for s in flat_sentences
+                ]
+                translated_batch = translator.translate_batch(flat_tokens, beam_size=4)
+                decoded_flat = [
+                    sp.DecodePieces(
+                        [t for t in list(res.hypotheses[0]) if t not in {"<s>", "</s>"}]
+                    ).strip()
+                    if res.hypotheses
+                    else ""
+                    for res in translated_batch
+                ]
+            elif bpe_file.exists():
+                bpe = _SubwordNmtBpe(bpe_file)
+                flat_tokens = [
+                    bpe.encode_sentence(s) + (["</s>"] if add_source_eos else [])
+                    for s in flat_sentences
+                ]
+                translated_batch = translator.translate_batch(flat_tokens, beam_size=4)
+                decoded_flat = [
+                    bpe.decode_tokens(list(res.hypotheses[0])) if res.hypotheses else ""
+                    for res in translated_batch
+                ]
+            else:
+                raise FileNotFoundError(
+                    f"No sentencepiece.model or bpe.model found in {pkg_dir}"
+                )
+
+            out: list[str] = []
+            cursor = 0
+            for sents in sentence_lists:
+                if sents is None:
+                    out.append("")
+                else:
+                    n = len(sents)
+                    out.append(" ".join(p for p in decoded_flat[cursor : cursor + n] if p).strip())
+                    cursor += n
+            return out
+        finally:
+            del translator
+
+    def _translate_single_hop(
+        self,
+        texts: list[str],
+        source_lang: str,
+        target_lang: str,
+    ) -> list[str]:
+        pkg_dir = self._find_package_dir(source_lang, target_lang)
+        if pkg_dir is not None and (pkg_dir / "model").exists():
+            return self._translate_direct_ct2(pkg_dir, texts)
+
+        import os  # noqa: PLC0415
+
+        if self.packages_dir is not None and self.packages_dir.exists():
+            os.environ["ARGOS_PACKAGES_DIR"] = str(self.packages_dir)
+
+        from argostranslate import translate as argos_translate  # noqa: PLC0415
+
+        return [
+            argos_translate.translate(text, source_lang, target_lang) if text.strip() else ""
+            for text in texts
+        ]
+
     def translate_texts(
         self,
         texts: list[str],
         source_lang: str,
         target_lang: str,
     ) -> list[str]:
-        import os  # noqa: PLC0415
-
-        if self.packages_dir is not None:
-            os.environ.setdefault("ARGOS_PACKAGES_DIR", str(self.packages_dir))
-
-        from argostranslate import translate as argos_translate  # noqa: PLC0415
-
         src = normalize_iso(source_lang)
         tgt = normalize_iso(target_lang)
-        return [argos_translate.translate(text, src, tgt) if text.strip() else "" for text in texts]
+        if self._find_package_dir(src, tgt) is not None:
+            return self._translate_single_hop(texts, src, tgt)
+
+        if (
+            src != "en"
+            and tgt != "en"
+            and self._find_package_dir(src, "en") is not None
+            and self._find_package_dir("en", tgt) is not None
+        ):
+            mid_texts = self._translate_single_hop(texts, src, "en")
+            return self._translate_single_hop(mid_texts, "en", tgt)
+
+        return self._translate_single_hop(texts, src, tgt)
 
 
 class CTranslate2TranslationEngine:

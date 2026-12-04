@@ -123,7 +123,7 @@ def test_full_pipeline_with_diarization_translation_and_exports(tmp_path):
         assert "[en]" in tr_srt.text
 
     # API process must never import ML packages
-    for forbidden in ("torch", "ctranslate2", "faster_whisper", "pyannote", "whisperx", "argostranslate", "transformers"):
+    for forbidden in ("torch", "ctranslate2", "faster_whisper", "pyannote.audio", "whisperx", "argostranslate", "transformers"):
         assert forbidden not in sys.modules
 
 

@@ -42,8 +42,8 @@ class WhisperXAlignmentEngine:
         device: str = "cpu",
     ) -> tuple[list[Segment], list[dict[str, str]]]:
         try:
-            import torch  # noqa: PLC0415
             import whisperx  # noqa: PLC0415
+            import torch  # noqa: PLC0415
         except ImportError:
             return segments, [
                 {

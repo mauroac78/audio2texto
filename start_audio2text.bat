@@ -39,6 +39,7 @@ if not exist "%WEB_DIR%\dist\index.html" (
 cd /d "%BACKEND_DIR%"
 
 if not defined MODELS_DIR set "MODELS_DIR=%BACKEND_DIR%\data\models"
+if not defined ARGOS_PACKAGES_DIR set "ARGOS_PACKAGES_DIR=%MODELS_DIR%\translation\argos-opus"
 if not defined ASR_BACKEND set "ASR_BACKEND=faster-whisper"
 if not defined DEVICE set "DEVICE=cpu"
 if not defined COMPUTE_TYPE set "COMPUTE_TYPE=int8"

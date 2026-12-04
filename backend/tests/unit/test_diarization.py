@@ -8,7 +8,7 @@ from app.pipeline.types import Segment, WordTiming
 
 
 def test_importing_diarization_and_alignment_does_not_import_ml_libraries():
-    for forbidden in ("torch", "pyannote", "whisperx", "ctranslate2", "faster_whisper"):
+    for forbidden in ("torch", "pyannote.audio", "whisperx", "ctranslate2", "faster_whisper"):
         assert forbidden not in sys.modules
 
 

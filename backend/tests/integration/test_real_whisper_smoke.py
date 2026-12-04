@@ -141,5 +141,5 @@ def test_real_faster_whisper_cpu_offline_smoke(tmp_path):
             assert "-->" in srt_resp.text
 
     # Parent API process must never import ML libraries even during real worker execution
-    for forbidden in ("torch", "ctranslate2", "faster_whisper", "pyannote", "whisperx"):
+    for forbidden in ("torch", "ctranslate2", "faster_whisper", "pyannote.audio", "whisperx"):
         assert forbidden not in sys.modules

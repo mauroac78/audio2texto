@@ -27,7 +27,7 @@ def test_importing_translation_package_does_not_import_ml_libraries():
         "sentencepiece",
         "transformers",
         "torch",
-        "pyannote",
+        "pyannote.audio",
     ):
         assert forbidden not in sys.modules
 

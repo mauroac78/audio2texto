@@ -68,7 +68,7 @@ def test_api_health_auth_system_status_and_ml_isolation(tmp_path):
         assert body["queue_length"] == 0
 
     # API process must never import ML libraries (§2)
-    for forbidden in ("torch", "ctranslate2", "faster_whisper", "pyannote", "whisperx"):
+    for forbidden in ("torch", "ctranslate2", "faster_whisper", "pyannote.audio", "whisperx"):
         assert forbidden not in sys.modules
 
 

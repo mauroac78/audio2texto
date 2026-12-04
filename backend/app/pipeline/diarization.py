@@ -214,6 +214,44 @@ class FakeDiarizationEngine:
         return turns
 
 
+def _ensure_torchaudio_compat() -> None:
+    """Restore torchaudio 2.x audio IO shims removed in torchaudio >=2.9 for pyannote/speechbrain."""
+    import dataclasses  # noqa: PLC0415
+    import soundfile as sf  # noqa: PLC0415
+    import torch  # noqa: PLC0415
+    import torchaudio  # noqa: PLC0415
+
+    if not hasattr(torchaudio, "AudioMetaData"):
+        @dataclasses.dataclass
+        class _AudioMetaData:
+            sample_rate: int
+            num_frames: int
+            num_channels: int
+            bits_per_sample: int = 16
+            encoding: str = "PCM_S"
+
+        torchaudio.AudioMetaData = _AudioMetaData  # type: ignore[attr-defined]
+
+    if not hasattr(torchaudio, "list_audio_backends"):
+        torchaudio.list_audio_backends = lambda: ["soundfile"]  # type: ignore[attr-defined]
+    if not hasattr(torchaudio, "get_audio_backend"):
+        torchaudio.get_audio_backend = lambda: "soundfile"  # type: ignore[attr-defined]
+    if not hasattr(torchaudio, "set_audio_backend"):
+        torchaudio.set_audio_backend = lambda _b: None  # type: ignore[attr-defined]
+
+    if not hasattr(torchaudio, "info"):
+        def _sf_info(uri: Any, backend: str | None = None) -> Any:
+            target = uri if hasattr(uri, "read") else str(uri)
+            info = sf.info(target)
+            return torchaudio.AudioMetaData(  # type: ignore[attr-defined]
+                sample_rate=int(info.samplerate),
+                num_frames=int(info.frames),
+                num_channels=int(info.channels),
+            )
+
+        torchaudio.info = _sf_info  # type: ignore[attr-defined]
+
+
 class PyannoteDiarizationEngine:
     """Offline-capable pyannote.audio diarization engine with lazy ML imports."""
 
@@ -232,8 +270,9 @@ class PyannoteDiarizationEngine:
 
     def _resolve_model_source(self) -> str:
         local_dir = self.models_dir / "diarization" / self.MODEL_ID
-        if local_dir.exists() and (local_dir / "config.yaml").exists():
-            return str(local_dir)
+        config_file = local_dir / "config.yaml"
+        if config_file.exists():
+            return str(config_file)
         if local_dir.exists() and any(local_dir.iterdir()):
             return str(local_dir)
         return self.REPO_ID
@@ -247,20 +286,38 @@ class PyannoteDiarizationEngine:
         max_speakers: int | None = None,
         device: str = "cpu",
     ) -> list[SpeakerTurn]:
+        import soundfile as sf  # noqa: PLC0415
         import torch  # noqa: PLC0415
+
+        _ensure_torchaudio_compat()
         from pyannote.audio import Pipeline  # noqa: PLC0415
+        from pyannote.audio.core.task import Problem, Resolution, Specifications  # noqa: PLC0415
 
         source = self._resolve_model_source()
         load_kwargs: dict[str, Any] = {}
         sig = inspect.signature(Pipeline.from_pretrained)
-        if "token" in sig.parameters:
-            load_kwargs["token"] = self.hf_token
-        elif "use_auth_token" in sig.parameters:
-            load_kwargs["use_auth_token"] = self.hf_token
-        if "local_files_only" in sig.parameters and self.offline:
+        is_local_yaml = Path(source).suffix.lower() in {".yaml", ".yml"} and Path(source).exists()
+        if not is_local_yaml:
+            if "token" in sig.parameters:
+                load_kwargs["token"] = self.hf_token
+            elif "use_auth_token" in sig.parameters:
+                load_kwargs["use_auth_token"] = self.hf_token
+        if "local_files_only" in sig.parameters and self.offline and not is_local_yaml:
             load_kwargs["local_files_only"] = True
 
-        pipeline = Pipeline.from_pretrained(source, **load_kwargs)
+        safe_cls = [
+            torch.torch_version.TorchVersion,
+            Problem,
+            Specifications,
+            Resolution,
+        ]
+        safe_ctx = (
+            torch.serialization.safe_globals(safe_cls)
+            if hasattr(torch.serialization, "safe_globals")
+            else contextlib.nullcontext()
+        )
+        with safe_ctx:
+            pipeline = Pipeline.from_pretrained(source, **load_kwargs)
         if pipeline is None:
             raise RuntimeError(f"Failed to load pyannote pipeline from '{source}'.")
 
@@ -275,7 +332,9 @@ class PyannoteDiarizationEngine:
                 if max_speakers is not None:
                     infer_kwargs["max_speakers"] = max_speakers
 
-            diarization = pipeline(str(audio_path), **infer_kwargs)
+            data, sample_rate = sf.read(str(audio_path), dtype="float32", always_2d=True)
+            waveform = torch.from_numpy(data.T.copy())
+            diarization = pipeline({"waveform": waveform, "sample_rate": int(sample_rate)}, **infer_kwargs)
             turns: list[SpeakerTurn] = []
             for turn, _, speaker in diarization.itertracks(yield_label=True):
                 if float(turn.end) > float(turn.start):

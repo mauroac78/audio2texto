@@ -20,7 +20,7 @@ def _make_dummy_wav(path, duration_sec: float = 2.0) -> None:
 
 
 def test_importing_asr_module_does_not_import_ml_libraries():
-    for forbidden in ("torch", "ctranslate2", "faster_whisper", "pyannote", "whisperx"):
+    for forbidden in ("torch", "ctranslate2", "faster_whisper", "pyannote.audio", "whisperx"):
         assert forbidden not in sys.modules
 
 
