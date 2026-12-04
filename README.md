@@ -1,0 +1,375 @@
+# Audio2text
+
+Plataforma privada y **100 % operativa offline** (una vez descargados los modelos) para transcribir audio y video local (desde minutos hasta grabaciones de varias horas), detectar automáticamente el idioma, identificar hablantes (diarización), traducir por bloques con contexto y exportar en `.txt`, `.srt`, `.vtt` y `.json`.
+
+> **Estado actual:** **Etapa 1 completa (Hitos 1A + 1B + 1C)** — Web + API REST `/api/v1` + Worker local con ASR (`faster-whisper`), diarización (`pyannote-3.1`), traducción (`Argos OPUS-MT` / `CTranslate2`) y suite de benchmarks funcionando en local.
+
+---
+
+## Tabla de contenidos
+
+1. [Qué está implementado hoy (Etapa 1)](#qué-está-implementado-hoy-etapa-1)
+2. [Arquitectura y estructura del proyecto](#arquitectura-y-estructura-del-proyecto)
+3. [Cómo reproducirlo en otra computadora](#cómo-reproducirlo-en-otra-computadora)
+   - [Requisitos previos](#requisitos-previos)
+   - [1. Clonar el repositorio](#1-clonar-el-repositorio)
+   - [2. Instalar el backend (CPU o GPU NVIDIA)](#2-instalar-el-backend-cpu-o-gpu-nvidia)
+   - [3. Configurar `backend/.env`](#3-configurar-backendenv)
+   - [4. Descargar los modelos (o copiarlos offline desde otra PC)](#4-descargar-los-modelos-o-copiarlos-offline-desde-otra-pc)
+   - [5. Compilar la interfaz web (`web/dist`)](#5-compilar-la-interfaz-web-webdist)
+   - [6. Iniciar la aplicación](#6-iniciar-la-aplicación)
+   - [Notas para redes con proxy corporativo](#notas-para-redes-con-proxy-corporativo)
+4. [Comandos CLI, tests y benchmarks](#comandos-cli-tests-y-benchmarks)
+5. [Política de licencias comerciales](#política-de-licencias-comerciales)
+6. [Pasos posteriores (Roadmap pendiente)](#pasos-posteriores-roadmap-pendiente)
+7. [Documentación relacionada](#documentación-relacionada)
+
+---
+
+## Qué está implementado hoy (Etapa 1)
+
+### Hito 1A — Núcleo backend y pipeline ASR
+- API REST versionada bajo `/api/v1` (`FastAPI`) con autenticación `X-API-Key` (claves `a2t_...` almacenadas como hash SHA-256), `GET /api/v1/health`, `GET /api/v1/system/status` y manejo uniforme de errores (`VALIDATION_ERROR`, `MODEL_NOT_ALLOWED`, `INSUFFICIENT_STORAGE`, etc.).
+- Cola persistida en SQLite (modo `WAL`) y supervisor de worker con `worker.lock`, *claim* atómico, *leases*, *heartbeat*, *reaper* automático de trabajos huérfanos y **un proceso hijo `spawn` por job** (el proceso de la API **nunca** importa librerías ML como `torch`, `ctranslate2`, `faster_whisper` o `pyannote.audio`).
+- Extracción segura con `ffprobe` + `ffmpeg` (whitelist de protocolos y demuxers, detección de pistas múltiples, WAV PCM 16 kHz mono, respaldo de duración desde el tamaño del WAV) y verificación previa de espacio en disco (`libre >= tamaño × 1,2 + MIN_FREE_DISK_BYTES`).
+- Transcripción ASR con `faster-whisper` + Silero VAD + timestamps por palabra + votación de idioma + detección de posibles alucinaciones (`flags: ["possible_hallucination"]`) + persistencia atómica inmediata de `result.json` (incluye `options`, `engine`, `metrics`).
+- Exportadores determinísticos sin reprocesar audio: `.txt`, `.srt`, `.vtt` y `.json`.
+
+### Hito 1B — Subidas reanudables, deduplicación y Web UI
+- Subida directa en streaming (`<= 200 MB`) y **subida por bloques reanudable** (`> 200 MB` hasta `5 GB`: `POST / PATCH / GET / DELETE /api/v1/uploads` + `/complete` idempotente).
+- **Deduplicación y reutilización por capas** (§3.6):
+  - `input_quick_hash` (`a2t-qh-v1`) verificado con los mismos vectores compartidos entre backend y web (`docs/specs/quick-hash-vectors.json`).
+  - Hash SHA-256 en Web Worker en el navegador para archivos grandes (cancelable) y cálculo definitivo en el servidor en streaming.
+  - Tabla `job_layers` (`asr`, `diarization`, `translation`) para evitar recalcular etapas ya procesadas.
+- Cancelación inmediata (cola o proceso hijo en ejecución), reintento (`POST /jobs/{id}/retry`), audio de reproducción Opus con soporte HTTP `Range` (`KEEP_PLAYBACK_AUDIO`) y política de retención/purga (`RetentionService`).
+- Interfaz web SPA en React 18 + TypeScript + Vite + Tailwind servida por FastAPI en el mismo origen con CSP estricta, lista virtualizada (`@tanstack/react-virtual`), buscador interno, badges de configuración usada, historial y descargas seguras mediante `Blob`.
+
+### Hito 1C — Diarización, traducción y benchmarks
+- **Diarización (`pyannote/speaker-diarization-3.1`)**: asignación de hablante por palabra según máximo solapamiento temporal (con fallback al turno más cercano), normalización `SPEAKER_00`, `SPEAKER_01`, ..., re-segmentación preservando `source_segment_id`, resumen de tiempo hablado por hablante, reintento automático GPU→CPU ante OOM y tolerancia a fallos parciales (`DIARIZATION_FAILED` sin perder el ASR base). Incluye adaptador opcional `WhisperXAlignmentEngine` (apagado por defecto).
+- **Traducción offline por bloques con contexto**:
+  - Agrupa segmentos respetando puntuación, pausas (`>= 0,7 s`), `TRANSLATION_MAX_TOKENS` y **sin cruzar cambios de hablante**, y reparte la traducción por límites de oración o de forma proporcional por caracteres.
+  - Motor por defecto en CPU: `ArgosTranslationEngine` ejecutado directamente sobre paquetes `CTranslate2` (`sentencepiece.model` y SubwordNMT `bpe.model`, incluyendo pivote por inglés y decodificación de entidades/contracciones).
+  - Adaptadores implementados para GPU/respaldo: `madlad` (`MADLAD-400`), `m2m100`, `translategemma` (condicional) y `nllb` (no comercial, bloqueado por defecto salvo `ALLOW_NONCOMMERCIAL_MODELS=true`).
+  - Validación temprana `400 TRANSLATION_PAIR_UNSUPPORTED` cuando idioma origen y destino vienen fijados.
+- **Suite de benchmarks (`backend/scripts/benchmark.py`)**: mide carga fría y caliente separada de la inferencia, RTF, RAM pico, VRAM pico (NVML en GPU), WER, CER, DER (desde RTTM) y chrF, exportando Markdown + CSV en `docs/benchmarks/`.
+
+---
+
+## Arquitectura y estructura del proyecto
+
+```text
+Audio2text/
+├── README.md
+├── start_audio2text.bat          # Lanzador todo-en-uno para Windows
+├── backend/
+│   ├── pyproject.toml            # Extras: api, worker-cpu, worker-gpu, diarization, translation, alignment, bench, dev
+│   ├── .env.example              # Plantilla de configuración
+│   ├── alembic/                  # Migraciones de esquema BD
+│   ├── app/
+│   │   ├── api/                  # FastAPI routes, deps y esquemas Pydantic
+│   │   ├── bench/                # Métricas WER/CER/DER/chrF, normalización y monitor de RAM/VRAM
+│   │   ├── core/                 # Config (.env), seguridad X-API-Key, errores y logs JSON
+│   │   ├── db/                   # Modelos SQLAlchemy 2.x + sesión SQLite WAL
+│   │   ├── models/               # registry.yaml (licencias) y ModelManager (capacidades)
+│   │   ├── pipeline/             # media, asr, diarization, alignment, translation/, subtitles, exporters, result_store
+│   │   ├── queue/                # JobQueue + SQLiteJobQueue
+│   │   ├── services/             # uploads, jobs, dedup, hashing, retention, storage
+│   │   ├── worker/               # Supervisor, worker.lock, child runner, IPC
+│   │   ├── cli.py                # CLI de administración
+│   │   └── main.py               # Entrada FastAPI + static SPA + embedded worker opcional
+│   ├── scripts/
+│   │   ├── download_models.py    # Descarga offline controlada por registry.yaml (Whisper, pyannote, Argos)
+│   │   └── benchmark.py          # Batería de rendimiento y calidad
+│   └── tests/                    # unit / contract / integration / slow
+├── web/                          # Frontend React 18 + TypeScript + Vite + Tailwind (compila en web/dist)
+└── docs/
+    ├── compat-matrix.md          # Matriz de versiones fijadas
+    ├── benchmarks/               # DATASETS.md y reportes CPU generados
+    ├── specs/                    # quick-hash-vectors.json
+    └── superpowers/              # Especificación de diseño v3 y planes por hito
+```
+
+---
+
+## Cómo reproducirlo en otra computadora
+
+### Requisitos previos
+
+- **Sistema operativo:** Windows 10/11 x64 o Linux x86_64 (ver [docs/compat-matrix.md](docs/compat-matrix.md)).
+- **Python:** 3.11.x (recomendado `3.11.5`+; en Windows funciona muy bien con Anaconda o python.org).
+- **FFmpeg y ffprobe >= 6.0** disponibles en el `PATH` del sistema.
+  - Verificá con: `ffmpeg -version` y `ffprobe -version`.
+- **Node.js >= 20 LTS** para compilar la interfaz web (`web/`).
+  - *(Alternativa si la PC tiene Node viejo y no querés tocarlo globalmente: instalar `nodejs-wheel-binaries` dentro del `.venv` de Python como se explica abajo).*
+- **Git**.
+- **Opcional (solo para perfil GPU):** GPU NVIDIA con driver actualizado, **CUDA 12.x** y **cuDNN 9** (requerido por CTranslate2 >= 4.5).
+- **Opcional (para benchmarks o instalación rápida):** [`uv`](https://docs.astral.sh/uv/) (o usar `pip` estándar).
+
+---
+
+### 1. Clonar el repositorio
+
+```bash
+git clone <URL_DEL_REPO> Audio2text
+cd Audio2text
+```
+
+---
+
+### 2. Instalar el backend (CPU o GPU NVIDIA)
+
+Creá un entorno virtual con Python 3.11 en `backend/.venv` e instalá los extras según el hardware de la computadora destino.
+
+#### En Windows (PowerShell)
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+```
+
+- **Perfil solo CPU (`int8`, recomendado si no hay GPU NVIDIA):**
+  ```powershell
+  # Base API + Worker CPU + Tests + Benchmarks (nota: omití `bench` si usás un proxy con bloqueo de wheels de psutil)
+  .\.venv\Scripts\pip.exe install -e ".[api,worker-cpu,dev]"
+
+  # Si querés benchmarks (WER/chrF):
+  .\.venv\Scripts\pip.exe install "jiwer>=3.0.4,<4.0.0" "sacrebleu>=2.4.0,<3.0.0"
+
+  # Si querés habilitar diarización y traducción offline en CPU:
+  .\.venv\Scripts\pip.exe install --extra-index-url https://download.pytorch.org/whl/cpu "pyannote.audio>=3.3.0,<4.0.0" "sentencepiece>=0.2.0,<1.0.0"
+  # (Opcional: para usar la librería argostranslate además del ejecutor directo CTranslate2)
+  # .\.venv\Scripts\pip.exe install "argostranslate>=1.9.6,<2.0.0"
+  ```
+
+- **Perfil con GPU NVIDIA (CUDA 12 + cuDNN 9):**
+  ```powershell
+  .\.venv\Scripts\pip.exe install -e ".[api,worker-gpu,dev]"
+  .\.venv\Scripts\pip.exe install --extra-index-url https://download.pytorch.org/whl/cu124 "pyannote.audio>=3.3.0,<4.0.0" "sentencepiece>=0.2.0,<1.0.0"
+  ```
+
+#### En Linux (bash)
+
+```bash
+cd backend
+python3.11 -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip
+
+# Perfil CPU:
+pip install -e ".[api,worker-cpu,bench,dev]"
+pip install --extra-index-url https://download.pytorch.org/whl/cpu "pyannote.audio>=3.3.0,<4.0.0" "sentencepiece>=0.2.0,<1.0.0"
+
+# Perfil GPU NVIDIA (CUDA 12 + cuDNN 9):
+# pip install -e ".[api,worker-gpu,bench,dev]"
+# pip install --extra-index-url https://download.pytorch.org/whl/cu124 "pyannote.audio>=3.3.0,<4.0.0" "sentencepiece>=0.2.0,<1.0.0"
+```
+
+---
+
+### 3. Configurar `backend/.env`
+
+Copiá [backend/.env.example](backend/.env.example) a `backend/.env` (este último está en `.gitignore` y **no** se sube a Git):
+
+- **Windows PowerShell:** `Copy-Item backend\.env.example backend\.env`
+- **Linux:** `cp backend/.env.example backend/.env`
+
+Ajustá según la PC destino:
+
+| Variable | Perfil CPU | Perfil GPU NVIDIA | Notas |
+|---|---|---|---|
+| `DEVICE` | `cpu` | `cuda` | Dispositivo de inferencia |
+| `COMPUTE_TYPE` | `int8` | `float16` (o `int8_float16`) | Precisión en CTranslate2 |
+| `ASR_MODE` | `sequential` | `sequential` o `batched` | `batched` aplica solo en GPU |
+| `ALLOWED_MODELS` | `tiny,base,small` | `tiny,base,small,medium,large-v3,large-v3-turbo` | Modelos habilitados en API/Web |
+| `DEFAULT_WHISPER_MODEL` | `small` | `large-v3-turbo` o `medium` | Modelo por defecto |
+| `HF_HUB_OFFLINE` | `1` | `1` | `1` impide conexiones de red en ejecución |
+| `HF_TOKEN` | `hf_...` | `hf_...` | Solo requerido para descargar `pyannote-3.1` |
+| `TRANSLATOR_BACKEND` | `argos` | `argos` (o `madlad` cuando se configure) | Motor de traducción |
+| `KEEP_PLAYBACK_AUDIO` | `false` (o `true` para reproductor web) | `false` / `true` | Guarda copia Opus 32 kbps |
+
+---
+
+### 4. Descargar los modelos (o copiarlos offline desde otra PC)
+
+Ejecutá estos comandos dentro de `backend/` con conexión a internet (una única vez):
+
+1. **Modelos ASR (Whisper):**
+   ```powershell
+   # En CPU:
+   .\.venv\Scripts\python.exe scripts\download_models.py --models tiny base small
+
+   # En GPU NVIDIA (ejemplo):
+   # .\.venv\Scripts\python.exe scripts\download_models.py --models small medium large-v3 large-v3-turbo
+   ```
+
+2. **Traducción offline (Argos OPUS-MT, sin token):**
+   ```powershell
+   .\.venv\Scripts\python.exe scripts\download_models.py --models argos --argos-pairs es-en en-es es-pt pt-es
+   ```
+   Se guardan en `backend/data/models/translation/argos-opus/`.
+
+3. **Diarización (`pyannote/speaker-diarization-3.1`, requiere aceptación previa en Hugging Face):**
+   - Aceptá los términos con tu cuenta en Hugging Face en ambos repositorios:
+     - `https://huggingface.co/pyannote/speaker-diarization-3.1`
+     - `https://huggingface.co/pyannote/segmentation-3.0`
+   - Creá un token **Read** en `https://huggingface.co/settings/tokens` y ponelo en `HF_TOKEN=hf_...` dentro de `backend/.env`.
+   - Descargá el pipeline completo y sus dos submodelos para uso 100 % offline:
+     ```powershell
+     .\.venv\Scripts\python.exe scripts\download_models.py --models pyannote-3.1
+     ```
+   Esto descarga el pipeline + `segmentation-3.0` + `wespeaker-voxceleb-resnet34-LM` en `backend/data/models/diarization/pyannote-speaker-diarization-3.1/` y reescribe su `config.yaml` apuntando a los checkpoints locales.
+
+#### Alternativa: reproducir sin volver a descargar modelos (transferencia USB / carpeta compartida)
+
+Podés copiar toda la carpeta `backend/data/models/` desde tu computadora actual a la otra PC en la misma ubicación (`backend/data/models/`).
+
+> **Importante al mover de PC o de ruta:** el archivo `backend/data/models/diarization/pyannote-speaker-diarization-3.1/config.yaml` guarda las rutas absolutas a `segmentation/pytorch_model.bin` y `embedding/pytorch_model.bin`. Si en la PC nueva el proyecto queda en otra carpeta distinta, actualizá esas dos rutas (`embedding:` y `segmentation:`) en `config.yaml` para que apunten a la carpeta nueva.
+
+---
+
+### 5. Compilar la interfaz web (`web/dist`)
+
+Desde la raíz `Audio2text/`:
+
+```powershell
+cd web
+npm ci
+npm run build
+cd ..
+```
+
+*(Si en la otra PC el Node del sistema es anterior a Node 20 y no podés actualizarlo, podés instalar `nodejs-wheel-binaries` en `backend/.venv` y anteponer `backend\.venv\Scripts` al `PATH` antes de correr `npm ci` y `npm run build`.)*
+
+---
+
+### 6. Iniciar la aplicación
+
+#### Opción rápida en Windows
+Ejecutá [start_audio2text.bat](start_audio2text.bat) (doble clic o desde consola):
+- Compila `web/dist` si falta.
+- Verifica si hay API Keys activas en `backend/data/app.db`; si no hay ninguna, crea la clave inicial `"web-local"` y la muestra **una sola vez** para pegarla en el navegador.
+- Exporta `MODELS_DIR`, `ARGOS_PACKAGES_DIR`, `HF_HUB_OFFLINE=1`, levanta `uvicorn app.main:app` en `http://127.0.0.1:8000` y abre el navegador.
+
+#### Inicio manual (Windows o Linux)
+
+```bash
+cd backend
+# Verificá entorno (Python, FFmpeg, ffprobe, disco)
+.venv/bin/python -m app.cli doctor        # Windows: .\.venv\Scripts\python.exe -m app.cli doctor
+
+# Creá la primera API Key (guardala; se muestra una sola vez)
+.venv/bin/python -m app.cli keys create --label mi-clave
+
+# Iniciá API + UI + Worker embebido
+.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Para correr la API y el worker en procesos separados (por ejemplo con varios `--workers`):
+- Definí `EMBEDDED_WORKER=false` en `backend/.env`.
+- Terminal 1 (API): `uvicorn app.main:app --host 127.0.0.1 --port 8000`
+- Terminal 2 (Worker): `python -m app.worker`
+
+---
+
+### Notas para redes con proxy corporativo
+
+Si la otra PC está detrás de un proxy TLS corporativo (con inspección HTTPS o bloqueos por tamaño/dominio):
+- `truststore` ya está incluido en `worker-cpu`/`worker-gpu` y [download_models.py](backend/scripts/download_models.py) lo inyecta automáticamente para respetar el almacén de certificados del SO, además de corregir respuestas `HEAD 200 Content-Length: 0` en Hugging Face y reanudar descargas de Argos por HTTP `Range`.
+- Si usás `uv`, agregá `--system-certs` (y `--http-proxy` / `HTTP_PROXY` / `HTTPS_PROXY` según corresponda).
+- Si un proxy bloquea la descarga de wheels grandes (`torch`, `pandas`, `scipy`, `matplotlib`, `scikit-learn`) que ya tengas en un Python/Anaconda local de la misma versión (3.11), podés copiar sus directorios desde `Lib\site-packages` de Anaconda al `.venv` y completar el resto de dependencias livianas con `pip`/`uv`.
+
+---
+
+## Comandos CLI, tests y benchmarks
+
+Todos los comandos Python se ejecutan dentro de `backend/` usando el intérprete de `.venv`:
+
+```powershell
+# Diagnóstico del entorno
+.\.venv\Scripts\python.exe -m app.cli doctor
+
+# Gestión de API Keys
+.\.venv\Scripts\python.exe -m app.cli keys create --label otro-dispositivo
+.\.venv\Scripts\python.exe -m app.cli keys list
+.\.venv\Scripts\python.exe -m app.cli keys revoke <KEY_UUID>
+
+# Limpieza de jobs terminales antiguos
+.\.venv\Scripts\python.exe -m app.cli jobs purge --older-than-days 30
+
+# Inventario de licencias de modelos activos y registrados (§10.4)
+.\.venv\Scripts\python.exe -m app.cli licenses report
+
+# Listar modelos declarados en registry.yaml y estado en caché
+.\.venv\Scripts\python.exe scripts\download_models.py --list
+```
+
+### Tests automatizados
+
+```powershell
+# Desde la raíz del repo:
+# Suite rápida de backend (unit + contract + integration): 71 tests pasando en CPU
+backend\.venv\Scripts\pytest.exe backend/tests -v
+
+# Smoke test real offline con faster-whisper (marcado @pytest.mark.slow)
+backend\.venv\Scripts\pytest.exe backend/tests/integration/test_real_whisper_smoke.py -m slow -v
+
+# Tests de la interfaz web (Vitest)
+cd web
+npm test
+```
+
+### Benchmarks
+
+```powershell
+# Desde la raíz (asegurate de apuntar DATA_DIR a backend/data si corrés desde la raíz):
+$env:DATA_DIR = (Resolve-Path backend\data).Path
+$env:HF_HUB_OFFLINE = "1"
+backend\.venv\Scripts\python.exe backend\scripts\benchmark.py --models tiny small --device cpu --compute-type int8 --out-dir docs/benchmarks --report-name mi-pc-cpu
+```
+
+Métricas reales medidas en CPU (`i7-1165G7`, `int8`, [reporte completo](docs/benchmarks/2026-12-03-cpu-benchmark.md)):
+- `tiny` sobre clip de 73,3 s: RTF **0.0488**, WER **0.0894**, CER **0.0362**, carga modelo **0,235 s** (frío) / **0,244 s** (caliente).
+- `small` sobre clip de 73,3 s: RTF **0.2196**, WER **0.0503**, CER **0.0302**, carga modelo **1,115 s** (frío) / **1,035 s** (caliente).
+- Prueba completa end-to-end (ASR `small` + `pyannote-3.1` + `Argos es→en`) sobre entrevista de 60 s con 2 hablantes: `transcribing` **18,38 s**, `diarizing` **60,28 s**, `translating` **1,84 s**, `SPEAKER_00` + `SPEAKER_01` sin errores.
+
+---
+
+## Política de licencias comerciales
+
+Todo modelo descargable se declara en [backend/app/models/registry.yaml](backend/app/models/registry.yaml) con licencia, uso comercial (`true`, `false` o `conditional`) y obligaciones:
+- Por defecto `ALLOW_NONCOMMERCIAL_MODELS=false`: modelos no comerciales como `nllb-200` (`CC-BY-NC-4.0`) quedan **bloqueados al arrancar** y excluidos de capacidades.
+- `download_models.py` solo descarga modelos declarados en `registry.yaml` y respeta `ALLOW_NONCOMMERCIAL_MODELS`.
+- Los datasets de benchmark y sus licencias se registran en [docs/benchmarks/DATASETS.md](docs/benchmarks/DATASETS.md).
+- Para cualquier lanzamiento comercial futuro, revisar la checklist de la sección §10.3 del documento de diseño.
+
+---
+
+## Pasos posteriores (Roadmap pendiente)
+
+### Etapa 2 — Docker, servidor GPU NVIDIA y Google Colab *(siguiente paso)*
+- [ ] **Cola PostgreSQL (`PostgresJobQueue`)**: implementación sobre `JobQueue` con `FOR UPDATE SKIP LOCKED` y validación de migraciones Alembic en PostgreSQL 16 (manteniendo `SQLiteJobQueue` para desarrollo local).
+- [ ] **Hardening de red**: *rate limiting* en `/api/v1/auth/verify` y endpoints de escritura cuando la API se exponga fuera de `localhost`.
+- [ ] **Contenedores Docker (`docker/`)**:
+  - `Dockerfile.api` (imagen liviana con `web/dist` + `ffprobe`, sin librerías ML).
+  - `Dockerfile.worker-cpu` y `Dockerfile.worker-gpu` (base CUDA 12 + cuDNN 9 runtime).
+  - `docker-compose.yml` con volúmenes `models_cache` (solo lectura offline) y `app_data`.
+  - Acceso remoto seguro: guía VPN privada (Tailscale/WireGuard, recomendado) y `Caddyfile` con HTTPS automático.
+- [ ] **Google Colab (`notebooks/benchmark_colab.ipynb`)**: batería de benchmarks GPU (T4 / L4 / A100) con `medium`, `large-v3`, `large-v3-turbo` (`float16` / `int8_float16`), diarización (DER) y comparación de traductores GPU (`MADLAD-400` vs `TranslateGemma` por chrF) para fijar la configuración de producción.
+
+### Etapa 3 — App móvil (Android e iOS)
+- [ ] Proyecto `mobile/` con **React Native + Expo (development build) + TypeScript**:
+  - **Share Sheet**: recibir notas de voz y videos desde mensajería/galería.
+  - **Subida**: cliente de chunks reanudable en primer plano (`POST/PATCH/complete`) + spike inicial para evaluar subida nativa en segundo plano (`PUT /api/v1/uploads/{id}/content`).
+  - **Deduplicación nativa**: cálculo `a2t-qh-v1` validado contra [docs/specs/quick-hash-vectors.json](docs/specs/quick-hash-vectors.json) y SHA-256 en código nativo (`CC_SHA256` en iOS / `MessageDigest` en Android) cuando exista candidato.
+  - Credenciales en `expo-secure-store`, monitoreo de progreso, historial y exportación `.txt`/`.srt`.
+
+---
+
+## Documentación relacionada
+
+- [Especificación de diseño v3](docs/superpowers/specs/2026-12-03-audio2text-design-v2.md)
+- [Matriz de compatibilidad](docs/compat-matrix.md)
+- [Inventario y licencias de datasets](docs/benchmarks/DATASETS.md)
+- [Reporte benchmark CPU (`benchmark.py`)](docs/benchmarks/2026-12-03-cpu-benchmark.md)
+- [Informe detallado Whisper CPU local](docs/benchmarks/2026-12-03-cpu-local-whisper-report.md)
