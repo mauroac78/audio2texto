@@ -16,6 +16,7 @@ from app.pipeline.translation import (
     to_language_name,
     to_madlad_tag,
 )
+from app.pipeline.translation.engines import _SubwordNmtBpe
 from app.pipeline.types import Segment
 from app.services.jobs import validate_job_options
 
@@ -153,3 +154,13 @@ def test_commercial_policy_and_forced_language_option_validation(tmp_path):
             allow_noncommercial=False,
         )
     assert nllb_exc.value.code == "NONCOMMERCIAL_MODEL_BLOCKED"
+
+
+def test_subword_nmt_bpe_decodes_html_entities_and_contractions(tmp_path):
+    codes = tmp_path / "bpe.model"
+    codes.write_text("#version: 0.2\nW h\n", encoding="utf-8")
+    bpe = _SubwordNmtBpe(codes)
+    out = bpe.decode_tokens(
+        ["What", "&apos;s", "to", "be", "done", "?", "I", "&apos;m", "doesn", "&apos;t", "."]
+    )
+    assert out == "What's to be done? I'm doesn't."

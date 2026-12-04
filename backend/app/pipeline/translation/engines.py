@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -149,6 +150,7 @@ class _SubwordNmtBpe:
     _TOKEN_RE = re.compile(r"([.,!?;:()\[\]\"'¡¿])")
     _CLOSE_PUNCT_RE = re.compile(r"\s+([.,!?;:)\]])")
     _OPEN_PUNCT_RE = re.compile(r"([(\[¡¿])\s+")
+    _APOS_JOIN_RE = re.compile(r"\s+'(s|m|t|re|ve|ll|d)\b", flags=re.IGNORECASE)
 
     def __init__(self, codes_path: Path, separator: str = "@@") -> None:
         self.separator = separator
@@ -224,10 +226,12 @@ class _SubwordNmtBpe:
     def decode_tokens(self, tokens: list[str]) -> str:
         filtered = [t for t in tokens if t not in {"<s>", "</s>", "<pad>"}]
         joined = " ".join(filtered)
+        joined = html.unescape(joined)
         joined = joined.replace(f"{self.separator} ", "")
         joined = joined.replace(" @-@ ", "-")
         joined = self._CLOSE_PUNCT_RE.sub(r"\1", joined)
         joined = self._OPEN_PUNCT_RE.sub(r"\1", joined)
+        joined = self._APOS_JOIN_RE.sub(r"'\1", joined)
         return re.sub(r"\s+", " ", joined).strip()
 
 
