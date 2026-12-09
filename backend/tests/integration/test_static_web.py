@@ -48,3 +48,30 @@ def test_serves_spa_index_assets_and_strict_csp_without_breaking_api_404(tmp_pat
         r_api_404 = client.get("/api/v1/does-not-exist")
         assert r_api_404.status_code == 404
         assert r_api_404.json()["error"]["code"] == "NOT_FOUND"
+
+
+def test_index_html_is_never_cached_and_hashed_assets_are_immutable(tmp_path):
+    dist = tmp_path / "dist"
+    assets = dist / "assets"
+    assets.mkdir(parents=True, exist_ok=True)
+    (dist / "index.html").write_text("<!doctype html><div id='root'></div>", encoding="utf-8")
+    (assets / "index-AbC123.js").write_text("console.log('v2');", encoding="utf-8")
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        web_dist_dir=dist,
+        embedded_worker=False,
+        bootstrap_api_key="a2t_static_web_key_1234567890123456789012",
+    )
+    app = create_app(settings)
+
+    with TestClient(app) as client:
+        # A rebuilt UI must show up on the next page load: index.html is always revalidated
+        for path in ("/", "/jobs/some-id"):
+            cc = client.get(path).headers.get("cache-control", "")
+            assert "no-cache" in cc, (path, cc)
+
+        # Vite assets carry a content hash in their name, so they may be cached forever
+        cc_js = client.get("/assets/index-AbC123.js").headers.get("cache-control", "")
+        assert "immutable" in cc_js
+        assert "max-age=31536000" in cc_js

@@ -27,6 +27,16 @@ from app.worker.supervisor import WorkerSupervisor
 logger = get_logger("app.main")
 
 
+class _ImmutableStaticFiles(StaticFiles):
+    """Vite build assets carry a content hash in their filename, so they can be cached forever."""
+
+    async def get_response(self, path, scope):  # type: ignore[override]
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     cfg = settings or get_settings()
     configure_logging(cfg.log_level)
@@ -145,7 +155,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if index_html.is_file():
         assets_dir = web_dist / "assets"
         if assets_dir.is_dir():
-            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="web-assets")
+            app.mount("/assets", _ImmutableStaticFiles(directory=str(assets_dir)), name="web-assets")
+
+        # index.html must always be revalidated so a rebuilt UI shows up on the next load
+        no_cache = {"Cache-Control": "no-cache"}
 
         @app.get("/{full_path:path}", include_in_schema=False)
         def serve_spa(full_path: str) -> FileResponse:
@@ -154,8 +167,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if full_path:
                 candidate = (web_dist / full_path).resolve()
                 if web_dist in candidate.parents and candidate.is_file():
-                    return FileResponse(candidate)
-            return FileResponse(index_html)
+                    return FileResponse(candidate, headers=no_cache)
+            return FileResponse(index_html, headers=no_cache)
 
     return app
 
