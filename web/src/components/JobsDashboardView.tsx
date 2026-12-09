@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ApiClientError, Audio2TextClient, JobSummary } from "../api/client";
-import { IconPlay, IconPlus, IconRefresh, IconSearch } from "./icons";
+import { IconAudioFile, IconPlus, IconRefresh, IconSearch, IconVideoFile } from "./icons";
+import { resolveMediaKind } from "../lib/mediaKind";
 
 interface JobsDashboardViewProps {
   client: Audio2TextClient;
@@ -311,9 +312,21 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                 <div className="grid grid-cols-1 gap-3 lg:grid-cols-12 lg:items-center lg:gap-4">
                   {/* Archivo */}
                   <div className="flex min-w-0 items-center gap-3 lg:col-span-3">
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                      <IconPlay className="h-3.5 w-3.5" />
-                    </span>
+                    {resolveMediaKind(job.media_type, job.original_filename) === "video" ? (
+                      <span
+                        title="Video"
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300"
+                      >
+                        <IconVideoFile className="h-4 w-4" />
+                      </span>
+                    ) : (
+                      <span
+                        title="Audio"
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300"
+                      >
+                        <IconAudioFile className="h-4 w-4" />
+                      </span>
+                    )}
                     <div className="min-w-0">
                       <p
                         title={job.original_filename}
@@ -322,7 +335,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                         {job.original_filename}
                       </p>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {job.media_type || "audio"}
+                        {resolveMediaKind(job.media_type, job.original_filename)}
                         {dur ? ` · ${dur}` : ""}
                       </p>
                     </div>

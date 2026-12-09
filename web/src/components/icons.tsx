@@ -84,6 +84,21 @@ export const IconPlay: React.FC<IconProps> = ({ className }) => (
   </svg>
 );
 
+export const IconAudioFile: React.FC<IconProps> = ({ className }) => (
+  <svg className={className || "h-4 w-4"} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M11 5 6 9H3v6h3l5 4V5z" />
+    <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+    <path d="M18.5 5.5a9 9 0 0 1 0 13" />
+  </svg>
+);
+
+export const IconVideoFile: React.FC<IconProps> = ({ className }) => (
+  <svg className={className || "h-4 w-4"} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <rect x="2.5" y="6" width="13" height="12" rx="2" />
+    <path d="m15.5 10.5 6-3.5v10l-6-3.5" />
+  </svg>
+);
+
 export const IconPause: React.FC<IconProps> = ({ className }) => (
   <svg className={className || "h-4 w-4"} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
     <rect x="6" y="5" width="4" height="14" rx="1.2" />

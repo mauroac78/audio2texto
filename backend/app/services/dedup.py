@@ -142,7 +142,7 @@ def find_quick_hash_candidates(
                     "model_size": (job.options or {}).get("model_size")
                     or settings.default_whisper_model,
                     "detected_language": job.detected_language,
-                    "created_at": job.created_at.isoformat(),
+                    "created_at": job.created_at,
                 }
             )
     return candidates

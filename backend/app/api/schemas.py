@@ -1,9 +1,19 @@
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Any, Literal
+from datetime import datetime, timezone
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AfterValidator, BaseModel, Field, model_validator
+
+
+def _as_utc(value: datetime) -> datetime:
+    # SQLite returns naive datetimes that were stored as UTC; make the offset explicit for clients
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+UtcDatetime = Annotated[datetime, AfterValidator(_as_utc)]
 
 
 class JobOptions(BaseModel):
@@ -53,8 +63,8 @@ class JobSummary(BaseModel):
     translate_to: str | None = None
     device: str | None = None
     compute_type: str | None = None
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
     duplicate_of_active: bool = False
     duration_seconds: float | None = None
     has_playback: bool = False
@@ -80,8 +90,8 @@ class JobDetail(JobSummary):
     metrics: dict[str, Any] | None = None
     warnings: list[dict[str, Any]] = Field(default_factory=list)
     error: JobErrorInfo | None = None
-    started_at: datetime | None = None
-    completed_at: datetime | None = None
+    started_at: UtcDatetime | None = None
+    completed_at: UtcDatetime | None = None
     input_sha256: str | None = None
     reuse: dict[str, Any] | None = None
     depends_on_job_id: str | None = None
@@ -113,7 +123,7 @@ class UploadCreateResponse(BaseModel):
     upload_id: str
     chunk_size: int
     max_chunk_size: int
-    expires_at: datetime
+    expires_at: UtcDatetime
 
 
 class UploadStatusResponse(BaseModel):
@@ -122,7 +132,7 @@ class UploadStatusResponse(BaseModel):
     received_bytes: int
     total_size: int
     chunk_size: int
-    expires_at: datetime
+    expires_at: UtcDatetime
     job_id: str | None = None
 
 
@@ -143,7 +153,7 @@ class DedupCandidate(BaseModel):
     original_filename: str
     model_size: str
     detected_language: str | None = None
-    created_at: str
+    created_at: UtcDatetime
 
 
 class DedupLookupResponse(BaseModel):
