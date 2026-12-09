@@ -5,13 +5,18 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import auth, dedup, health, jobs, uploads
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError, register_error_handlers
 from app.core.logging import configure_logging, get_logger
+from app.core.rate_limit import (
+    SlidingWindowRateLimiter,
+    classify_rate_limit_bucket,
+    extract_client_ip,
+)
 from app.core.security import bootstrap_api_key_if_empty
 from app.db.session import create_db_engine, create_session_factory, init_db
 from app.models.manager import ModelManager
@@ -88,6 +93,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(dedup.router, prefix="/api/v1")
     app.include_router(uploads.router, prefix="/api/v1")
     app.include_router(jobs.router, prefix="/api/v1")
+
+    if cfg.rate_limit_enabled:
+        limiter = SlidingWindowRateLimiter(
+            limits_per_minute={
+                "auth": cfg.rate_limit_auth_per_minute,
+                "write": cfg.rate_limit_write_per_minute,
+                "chunk": cfg.rate_limit_chunk_per_minute,
+            }
+        )
+
+        @app.middleware("http")
+        async def rate_limit_middleware(request: Request, call_next):
+            bucket = classify_rate_limit_bucket(request.method, request.url.path)
+            if bucket is not None:
+                client_ip = extract_client_ip(request, cfg.trust_proxy_headers)
+                allowed, retry_after = limiter.allow(bucket, client_ip)
+                if not allowed:
+                    return JSONResponse(
+                        status_code=429,
+                        content={
+                            "error": {
+                                "code": "RATE_LIMITED",
+                                "message": "Too many requests; please slow down and retry later.",
+                                "details": {
+                                    "bucket": bucket,
+                                    "retry_after_seconds": retry_after,
+                                },
+                            }
+                        },
+                        headers={"Retry-After": str(retry_after)},
+                    )
+            return await call_next(request)
 
     @app.middleware("http")
     async def security_headers_middleware(request: Request, call_next):

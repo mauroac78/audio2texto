@@ -93,8 +93,13 @@ class Settings(BaseSettings):
     sub_min_duration: float = Field(default=1.0)
     sub_max_duration: float = Field(default=7.0)
 
-    # Logging
+    # Logging & Rate limiting (§4.1 E2)
     log_level: str = Field(default="INFO")
+    rate_limit_enabled: bool = Field(default=False)
+    rate_limit_auth_per_minute: int = Field(default=20, ge=1)
+    rate_limit_write_per_minute: int = Field(default=120, ge=1)
+    rate_limit_chunk_per_minute: int = Field(default=600, ge=1)
+    trust_proxy_headers: bool = Field(default=False)
 
     @field_validator("database_url", "bootstrap_api_key", "hf_token", "argos_packages_dir", "models_dir", "web_dist_dir", mode="before")
     @classmethod
