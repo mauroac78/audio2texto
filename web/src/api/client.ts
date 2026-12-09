@@ -48,6 +48,8 @@ export interface JobSummary {
   compute_type?: string | null;
   created_at: string;
   updated_at: string;
+  started_at?: string | null;
+  completed_at?: string | null;
   duplicate_of_active?: boolean;
   duration_seconds?: number | null;
   has_playback?: boolean;

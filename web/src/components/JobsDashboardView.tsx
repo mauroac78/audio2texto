@@ -3,6 +3,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { ApiClientError, Audio2TextClient, JobSummary } from "../api/client";
 import { IconAudioFile, IconPlus, IconRefresh, IconSearch, IconVideoFile } from "./icons";
 import { resolveMediaKind } from "../lib/mediaKind";
+import { elapsedInfo, formatElapsed, stageLabel, useNow } from "../lib/progress";
 
 interface JobsDashboardViewProps {
   client: Audio2TextClient;
@@ -115,6 +116,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
   }, [fetchJobs, refreshSignal]);
 
   const hasActive = jobs.some((j) => ACTIVE_STATUSES.has(j.status));
+  const now = useNow(hasActive);
 
   useEffect(() => {
     if (!hasActive) return;
@@ -413,6 +415,18 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                         style={{ width: `${Math.max(0, Math.min(100, job.progress_pct))}%` }}
                       />
                     </div>
+                    {(() => {
+                      const el = elapsedInfo(job, now);
+                      if (!el) return null;
+                      return (
+                        <p className="mt-1 flex justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                          <span className="truncate">{job.status === "queued" ? "En cola" : stageLabel(job.stage)}</span>
+                          <span className="shrink-0 font-mono" title={el.label}>
+                            ⏱ {formatElapsed(el.seconds)}
+                          </span>
+                        </p>
+                      );
+                    })()}
                   </div>
 
                   {/* Acciones */}

@@ -65,6 +65,8 @@ class JobSummary(BaseModel):
     compute_type: str | None = None
     created_at: UtcDatetime
     updated_at: UtcDatetime
+    started_at: UtcDatetime | None = None
+    completed_at: UtcDatetime | None = None
     duplicate_of_active: bool = False
     duration_seconds: float | None = None
     has_playback: bool = False
@@ -90,8 +92,6 @@ class JobDetail(JobSummary):
     metrics: dict[str, Any] | None = None
     warnings: list[dict[str, Any]] = Field(default_factory=list)
     error: JobErrorInfo | None = None
-    started_at: UtcDatetime | None = None
-    completed_at: UtcDatetime | None = None
     input_sha256: str | None = None
     reuse: dict[str, Any] | None = None
     depends_on_job_id: str | None = None

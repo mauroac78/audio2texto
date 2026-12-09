@@ -153,6 +153,8 @@ def job_to_summary(job: Job, duplicate_of_active: bool = False) -> JobSummary:
         media_type=job.media_type,
         created_at=job.created_at,
         updated_at=job.updated_at,
+        started_at=job.started_at,
+        completed_at=job.completed_at,
         duplicate_of_active=duplicate_of_active,
         **_extract_summary_config(job),
     )

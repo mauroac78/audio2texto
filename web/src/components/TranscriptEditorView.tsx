@@ -10,6 +10,7 @@ import {
   VideoFrameEntry,
 } from "../api/client";
 import { assignFramesToGroups, createFrameUrlCache } from "../lib/frames";
+import { elapsedInfo, formatElapsed, stageLabel, useNow } from "../lib/progress";
 import { FrameLightbox, FrameThumb } from "./VideoFrames";
 import {
   ActiveKaraokePosition,
@@ -85,6 +86,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   const [seekRequest, setSeekRequest] = useState<SeekRequest | null>(null);
   const [frames, setFrames] = useState<VideoFrameEntry[]>([]);
   const [searchFocusNonce, setSearchFocusNonce] = useState(0);
+  const now = useNow(detail !== null && ACTIVE.has(detail.status));
   const [lightboxPos, setLightboxPos] = useState<number | null>(null);
 
   // Authenticated frame images, fetched lazily and released when leaving the job
@@ -654,12 +656,27 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           {isActiveJob && (
             <div className="flex flex-1 items-center justify-center p-8">
               <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-                <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                  {detail.status === "queued" ? "En cola" : "Procesando transcripción"}
-                </p>
+                <div className="flex items-start justify-between gap-4">
+                  <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                    {detail.status === "queued" ? "En cola" : "Procesando transcripción"}
+                  </p>
+                  {(() => {
+                    const el = elapsedInfo(detail, now);
+                    return el ? (
+                      <div className="text-right">
+                        <p className="font-mono text-lg font-semibold leading-none text-slate-900 dark:text-white">
+                          {formatElapsed(el.seconds)}
+                        </p>
+                        <p className="mt-1 text-[10px] uppercase tracking-wide text-slate-400">
+                          {detail.status === "queued" ? "en espera" : "transcurrido"}
+                        </p>
+                      </div>
+                    ) : null;
+                  })()}
+                </div>
                 <div className="mt-3 flex justify-between text-xs text-slate-500 dark:text-slate-400">
                   <span>
-                    {detail.stage || "Esperando turno"}
+                    {detail.status === "queued" ? "Esperando turno" : stageLabel(detail.stage)}
                     {detail.queue_position ? ` (posición #${detail.queue_position})` : ""}
                   </span>
                   <span className="font-mono">{detail.progress_pct}%</span>
