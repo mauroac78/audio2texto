@@ -42,6 +42,8 @@ const TRACK_H = 44;
 const TRACKS_MAX_H = 190;
 const BAR_STEP_PX = 3;
 const MARKER_HIT_PX = 6;
+const PREVIEW_W = 176;
+const TRACK_HEADER_W = 144; // w-36 column with the speaker names
 
 export function formatClock(seconds: number): string {
   const safe = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
@@ -367,7 +369,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       for (const t of frameMarkerTimes) {
         if (t < visStart - 1 || t > visEnd + 1) continue;
         const x = Math.round(timeToPx(t, pxPerSec) - left) + 0.5;
-        ctx.strokeStyle = dark ? "rgba(251, 113, 133, 0.28)" : "rgba(225, 29, 72, 0.22)";
+        ctx.strokeStyle = dark ? "rgba(148, 163, 184, 0.35)" : "rgba(71, 85, 105, 0.28)";
         ctx.setLineDash([3, 3]);
         ctx.lineWidth = 1;
         ctx.beginPath();
@@ -375,8 +377,13 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
         ctx.lineTo(x, H);
         ctx.stroke();
         ctx.setLineDash([]);
-        roundRect(ctx, x - 3.5, RULER_H - 9, 7, 7, 2);
-        ctx.fillStyle = dark ? "#FB7185" : "#E11D48";
+        // Down-pointing triangle in neutral slate: never confused with a speaker colour
+        ctx.beginPath();
+        ctx.moveTo(x - 5, RULER_H - 10);
+        ctx.lineTo(x + 5, RULER_H - 10);
+        ctx.lineTo(x, RULER_H - 2);
+        ctx.closePath();
+        ctx.fillStyle = dark ? "#CBD5E1" : "#334155";
         ctx.fill();
       }
       ctx.restore();
@@ -607,8 +614,15 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       <div className="relative flex border-t border-slate-200 dark:border-slate-800">
         {hoverMarker && frameMarkerTimes && (
           <div
-            className="pointer-events-none absolute bottom-full z-20 mb-1 w-44 -translate-x-1/2 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg dark:border-slate-700 dark:bg-slate-900"
-            style={{ left: `calc(9rem + ${hoverMarker.x}px)` }}
+            className="pointer-events-none absolute bottom-full z-20 mb-1 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg dark:border-slate-700 dark:bg-slate-900"
+            style={{
+              width: PREVIEW_W,
+              // Centered on the mark, but kept inside the timeline so it is never cut at the edges
+              left: Math.max(
+                TRACK_HEADER_W,
+                Math.min(TRACK_HEADER_W + hoverMarker.x - PREVIEW_W / 2, TRACK_HEADER_W + view.w - PREVIEW_W - 4)
+              ),
+            }}
           >
             <div className="aspect-video bg-slate-200 dark:bg-slate-800">
               {hoverMarker.url && <img src={hoverMarker.url} alt="" className="h-full w-full object-cover" />}
