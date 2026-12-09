@@ -56,6 +56,12 @@ class JobSummary(BaseModel):
     created_at: datetime
     updated_at: datetime
     duplicate_of_active: bool = False
+    duration_seconds: float | None = None
+    has_playback: bool = False
+    word_count: int | None = None
+    speaker_count: int | None = None
+    rtf: float | None = None
+    processing_seconds: float | None = None
 
 
 class JobErrorInfo(BaseModel):
@@ -66,7 +72,6 @@ class JobErrorInfo(BaseModel):
 class JobDetail(JobSummary):
     options: dict[str, Any]
     file_size_bytes: int
-    duration_seconds: float | None = None
     language_probability: float | None = None
     queue_position: int | None = None
     eta_seconds: float | None = None
@@ -80,7 +85,6 @@ class JobDetail(JobSummary):
     input_sha256: str | None = None
     reuse: dict[str, Any] | None = None
     depends_on_job_id: str | None = None
-    has_playback: bool = False
 
 
 class JobListResponse(BaseModel):
@@ -166,3 +170,10 @@ class SpeakerNamesUpdateResponse(BaseModel):
     job_id: str
     speaker_names: dict[str, str]
     speakers: list[dict[str, Any]]
+
+
+class AudioPeaksResponse(BaseModel):
+    version: int = 1
+    peaks_per_second: float
+    duration_seconds: float
+    peaks: list[float]

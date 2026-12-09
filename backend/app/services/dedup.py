@@ -331,6 +331,9 @@ def copy_playback_if_available(
         return None
     dst = storage.job_playback_path(new_job_id)
     shutil.copy2(src, dst)
+    src_peaks = src.with_name("peaks.json")
+    if src_peaks.is_file():
+        shutil.copy2(src_peaks, dst.with_name("peaks.json"))
     return storage.to_relpath(dst)
 
 

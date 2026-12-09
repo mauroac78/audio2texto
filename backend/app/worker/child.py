@@ -18,6 +18,7 @@ from app.pipeline.diarization import (
     assign_speakers_to_segments,
 )
 from app.pipeline.media import FFmpegMediaProcessor
+from app.pipeline.peaks import compute_audio_peaks, write_peaks_json
 from app.pipeline.result_store import read_result_json, write_result_json
 from app.pipeline.translation import create_translation_engine, translate_segments
 from app.pipeline.types import JobResultPayload, Segment, WordTiming
@@ -503,7 +504,14 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
 
         playback_generated = False
         if payload.get("keep_playback_audio") and payload.get("playback_path") and work_wav.exists():
-            playback_generated = _encode_playback_opus(work_wav, Path(payload["playback_path"]))
+            playback_out = Path(payload["playback_path"])
+            playback_generated = _encode_playback_opus(work_wav, playback_out)
+            if playback_generated:
+                try:
+                    peaks_payload = compute_audio_peaks(playback_out, duration_hint=duration_seconds)
+                    write_peaks_json(playback_out.with_name("peaks.json"), peaks_payload)
+                except Exception:  # noqa: BLE001
+                    pass
 
         event_queue.put(
             {

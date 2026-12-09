@@ -18,6 +18,7 @@ from app.api.deps import (
     require_api_key,
 )
 from app.api.schemas import (
+    AudioPeaksResponse,
     JobDetail,
     JobListResponse,
     JobOptions,
@@ -30,6 +31,7 @@ from app.core.errors import AppError
 from app.db.models import ApiKey
 from app.models.manager import ModelManager
 from app.pipeline.exporters import export_result
+from app.pipeline.peaks import compute_audio_peaks, read_peaks_json, write_peaks_json
 from app.pipeline.result_store import read_result_json, write_result_json
 from app.queue.base import JobQueue
 from app.services.jobs import (
@@ -342,6 +344,36 @@ def stream_playback(
             "Content-Length": str(length),
         },
     )
+
+
+@router.get("/{job_id}/peaks", response_model=AudioPeaksResponse)
+def get_job_peaks(
+    job_id: str,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    storage: StorageService = Depends(get_storage),
+) -> AudioPeaksResponse:
+    job = get_job_or_404(session, job_id, owner, settings)
+    peaks_path = storage.job_peaks_path(job_id)
+    if peaks_path.is_file():
+        return AudioPeaksResponse.model_validate(read_peaks_json(peaks_path))
+    if not job.playback_relpath:
+        raise AppError(
+            "NOT_FOUND",
+            f"Playback audio for job '{job_id}' is not available.",
+            status_code=404,
+        )
+    pb_path = storage.from_relpath(job.playback_relpath)
+    if not pb_path.is_file():
+        raise AppError(
+            "NOT_FOUND",
+            f"Playback audio file for job '{job_id}' is missing.",
+            status_code=404,
+        )
+    payload = compute_audio_peaks(pb_path, duration_hint=job.duration_seconds)
+    write_peaks_json(peaks_path, payload)
+    return AudioPeaksResponse.model_validate(payload)
 
 
 @router.post("/{job_id}/cancel", response_model=JobSummary)

@@ -207,3 +207,43 @@ def test_speaker_names_metrics_and_default_playback_with_dedup(tmp_path: Path) -
         dup_pb = client.get(f"/api/v1/jobs/{dup_job_id}/playback", headers=headers)
         assert dup_pb.status_code == 200
         assert dup_pb.content.startswith(b"OggS")
+
+        # 4. Audio peaks endpoint (precomputed, on-demand regeneration, and dedup copy)
+        peaks_resp = client.get(f"/api/v1/jobs/{diar_job_id}/peaks", headers=headers)
+        assert peaks_resp.status_code == 200
+        peaks_data = peaks_resp.json()
+        assert peaks_data["version"] == 1
+        assert peaks_data["peaks_per_second"] > 0
+        assert len(peaks_data["peaks"]) >= 10
+
+        # Delete peaks.json on disk to simulate legacy job with playback.opus -> regenerated on demand
+        peaks_file = app.state.storage.job_peaks_path(diar_job_id)
+        assert peaks_file.exists()
+        peaks_file.unlink()
+        regen_resp = client.get(f"/api/v1/jobs/{diar_job_id}/peaks", headers=headers)
+        assert regen_resp.status_code == 200
+        assert peaks_file.exists()
+        assert len(regen_resp.json()["peaks"]) == len(peaks_data["peaks"])
+
+        # Deduplicated job also serves peaks
+        dup_peaks = client.get(f"/api/v1/jobs/{dup_job_id}/peaks", headers=headers)
+        assert dup_peaks.status_code == 200
+        assert len(dup_peaks.json()["peaks"]) == len(peaks_data["peaks"])
+
+        # Missing playback + peaks on disk returns 404 NOT_FOUND
+        app.state.storage.job_peaks_path(dup_job_id).unlink(missing_ok=True)
+        app.state.storage.job_playback_path(dup_job_id).unlink(missing_ok=True)
+        missing_pb_peaks = client.get(f"/api/v1/jobs/{dup_job_id}/peaks", headers=headers)
+        assert missing_pb_peaks.status_code == 404
+        assert missing_pb_peaks.json()["error"]["code"] == "NOT_FOUND"
+
+        # 5. Enriched JobSummary in GET /api/v1/jobs includes duration and quick metrics
+        jobs_list = client.get("/api/v1/jobs", headers=headers).json()["items"]
+        by_id = {item["id"]: item for item in jobs_list}
+        diar_summary = by_id[diar_job_id]
+        assert diar_summary["has_playback"] is True
+        assert diar_summary["duration_seconds"] is not None and diar_summary["duration_seconds"] > 1.0
+        assert diar_summary["word_count"] >= 3
+        assert diar_summary["speaker_count"] == 2
+        assert diar_summary["rtf"] is not None
+        assert diar_summary["processing_seconds"] is not None

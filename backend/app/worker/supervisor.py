@@ -263,6 +263,9 @@ class WorkerSupervisor:
             ):
                 playback_path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(reused_playback_src, playback_path)
+                src_peaks = reused_playback_src.with_name("peaks.json")
+                if src_peaks.is_file():
+                    shutil.copy2(src_peaks, playback_path.with_name("peaks.json"))
                 pb_rel = self.storage.to_relpath(playback_path)
             self.queue.complete_job(
                 job_id=job_id,

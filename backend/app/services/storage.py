@@ -65,6 +65,11 @@ class StorageService:
         path.parent.mkdir(parents=True, exist_ok=True)
         return path
 
+    def job_peaks_path(self, job_id: str) -> Path:
+        path = self.job_dir(job_id) / "peaks.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
     def upload_part_path(self, upload_id: str) -> Path:
         path = self.data_dir / "uploads" / f"{upload_id}.part"
         path.parent.mkdir(parents=True, exist_ok=True)
