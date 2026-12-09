@@ -81,7 +81,8 @@ def test_offline_job_with_uncached_whisper_model_is_rejected_upfront(tmp_path):
     # Never touch the real model cache, whatever .env says
     assert tmp_path in cached_dir.parents
     cached_dir.mkdir(parents=True, exist_ok=True)
-    (cached_dir / "model.bin").write_bytes(b"x")
+    with (cached_dir / "model.bin").open("wb") as fh:
+        fh.truncate(20 * 1024 * 1024)  # sparse file with a plausible weights size
 
     validate_job_options(JobOptions(model_size="small"), manager)  # cached: accepted
 
@@ -98,3 +99,25 @@ def test_uncached_model_is_accepted_when_downloads_are_enabled(tmp_path):
 
     settings = Settings(data_dir=tmp_path, models_dir=tmp_path / "models", asr_backend="faster-whisper", hf_hub_offline=False)
     validate_job_options(JobOptions(model_size="base"), ModelManager(settings))
+
+
+def test_whisper_model_with_truncated_weights_is_not_considered_cached(tmp_path):
+    """A damaged/partial model.bin must show as not downloaded, so jobs are rejected upfront."""
+    settings = Settings(data_dir=tmp_path, models_dir=tmp_path / "models")
+    manager = ModelManager(settings)
+    entry = manager.registry.by_alias("asr", "small")
+    model_dir = manager.cache_path_for(entry)
+    assert tmp_path in model_dir.parents
+    model_dir.mkdir(parents=True)
+    (model_dir / "config.json").write_text("{}")
+
+    assert manager.is_cached(entry) is False  # no weights at all
+
+    weights = model_dir / "model.bin"
+    weights.write_bytes(b"x")
+    assert manager.is_cached(entry) is False  # truncated weights
+    assert "small" not in manager.get_capabilities()["asr_models_cached"]
+
+    with weights.open("r+b") as fh:
+        fh.truncate(20 * 1024 * 1024)  # sparse 20 MB file, plausible weights size
+    assert manager.is_cached(entry) is True

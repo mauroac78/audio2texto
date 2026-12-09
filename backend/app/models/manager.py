@@ -101,6 +101,9 @@ def load_registry(path: Path = REGISTRY_PATH) -> ModelRegistry:
     return ModelRegistry(models=entries)
 
 
+MIN_WHISPER_WEIGHTS_BYTES = 10 * 1024 * 1024
+
+
 class ModelManager:
     def __init__(self, settings: Settings, registry: ModelRegistry | None = None) -> None:
         self.settings = settings
@@ -111,7 +114,14 @@ class ModelManager:
 
     def is_cached(self, entry: ModelEntry) -> bool:
         path = self.cache_path_for(entry)
-        return path.exists() and any(path.iterdir())
+        if not (path.exists() and any(path.iterdir())):
+            return False
+        if entry.backend == "faster-whisper":
+            # A missing or truncated model.bin (interrupted copy, overwritten file) would only
+            # fail deep inside the worker; the smallest real Whisper weights are ~75 MB
+            weights = path / "model.bin"
+            return weights.is_file() and weights.stat().st_size >= MIN_WHISPER_WEIGHTS_BYTES
+        return True
 
     def _assert_commercial_policy(self, entry: ModelEntry) -> None:
         if entry.commercial_use == "false" and not self.settings.allow_noncommercial_models:
