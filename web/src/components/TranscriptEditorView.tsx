@@ -34,7 +34,16 @@ interface TranscriptEditorViewProps {
   onOpenMetrics: (jobId: string) => void;
 }
 
-type EditorTab = "document" | "segments" | "translation";
+type LangMode = "original" | "translation" | "both";
+
+const LANG_LABELS: Record<LangMode, string> = {
+  original: "Original",
+  translation: "Traducción",
+  both: "Ambos",
+};
+
+const SUSPECT_MARK =
+  "underline decoration-amber-400 decoration-wavy decoration-1 underline-offset-4 dark:decoration-amber-500/70";
 
 const NO_POS: ActiveKaraokePosition = { segmentIndex: -1, wordIndex: -1 };
 const ACTIVE = new Set(["queued", "running", "cancelling"]);
@@ -58,7 +67,8 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   const [playbackUrl, setPlaybackUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const [tab, setTab] = useState<EditorTab>("document");
+  const [segmentMode, setSegmentMode] = useState(false);
+  const [langMode, setLangMode] = useState<LangMode>("both");
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [focusedSpeakerId, setFocusedSpeakerId] = useState<string | null>(null);
   const [focusNonce, setFocusNonce] = useState(0);
@@ -71,7 +81,6 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
 
   const docScrollRef = useRef<HTMLDivElement | null>(null);
   const segScrollRef = useRef<HTMLDivElement | null>(null);
-  const transScrollRef = useRef<HTMLDivElement | null>(null);
   const activeWordRef = useRef<HTMLSpanElement | null>(null);
   const activeSegCardRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollRef = useRef<{ target: number; expiresAt: number } | null>(null);
@@ -153,6 +162,15 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
 
   const segments = result?.segments || [];
   const q = query.trim().toLowerCase();
+  const tab: "document" | "segments" = segmentMode ? "segments" : "document";
+  const hasSegmentTranslation = segments.some((sg) => Boolean(sg.translated_text));
+  const hasTranslation = hasSegmentTranslation || Boolean(result?.translated_full_text);
+  const langOptions: LangMode[] = hasSegmentTranslation
+    ? ["original", "translation", "both"]
+    : hasTranslation
+    ? ["original", "translation"]
+    : [];
+  const effLang: LangMode = langOptions.includes(langMode) ? langMode : "original";
 
   const segmentMatches = useCallback(
     (s: SegmentItem): boolean => {
@@ -229,8 +247,8 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       container.scrollTo({ top: target, behavior: "smooth" });
     };
 
-    if ((tab === "document" || tab === "translation") && activePos.segmentIndex >= 0) {
-      const c = tab === "document" ? docScrollRef.current : transScrollRef.current;
+    if (tab === "document" && activePos.segmentIndex >= 0) {
+      const c = docScrollRef.current;
       const el = activeWordRef.current;
       if (c && el) scrollTo(c, el);
     } else if (tab === "segments" && activePosFiltered.segmentIndex >= 0) {
@@ -241,6 +259,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     }
   }, [
     tab,
+    effLang,
     autoFollow,
     karaokeEnabled,
     activePos.segmentIndex,
@@ -304,7 +323,6 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
               e.stopPropagation();
               seekTo(w.start, true);
             }}
-            title={playbackUrl ? `${formatTs(w.start)} — clic para reproducir desde aquí` : undefined}
             className={`transition-colors ${cls} ${
               playbackUrl ? "cursor-pointer hover:text-indigo-600 dark:hover:text-indigo-300" : ""
             }`}
@@ -317,7 +335,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   };
 
   // Untimed translated text: paint words by proportional interpolation within the active segment
-  const renderTranslatedWords = (seg: SegmentItem, isActiveSeg: boolean) => {
+  const renderTranslatedWords = (seg: SegmentItem, isActiveSeg: boolean, attachRef = false) => {
     const palette = getSpeakerPalette(seg.speaker);
     const words = splitWords(seg.translated_text || "");
     const est = isActiveSeg
@@ -333,10 +351,29 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       return (
         <React.Fragment key={`${seg.id}-t-${wIdx}`}>
           {wIdx > 0 ? " " : ""}
-          <span className={`transition-colors ${cls}`}>{w}</span>
+          <span
+            ref={attachRef && isActiveSeg && wIdx === Math.min(est, words.length - 1) ? activeWordRef : undefined}
+            className={`transition-colors ${cls}`}
+          >
+            {w}
+          </span>
         </React.Fragment>
       );
     });
+  };
+
+  // Segment wrapper for the document view: exact range on hover, wavy underline when suspect
+  const segmentSpan = (seg: SegmentItem, content: React.ReactNode) => {
+    const suspect = seg.flags.includes("possible_hallucination");
+    const range = `${formatTs(seg.start)} → ${formatTs(seg.end)}`;
+    return (
+      <span
+        title={suspect ? `${range} · posible alucinación: revisar contra el audio` : range}
+        className={suspect ? SUSPECT_MARK : undefined}
+      >
+        {content}
+      </span>
+    );
   };
 
   // ---------- Early states ----------
@@ -363,24 +400,53 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   }
 
   const isActiveJob = ACTIVE.has(detail.status);
-  const hasTranslation = Boolean(result?.translated_full_text || result?.translated_to);
   const speakerCount = result?.speakers.length || 0;
   const durationLabel = detail.duration_seconds !== null ? formatTs(detail.duration_seconds) : null;
 
-  const tabBtn = (key: EditorTab, label: string) => (
+  const langBtn = (key: LangMode) => (
     <button
       key={key}
       type="button"
-      onClick={() => setTab(key)}
+      onClick={() => setLangMode(key)}
       className={`rounded-md px-3 py-1 text-xs font-medium transition ${
-        tab === key
+        effLang === key
           ? "bg-white text-slate-900 shadow-sm dark:bg-slate-950 dark:text-white"
           : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
       }`}
     >
-      {label}
+      {LANG_LABELS[key]}
     </button>
   );
+
+  const viewControls = result ? (
+    <>
+      {langOptions.length > 0 && (
+        <div
+          role="group"
+          aria-label="Idioma del texto"
+          className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800"
+        >
+          {langOptions.map(langBtn)}
+        </div>
+      )}
+      <button
+        type="button"
+        onClick={() => setSegmentMode((v) => !v)}
+        title={
+          segmentMode
+            ? "Volver a la lectura por párrafos"
+            : "Revisión técnica: un segmento por fila con inicio y fin exactos"
+        }
+        className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+          segmentMode
+            ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-200"
+            : "text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+        }`}
+      >
+        {segmentMode ? "← Ver como documento" : `Ver por segmentos (${segments.length})`}
+      </button>
+    </>
+  ) : null;
 
   const topBtn =
     "flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition";
@@ -412,6 +478,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                 {detail.language_probability !== null
                   ? ` · ${Math.round(detail.language_probability * 100)}%`
                   : ""}
+                {result?.translated_to ? ` → ${result.translated_to}` : ""}
               </span>
             )}
             {durationLabel && <span>{durationLabel}</span>}
@@ -420,11 +487,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
         </div>
 
         {result && (
-          <div className="mx-auto hidden items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800 md:flex">
-            {tabBtn("document", "Documento")}
-            {tabBtn("segments", `Segmentos (${segments.length})`)}
-            {hasTranslation && tabBtn("translation", "Traducción")}
-          </div>
+          <div className="mx-auto hidden items-center gap-2 md:flex">{viewControls}</div>
         )}
 
         <div className="ml-auto flex items-center gap-2">
@@ -550,60 +613,124 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
 
           {/* Mobile tab selector */}
           {result && (
-            <div className="flex gap-1 px-4 pt-3 md:hidden">
-              {tabBtn("document", "Documento")}
-              {tabBtn("segments", "Segmentos")}
-              {hasTranslation && tabBtn("translation", "Traducción")}
-            </div>
+            <div className="flex flex-wrap items-center gap-2 px-4 pt-3 md:hidden">{viewControls}</div>
           )}
 
-          {/* Document view */}
+          {/* Document view: paragraphs per speaker, original / translation / both side by side */}
           {result && tab === "document" && (
             <div ref={docScrollRef} className="min-h-0 flex-1 overflow-y-auto">
-              <article className="mx-auto max-w-4xl space-y-5 px-6 py-6">
-                {paragraphs.length === 0 && (
-                  <p className="whitespace-pre-wrap text-[15px] leading-7 text-slate-800 dark:text-slate-200">
-                    {result.full_text}
-                  </p>
+              <article
+                className={`mx-auto space-y-5 px-6 py-6 ${effLang === "both" ? "max-w-6xl" : "max-w-4xl"}`}
+              >
+                {effLang === "both" && paragraphs.length > 0 && (
+                  <div className="hidden grid-cols-[150px_1fr_1fr] gap-5 border-b border-slate-200 pb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400 dark:border-slate-800 lg:grid">
+                    <span />
+                    <span>Original{detail.detected_language ? ` · ${detail.detected_language}` : ""}</span>
+                    <span className="pl-5">
+                      Traducción{result.translated_to ? ` · ${result.translated_to}` : ""}
+                    </span>
+                  </div>
                 )}
-                {paragraphs.map((grp, gIdx) => {
-                  const palette = getSpeakerPalette(grp.speaker);
-                  const label = grp.speaker ? resolveSpeakerDisplayName(grp.speaker, result) : null;
-                  const firstStart = grp.items[0].seg.start;
-                  return (
-                    <section key={`p-${gIdx}`} className="grid grid-cols-1 gap-1.5 sm:grid-cols-[150px_1fr] sm:gap-5">
-                      <div className="flex items-start gap-2 pt-1 sm:flex-col sm:gap-0.5">
-                        {label && grp.speaker ? (
-                          <button
-                            type="button"
-                            onClick={() => requestRename(grp.speaker as string)}
-                            title="Renombrar hablante"
-                            className={`flex min-w-0 items-center gap-1.5 text-left text-xs font-semibold hover:underline ${palette.textClass}`}
-                          >
-                            <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${palette.dotClass}`} />
-                            <span className="truncate">{label}</span>
-                          </button>
-                        ) : null}
-                        <button
-                          type="button"
-                          onClick={() => seekTo(firstStart, true)}
-                          disabled={!playbackUrl}
-                          className="font-mono text-[11px] text-slate-400 enabled:hover:text-indigo-600 dark:enabled:hover:text-indigo-300 sm:pl-4"
-                        >
-                          {formatTs(firstStart)}
-                        </button>
-                      </div>
+                {effLang === "translation" && !hasSegmentTranslation ? (
+                  <p className="whitespace-pre-wrap text-[15px] leading-7 text-slate-800 dark:text-slate-200">
+                    {result.translated_full_text}
+                  </p>
+                ) : paragraphs.length === 0 ? (
+                  <p className="whitespace-pre-wrap text-[15px] leading-7 text-slate-800 dark:text-slate-200">
+                    {effLang === "translation" ? result.translated_full_text : result.full_text}
+                  </p>
+                ) : null}
+                {!(effLang === "translation" && !hasSegmentTranslation) &&
+                  paragraphs.map((grp, gIdx) => {
+                    const palette = getSpeakerPalette(grp.speaker);
+                    const label = grp.speaker ? resolveSpeakerDisplayName(grp.speaker, result) : null;
+                    const firstStart = grp.items[0].seg.start;
+                    const originalText = (
                       <p className="text-[15px] leading-7 text-slate-800 dark:text-slate-200">
                         {grp.items.map(({ seg, segIdx }, itemIdx) => (
                           <React.Fragment key={seg.id}>
                             {itemIdx > 0 ? " " : ""}
-                            {renderWords(seg, segIdx, activePos, activePos.segmentIndex === segIdx)}
+                            {segmentSpan(
+                              seg,
+                              renderWords(seg, segIdx, activePos, activePos.segmentIndex === segIdx)
+                            )}
                           </React.Fragment>
                         ))}
                       </p>
-                    </section>
-                  );
-                })}
+                    );
+                    const translatedText = (
+                      <p
+                        className={`text-[15px] leading-7 text-slate-700 dark:text-slate-300 ${
+                          effLang === "both"
+                            ? "border-t border-slate-200 pt-2 dark:border-slate-800 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0"
+                            : ""
+                        }`}
+                      >
+                        {grp.items.map(({ seg, segIdx }, itemIdx) =>
+                          seg.translated_text ? (
+                            <React.Fragment key={seg.id}>
+                              {itemIdx > 0 ? " " : ""}
+                              <span
+                                onClick={() => seekTo(seg.start, true)}
+                                className={playbackUrl ? "cursor-pointer" : ""}
+                              >
+                                {segmentSpan(
+                                  seg,
+                                  renderTranslatedWords(
+                                    seg,
+                                    activePos.segmentIndex === segIdx,
+                                    effLang === "translation"
+                                  )
+                                )}
+                              </span>
+                            </React.Fragment>
+                          ) : null
+                        )}
+                      </p>
+                    );
+                    return (
+                      <section
+                        key={`p-${gIdx}`}
+                        className={`grid grid-cols-1 gap-1.5 sm:gap-5 ${
+                          effLang === "both"
+                            ? "sm:grid-cols-[150px_1fr] lg:grid-cols-[150px_1fr_1fr]"
+                            : "sm:grid-cols-[150px_1fr]"
+                        }`}
+                      >
+                        <div className="flex items-start gap-2 pt-1 sm:flex-col sm:gap-0.5">
+                          {label && grp.speaker ? (
+                            <button
+                              type="button"
+                              onClick={() => requestRename(grp.speaker as string)}
+                              title="Renombrar hablante"
+                              className={`flex min-w-0 items-center gap-1.5 text-left text-xs font-semibold hover:underline ${palette.textClass}`}
+                            >
+                              <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${palette.dotClass}`} />
+                              <span className="truncate">{label}</span>
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => seekTo(firstStart, true)}
+                            disabled={!playbackUrl}
+                            className="font-mono text-[11px] text-slate-400 enabled:hover:text-indigo-600 dark:enabled:hover:text-indigo-300 sm:pl-4"
+                          >
+                            {formatTs(firstStart)}
+                          </button>
+                        </div>
+                        {effLang === "both" ? (
+                          <div className="grid grid-cols-1 gap-2 sm:col-span-1 lg:col-span-2 lg:grid-cols-2 lg:gap-5">
+                            {originalText}
+                            {translatedText}
+                          </div>
+                        ) : effLang === "translation" ? (
+                          translatedText
+                        ) : (
+                          originalText
+                        )}
+                      </section>
+                    );
+                  })}
               </article>
             </div>
           )}
@@ -679,7 +806,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                           <p className="mt-1 leading-relaxed text-slate-800 dark:text-slate-100">
                             {renderWords(seg, vRow.index, activePosFiltered, isCurrent)}
                           </p>
-                          {seg.translated_text && (
+                          {seg.translated_text && effLang !== "original" && (
                             <p className="mt-1 text-xs italic text-indigo-600/90 dark:text-indigo-300/90">
                               {seg.translated_text}
                             </p>
@@ -693,75 +820,6 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             </div>
           )}
 
-          {/* Translation view: original and translation side by side, row per segment */}
-          {result && tab === "translation" && (
-            <div ref={transScrollRef} className="min-h-0 flex-1 overflow-y-auto">
-              {segments.some((sg) => sg.translated_text) ? (
-                <div className="mx-auto max-w-6xl px-6 pb-6">
-                  <div className="sticky top-0 z-10 grid grid-cols-[104px_1fr_1fr] gap-4 border-b border-slate-200 bg-slate-50/95 py-3 text-[11px] font-semibold uppercase tracking-wide text-slate-500 backdrop-blur dark:border-slate-800 dark:bg-slate-950/95 dark:text-slate-400">
-                    <span />
-                    <span>
-                      Original
-                      {detail.detected_language ? ` · ${detail.detected_language}` : ""}
-                    </span>
-                    <span>
-                      Traducción
-                      {result.translated_to ? ` · ${result.translated_to}` : ""}
-                    </span>
-                  </div>
-                  {segments.map((seg, segIdx) => {
-                    const isActiveSeg = activePos.segmentIndex === segIdx;
-                    const palette = getSpeakerPalette(seg.speaker);
-                    const label = seg.speaker ? resolveSpeakerDisplayName(seg.speaker, result) : null;
-                    const prevSpeaker = segIdx > 0 ? segments[segIdx - 1].speaker : undefined;
-                    return (
-                      <div
-                        key={seg.id}
-                        onClick={() => seekTo(seg.start, true)}
-                        className={`grid grid-cols-[104px_1fr_1fr] gap-4 rounded-lg px-2 py-2 -mx-2 transition-colors ${
-                          isActiveSeg
-                            ? "bg-white shadow-sm ring-1 ring-indigo-200 dark:bg-slate-900 dark:ring-indigo-500/30"
-                            : ""
-                        } ${playbackUrl ? "cursor-pointer hover:bg-white dark:hover:bg-slate-900" : ""}`}
-                      >
-                        <div className="flex flex-col gap-0.5 pt-0.5">
-                          <span className="font-mono text-[11px] text-slate-400">{formatTs(seg.start)}</span>
-                          {label && seg.speaker && seg.speaker !== prevSpeaker && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                requestRename(seg.speaker as string);
-                              }}
-                              title={`${label} — renombrar hablante`}
-                              className={`flex min-w-0 items-center gap-1 text-left text-[11px] font-semibold hover:underline ${palette.textClass}`}
-                            >
-                              <span className={`h-2 w-2 shrink-0 rounded-full ${palette.dotClass}`} />
-                              <span className="truncate">{label}</span>
-                            </button>
-                          )}
-                        </div>
-                        <p className="text-[15px] leading-7 text-slate-800 dark:text-slate-200">
-                          {renderWords(seg, segIdx, activePos, isActiveSeg)}
-                        </p>
-                        <p className="border-l border-slate-200 pl-4 text-[15px] leading-7 text-slate-700 dark:border-slate-800 dark:text-slate-300">
-                          {seg.translated_text ? (
-                            renderTranslatedWords(seg, isActiveSeg)
-                          ) : (
-                            <span className="text-slate-400 dark:text-slate-600">—</span>
-                          )}
-                        </p>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <article className="mx-auto max-w-4xl whitespace-pre-wrap px-6 py-6 text-[15px] leading-7 text-slate-800 dark:text-slate-200">
-                  {result.translated_full_text || "Sin traducción disponible."}
-                </article>
-              )}
-            </div>
-          )}
         </main>
       </div>
 
