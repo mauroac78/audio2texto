@@ -30,6 +30,10 @@ interface MultiTrackTimelineProps {
   onPlayingChange: (playing: boolean) => void;
   seekRequest: SeekRequest | null;
   onRequestRenameSpeaker?: (speakerId: string) => void;
+  /** Times of captured video frames, drawn as marks on the ruler */
+  frameMarkerTimes?: number[];
+  onFrameMarkerOpen?: (position: number) => void;
+  frameThumbnailUrl?: (position: number) => Promise<string>;
 }
 
 const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 2];
@@ -37,6 +41,7 @@ const RULER_H = 24;
 const TRACK_H = 44;
 const TRACKS_MAX_H = 190;
 const BAR_STEP_PX = 3;
+const MARKER_HIT_PX = 6;
 
 export function formatClock(seconds: number): string {
   const safe = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
@@ -84,6 +89,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
   onPlayingChange,
   seekRequest,
   onRequestRenameSpeaker,
+  frameMarkerTimes,
+  onFrameMarkerOpen,
+  frameThumbnailUrl,
 }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
@@ -101,6 +109,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
   const [playbackRate, setPlaybackRate] = useState(1);
   const [zoom, setZoom] = useState(1);
   const [view, setView] = useState({ w: 0, h: 0, left: 0, top: 0 });
+  const [hoverMarker, setHoverMarker] = useState<{ pos: number; x: number; url: string | null } | null>(null);
 
   const tracks = useMemo(
     () => buildTimelineTracks(segments, speakers, speakerNames),
@@ -352,6 +361,27 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       }
     }
 
+    // Captured video frames: faint guide through the tracks + a mark on the ruler
+    if (frameMarkerTimes && frameMarkerTimes.length > 0) {
+      ctx.save();
+      for (const t of frameMarkerTimes) {
+        if (t < visStart - 1 || t > visEnd + 1) continue;
+        const x = Math.round(timeToPx(t, pxPerSec) - left) + 0.5;
+        ctx.strokeStyle = dark ? "rgba(251, 113, 133, 0.28)" : "rgba(225, 29, 72, 0.22)";
+        ctx.setLineDash([3, 3]);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, RULER_H);
+        ctx.lineTo(x, H);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        roundRect(ctx, x - 3.5, RULER_H - 9, 7, 7, 2);
+        ctx.fillStyle = dark ? "#FB7185" : "#E11D48";
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     // Playhead
     const px = timeToPx(currentTime, pxPerSec) - left;
     if (px >= -40 && px <= W + 40) {
@@ -372,7 +402,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       ctx.textBaseline = "middle";
       ctx.fillText(label, pillX + 5, 11.5);
     }
-  }, [view, pxPerSec, tracks, peaks, currentTime, theme]);
+  }, [view, pxPerSec, tracks, peaks, currentTime, theme, frameMarkerTimes]);
 
   const timeFromPointer = (clientX: number): number => {
     const el = scrollerRef.current;
@@ -381,10 +411,53 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     return pxToTime(clientX - rect.left + el.scrollLeft, pxPerSec, duration);
   };
 
+  /** Position of the frame mark under the pointer (ruler row only), or null. */
+  const markerAt = (clientX: number, clientY: number): { pos: number; x: number } | null => {
+    const el = scrollerRef.current;
+    if (!el || !frameMarkerTimes || frameMarkerTimes.length === 0 || pxPerSec <= 0) return null;
+    const rect = el.getBoundingClientRect();
+    if (clientY - rect.top > RULER_H + 2) return null;
+    const x = clientX - rect.left;
+    let best: { pos: number; x: number } | null = null;
+    let bestDist = MARKER_HIT_PX + 1;
+    frameMarkerTimes.forEach((t, pos) => {
+      const mx = timeToPx(t, pxPerSec) - el.scrollLeft;
+      const d = Math.abs(mx - x);
+      if (d <= MARKER_HIT_PX && d < bestDist) {
+        bestDist = d;
+        best = { pos, x: mx };
+      }
+    });
+    return best;
+  };
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (draggingRef.current) return;
+    const hit = markerAt(e.clientX, e.clientY);
+    if (!hit) {
+      if (hoverMarker) setHoverMarker(null);
+      return;
+    }
+    if (hoverMarker && hoverMarker.pos === hit.pos) return;
+    setHoverMarker({ ...hit, url: null });
+    frameThumbnailUrl?.(hit.pos)
+      .then((url) => setHoverMarker((h) => (h && h.pos === hit.pos ? { ...h, url } : h)))
+      .catch(() => {
+        // keep the placeholder
+      });
+  };
+
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     const el = scrollerRef.current;
     if (!el) return;
+    const marker = markerAt(e.clientX, e.clientY);
+    if (marker && onFrameMarkerOpen) {
+      e.preventDefault();
+      setHoverMarker(null);
+      onFrameMarkerOpen(marker.pos);
+      return;
+    }
     // Ignore clicks on the native scrollbars
     const rect = el.getBoundingClientRect();
     if (e.clientY - rect.top > el.clientHeight || e.clientX - rect.left > el.clientWidth) return;
@@ -531,7 +604,20 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       </div>
 
       {/* Multi-track timeline */}
-      <div className="flex border-t border-slate-200 dark:border-slate-800">
+      <div className="relative flex border-t border-slate-200 dark:border-slate-800">
+        {hoverMarker && frameMarkerTimes && (
+          <div
+            className="pointer-events-none absolute bottom-full z-20 mb-1 w-44 -translate-x-1/2 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg dark:border-slate-700 dark:bg-slate-900"
+            style={{ left: `calc(9rem + ${hoverMarker.x}px)` }}
+          >
+            <div className="aspect-video bg-slate-200 dark:bg-slate-800">
+              {hoverMarker.url && <img src={hoverMarker.url} alt="" className="h-full w-full object-cover" />}
+            </div>
+            <p className="px-2 py-1 font-mono text-[10px] text-slate-500 dark:text-slate-400">
+              Captura · {formatClock(frameMarkerTimes[hoverMarker.pos])} · clic para ampliar
+            </p>
+          </div>
+        )}
         {/* Sticky track headers */}
         <div
           className="w-36 shrink-0 overflow-hidden border-r border-slate-200 dark:border-slate-800"
@@ -569,6 +655,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
         <div
           ref={scrollerRef}
           onMouseDown={handleMouseDown}
+          onMouseMove={handleMouseMove}
+          onMouseLeave={() => setHoverMarker(null)}
           onScroll={(e) => {
             const el = e.currentTarget;
             setView((v) =>

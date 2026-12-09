@@ -7,7 +7,10 @@ import {
   JobDetail,
   JobResult,
   SegmentItem,
+  VideoFrameEntry,
 } from "../api/client";
+import { assignFramesToGroups, createFrameUrlCache } from "../lib/frames";
+import { FrameLightbox, FrameThumb } from "./VideoFrames";
 import {
   ActiveKaraokePosition,
   computeContainerScrollTarget,
@@ -78,6 +81,15 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   const [isPlaying, setIsPlaying] = useState(false);
   const [autoFollow, setAutoFollow] = useState(true);
   const [seekRequest, setSeekRequest] = useState<SeekRequest | null>(null);
+  const [frames, setFrames] = useState<VideoFrameEntry[]>([]);
+  const [lightboxPos, setLightboxPos] = useState<number | null>(null);
+
+  // Authenticated frame images, fetched lazily and released when leaving the job
+  const frameCache = useMemo(
+    () => createFrameUrlCache((index) => client.fetchFrameBlob(jobId, index)),
+    [client, jobId]
+  );
+  useEffect(() => () => frameCache.dispose(), [frameCache]);
 
   const docScrollRef = useRef<HTMLDivElement | null>(null);
   const segScrollRef = useRef<HTMLDivElement | null>(null);
@@ -123,6 +135,26 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [client, jobId]);
+
+  // Captured video frames (empty for audio jobs and for videos processed before this feature)
+  useEffect(() => {
+    let cancelled = false;
+    setFrames([]);
+    setLightboxPos(null);
+    if (detail?.status === "completed" && detail.media_type === "video") {
+      void client
+        .getJobFrames(jobId)
+        .then((m) => {
+          if (!cancelled) setFrames([...m.frames].sort((a, b) => a.time - b.time));
+        })
+        .catch(() => {
+          // No frames: the transcript works the same without them
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [client, jobId, detail?.status, detail?.media_type]);
 
   // Playback audio + peaks
   useEffect(() => {
@@ -212,6 +244,17 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     });
     return groups;
   }, [segments]);
+
+  // Positions (into `frames`) shown beside each paragraph
+  const paragraphFrames = useMemo(
+    () =>
+      assignFramesToGroups(
+        frames.map((f) => f.time),
+        paragraphs.map((p) => p.items[0].seg.start)
+      ),
+    [frames, paragraphs]
+  );
+  const frameMarkerTimes = useMemo(() => frames.map((f) => f.time), [frames]);
 
   const virtualizer = useVirtualizer({
     count: filteredSegments.length,
@@ -726,6 +769,27 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                           >
                             {formatTs(firstStart)}
                           </button>
+                          {(paragraphFrames[gIdx]?.length ?? 0) > 0 && (
+                            <div className="mt-2 flex w-full max-w-[134px] flex-col gap-1.5 sm:ml-4 sm:w-[118px]">
+                              {paragraphFrames[gIdx].slice(0, 3).map((pos) => (
+                                <FrameThumb
+                                  key={frames[pos].index}
+                                  cache={frameCache}
+                                  frame={frames[pos]}
+                                  onOpen={() => setLightboxPos(pos)}
+                                />
+                              ))}
+                              {paragraphFrames[gIdx].length > 3 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setLightboxPos(paragraphFrames[gIdx][3])}
+                                  className="rounded-md border border-dashed border-slate-300 py-1 text-[11px] font-medium text-slate-500 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:text-slate-400 dark:hover:text-indigo-300"
+                                >
+                                  +{paragraphFrames[gIdx].length - 3} capturas
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </div>
                         {effLang === "both" ? (
                           <div className="grid grid-cols-1 gap-2 sm:col-span-1 lg:col-span-2 lg:grid-cols-2 lg:gap-5">
@@ -866,6 +930,25 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           onPlayingChange={setIsPlaying}
           seekRequest={seekRequest}
           onRequestRenameSpeaker={speakerCount > 0 ? requestRename : undefined}
+          frameMarkerTimes={frameMarkerTimes}
+          onFrameMarkerOpen={setLightboxPos}
+          frameThumbnailUrl={(pos) => frameCache.get(frames[pos].index)}
+        />
+      )}
+
+      {result && (
+        <FrameLightbox
+          cache={frameCache}
+          frames={frames}
+          position={lightboxPos}
+          speakerLabel={(id) => resolveSpeakerDisplayName(id, result)}
+          canPlay={playbackUrl !== null}
+          onNavigate={setLightboxPos}
+          onClose={() => setLightboxPos(null)}
+          onPlayFrom={(t) => {
+            setLightboxPos(null);
+            seekTo(t, true);
+          }}
         />
       )}
     </div>

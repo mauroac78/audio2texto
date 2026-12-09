@@ -207,6 +207,22 @@ export interface AudioPeaksPayload {
   peaks: number[];
 }
 
+export interface VideoFrameEntry {
+  index: number;
+  time: number;
+  file: string;
+  bytes: number;
+  segment_id: number | null;
+  speaker: string | null;
+  text: string | null;
+}
+
+export interface VideoFramesManifest {
+  version: number;
+  total_bytes: number;
+  frames: VideoFrameEntry[];
+}
+
 export class Audio2TextClient {
   constructor(
     private readonly apiKey: string,
@@ -277,6 +293,10 @@ export class Audio2TextClient {
 
   getJobPeaks(jobId: string): Promise<AudioPeaksPayload> {
     return this.request(`/jobs/${jobId}/peaks`);
+  }
+
+  getJobFrames(jobId: string): Promise<VideoFramesManifest> {
+    return this.request(`/jobs/${jobId}/frames`);
   }
 
   updateSpeakerNames(
@@ -419,6 +439,16 @@ export class Audio2TextClient {
     const match = cd.match(/filename="([^"]+)"/);
     const filename = match ? match[1] : `transcript.${format}`;
     return { blob: await resp.blob(), filename };
+  }
+
+  async fetchFrameBlob(jobId: string, index: number): Promise<Blob> {
+    const resp = await this.fetchImpl(`${this.baseUrl}/jobs/${jobId}/frames/${index}`, {
+      headers: { "X-API-Key": this.apiKey },
+    });
+    if (!resp.ok) {
+      throw new ApiClientError(resp.status, "FRAME_ERROR", `Frame failed (${resp.status})`);
+    }
+    return await resp.blob();
   }
 
   async fetchPlaybackBlob(jobId: string): Promise<Blob> {
