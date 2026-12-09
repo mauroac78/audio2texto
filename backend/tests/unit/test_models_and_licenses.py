@@ -75,9 +75,11 @@ def test_offline_job_with_uncached_whisper_model_is_rejected_upfront(tmp_path):
     from app.api.schemas import JobOptions
     from app.services.jobs import validate_job_options
 
-    settings = Settings(data_dir=tmp_path, asr_backend="faster-whisper", hf_hub_offline=True)
+    settings = Settings(data_dir=tmp_path, models_dir=tmp_path / "models", asr_backend="faster-whisper", hf_hub_offline=True)
     manager = ModelManager(settings)
     cached_dir = manager.cache_path_for(manager.registry.by_alias("asr", "small"))
+    # Never touch the real model cache, whatever .env says
+    assert tmp_path in cached_dir.parents
     cached_dir.mkdir(parents=True, exist_ok=True)
     (cached_dir / "model.bin").write_bytes(b"x")
 
@@ -94,5 +96,5 @@ def test_uncached_model_is_accepted_when_downloads_are_enabled(tmp_path):
     from app.api.schemas import JobOptions
     from app.services.jobs import validate_job_options
 
-    settings = Settings(data_dir=tmp_path, asr_backend="faster-whisper", hf_hub_offline=False)
+    settings = Settings(data_dir=tmp_path, models_dir=tmp_path / "models", asr_backend="faster-whisper", hf_hub_offline=False)
     validate_job_options(JobOptions(model_size="base"), ModelManager(settings))

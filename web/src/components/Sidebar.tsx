@@ -22,6 +22,8 @@ interface SidebarProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
   hasSelectedJob: boolean;
+  /** Audio is playing in the editor */
+  isPlaying?: boolean;
   activeJobsCount: number;
   totalJobsCount: number;
   theme: ThemeMode;
@@ -45,6 +47,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   collapsed,
   onToggleCollapse,
   hasSelectedJob,
+  isPlaying = false,
   activeJobsCount,
   totalJobsCount,
   theme,
@@ -105,13 +108,33 @@ export const Sidebar: React.FC<SidebarProps> = ({
           type="button"
           disabled={!hasSelectedJob}
           onClick={() => onNavigate("editor")}
-          title={hasSelectedJob ? "Editor" : "Seleccioná un trabajo en Jobs para abrir el editor"}
+          title={
+            !hasSelectedJob
+              ? "Seleccioná un trabajo en Jobs para abrir el editor"
+              : isPlaying
+              ? "Editor — reproduciendo audio"
+              : "Editor"
+          }
           className={`${navBase} ${activeView === "editor" ? navActive : navIdle} ${
             collapsed ? "justify-center px-0" : ""
           } disabled:cursor-not-allowed disabled:opacity-40`}
         >
           <IconEditor />
           {!collapsed && <span>Editor</span>}
+          {isPlaying && (
+            <span
+              aria-label="Reproduciendo"
+              className={`flex h-3 items-end gap-[2px] ${collapsed ? "absolute right-2 top-1.5" : "ml-auto"}`}
+            >
+              {[0, 150, 300].map((delay) => (
+                <span
+                  key={delay}
+                  className="w-[3px] animate-pulse rounded-full bg-indigo-500 dark:bg-indigo-300"
+                  style={{ height: delay === 150 ? "100%" : "60%", animationDelay: `${delay}ms` }}
+                />
+              ))}
+            </span>
+          )}
         </button>
 
         <button

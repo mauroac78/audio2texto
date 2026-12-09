@@ -20,6 +20,7 @@ export function App() {
   const [initialViewResolved, setInitialViewResolved] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [editorPlaying, setEditorPlaying] = useState(false);
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [jobCounts, setJobCounts] = useState({ total: 0, active: 0 });
   const [showLicenses, setShowLicenses] = useState(false);
@@ -152,6 +153,7 @@ export function App() {
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
         hasSelectedJob={selectedJobId !== null}
+        isPlaying={activeView === "editor" && editorPlaying}
         activeJobsCount={jobCounts.active}
         totalJobsCount={jobCounts.total}
         theme={theme}
@@ -204,6 +206,7 @@ export function App() {
             preferredExportFormat={preferredExportFormat}
             onBackToJobs={() => navigate("jobs")}
             onOpenMetrics={setMetricsJobId}
+            onPlayingChange={setEditorPlaying}
           />
         )}
       </div>

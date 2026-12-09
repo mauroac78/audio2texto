@@ -23,7 +23,7 @@ import { resolveSpeakerDisplayName } from "../lib/metrics";
 import { getSpeakerPalette } from "../lib/speakerColors";
 import { ThemeMode } from "../lib/theme";
 import { ExportMenu } from "./ExportMenu";
-import { IconChart, IconChevronLeft, IconUsers } from "./icons";
+import { IconChart, IconChevronLeft, IconSearch, IconUsers } from "./icons";
 import { MultiTrackTimeline, SeekRequest } from "./MultiTrackTimeline";
 import { formatTs, SpeakerDrawer } from "./SpeakerDrawer";
 import { ExportFormat } from "./UploadPanel";
@@ -35,6 +35,7 @@ interface TranscriptEditorViewProps {
   preferredExportFormat: ExportFormat;
   onBackToJobs: () => void;
   onOpenMetrics: (jobId: string) => void;
+  onPlayingChange?: (playing: boolean) => void;
 }
 
 type LangMode = "original" | "translation" | "both";
@@ -63,6 +64,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   preferredExportFormat,
   onBackToJobs,
   onOpenMetrics,
+  onPlayingChange,
 }) => {
   const [detail, setDetail] = useState<JobDetail | null>(null);
   const [result, setResult] = useState<JobResult | null>(null);
@@ -82,6 +84,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   const [autoFollow, setAutoFollow] = useState(true);
   const [seekRequest, setSeekRequest] = useState<SeekRequest | null>(null);
   const [frames, setFrames] = useState<VideoFrameEntry[]>([]);
+  const [searchFocusNonce, setSearchFocusNonce] = useState(0);
   const [lightboxPos, setLightboxPos] = useState<number | null>(null);
 
   // Authenticated frame images, fetched lazily and released when leaving the job
@@ -135,6 +138,14 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [client, jobId]);
+
+  // Report playback to the app shell (sidebar indicator); stopped when leaving the editor
+  const onPlayingChangeRef = useRef(onPlayingChange);
+  onPlayingChangeRef.current = onPlayingChange;
+  useEffect(() => {
+    onPlayingChangeRef.current?.(isPlaying);
+  }, [isPlaying]);
+  useEffect(() => () => onPlayingChangeRef.current?.(false), []);
 
   // Captured video frames (empty for audio jobs and for videos processed before this feature)
   useEffect(() => {
@@ -561,6 +572,20 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
               </span>
             </button>
           )}
+          {result && (
+            <button
+              type="button"
+              onClick={() => {
+                setDrawerOpen(true);
+                setSearchFocusNonce((n) => n + 1);
+              }}
+              title="Buscar en la transcripción"
+              className={`${topBtn} border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800`}
+            >
+              <IconSearch className="h-3.5 w-3.5" />
+              Buscar
+            </button>
+          )}
           {(detail.metrics || result) && (
             <button
               type="button"
@@ -592,6 +617,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             onSpeakersUpdated={(upd) => setResult((prev) => (prev ? { ...prev, ...upd } : prev))}
             focusedSpeakerId={focusedSpeakerId}
             focusNonce={focusNonce}
+            searchFocusNonce={searchFocusNonce}
             query={query}
             onQueryChange={setQuery}
             matchCount={matchCount}

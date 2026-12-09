@@ -10,6 +10,8 @@ interface SpeakerDrawerProps {
   onSpeakersUpdated: (update: Pick<JobResult, "speaker_names" | "speakers">) => void;
   focusedSpeakerId: string | null;
   focusNonce: number;
+  /** Bumped by the top-bar "Buscar" button to focus the search box */
+  searchFocusNonce?: number;
   query: string;
   onQueryChange: (q: string) => void;
   matchCount: number;
@@ -40,6 +42,7 @@ export const SpeakerDrawer: React.FC<SpeakerDrawerProps> = ({
   onSpeakersUpdated,
   focusedSpeakerId,
   focusNonce,
+  searchFocusNonce = 0,
   query,
   onQueryChange,
   matchCount,
@@ -49,6 +52,14 @@ export const SpeakerDrawer: React.FC<SpeakerDrawerProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const searchRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (searchFocusNonce > 0) {
+      searchRef.current?.focus();
+      searchRef.current?.select();
+    }
+  }, [searchFocusNonce]);
 
   useEffect(() => {
     setDraft(buildDraft(result));
@@ -94,6 +105,7 @@ export const SpeakerDrawer: React.FC<SpeakerDrawerProps> = ({
         <div className="relative">
           <IconSearch className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
           <input
+            ref={searchRef}
             type="search"
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
