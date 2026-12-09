@@ -1,0 +1,44 @@
+# Stage 1: Build static SPA bundle
+FROM node:20-alpine AS web-builder
+WORKDIR /web
+COPY web/package*.json ./
+RUN npm ci
+COPY web/ ./
+RUN npm run build
+
+# Stage 2: Slim API container (no ML libraries installed, §2 & §9)
+FROM python:3.11-slim AS api
+WORKDIR /app/backend
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ffmpeg \
+    curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd -m -u 10001 appuser
+
+COPY backend/pyproject.toml backend/alembic.ini ./
+COPY backend/alembic ./alembic
+COPY backend/app ./app
+COPY backend/scripts ./scripts
+
+RUN pip install --no-cache-dir --upgrade pip \
+    && pip install --no-cache-dir ".[api,postgres]"
+
+COPY --from=web-builder /web/dist /app/web/dist
+
+RUN mkdir -p /data /models && chown -R appuser:appuser /data /models /app
+
+ENV PYTHONUNBUFFERED=1 \
+    DATA_DIR=/data \
+    MODELS_DIR=/models \
+    WEB_DIST_DIR=/app/web/dist \
+    EMBEDDED_WORKER=false \
+    HF_HUB_OFFLINE=1
+
+USER appuser
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8000/api/v1/health || exit 1
+
+CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]

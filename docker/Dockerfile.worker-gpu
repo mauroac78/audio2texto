@@ -1,0 +1,42 @@
+# Worker GPU image (CUDA 12.4 + cuDNN 9 + faster-whisper + pyannote + translation, §9)
+FROM nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04
+WORKDIR /app/backend
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3.11 \
+    python3.11-venv \
+    python3-pip \
+    ffmpeg \
+    libsndfile1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && ln -sf /usr/bin/python3.11 /usr/local/bin/python \
+    && useradd -m -u 10001 appuser
+
+COPY backend/pyproject.toml backend/alembic.ini ./
+COPY backend/app ./app
+COPY backend/scripts ./scripts
+
+RUN python3.11 -m pip install --no-cache-dir --upgrade pip \
+    && python3.11 -m pip install --no-cache-dir ".[api,postgres,worker-gpu]" \
+    && python3.11 -m pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cu124 \
+       "pyannote.audio>=3.3.0,<4.0.0" "sentencepiece>=0.2.0,<1.0.0"
+
+RUN mkdir -p /data /models && chown -R appuser:appuser /data /models /app
+
+ENV PYTHONUNBUFFERED=1 \
+    DATA_DIR=/data \
+    MODELS_DIR=/models \
+    ARGOS_PACKAGES_DIR=/models/translation/argos-opus \
+    DEVICE=cuda \
+    COMPUTE_TYPE=float16 \
+    ASR_MODE=sequential \
+    GPU_MEMORY_MODE=sequential \
+    DIARIZATION_CPU_FALLBACK=true \
+    EMBEDDED_WORKER=false \
+    HF_HUB_OFFLINE=1
+
+USER appuser
+
+CMD ["python3.11", "-m", "app.worker"]

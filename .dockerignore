@@ -1,0 +1,15 @@
+.git
+.gitignore
+backend/.venv
+backend/data
+backend/.env
+backend/.pytest_cache
+backend/__pycache__
+**/__pycache__
+*.pyc
+web/node_modules
+web/dist
+web/tsconfig.tsbuildinfo
+audios_prueba
+*.stackdump
+docs/superpowers

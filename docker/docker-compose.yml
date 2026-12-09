@@ -1,0 +1,122 @@
+x-common-env: &common-env
+  DATA_DIR: /data
+  MODELS_DIR: /models
+  ARGOS_PACKAGES_DIR: /models/translation/argos-opus
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-audio2text}:${POSTGRES_PASSWORD:-audio2text_change_me}@db:5432/${POSTGRES_DB:-audio2text}
+  EMBEDDED_WORKER: "false"
+  HF_HUB_OFFLINE: "1"
+  ALLOW_NONCOMMERCIAL_MODELS: ${ALLOW_NONCOMMERCIAL_MODELS:-false}
+  ALLOWED_MODELS: ${ALLOWED_MODELS:-tiny,base,small}
+  DEFAULT_WHISPER_MODEL: ${DEFAULT_WHISPER_MODEL:-small}
+  TRANSLATOR_BACKEND: ${TRANSLATOR_BACKEND:-argos}
+  KEEP_ORIGINAL_MEDIA: ${KEEP_ORIGINAL_MEDIA:-false}
+  KEEP_PLAYBACK_AUDIO: ${KEEP_PLAYBACK_AUDIO:-false}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-audio2text}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-audio2text_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-audio2text}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-audio2text} -d ${POSTGRES_DB:-audio2text}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      <<: *common-env
+      BOOTSTRAP_API_KEY: ${BOOTSTRAP_API_KEY:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
+      RATE_LIMIT_AUTH_PER_MINUTE: ${RATE_LIMIT_AUTH_PER_MINUTE:-20}
+      RATE_LIMIT_WRITE_PER_MINUTE: ${RATE_LIMIT_WRITE_PER_MINUTE:-120}
+      RATE_LIMIT_CHUNK_PER_MINUTE: ${RATE_LIMIT_CHUNK_PER_MINUTE:-600}
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-false}
+    ports:
+      - "${API_BIND_IP:-127.0.0.1}:${API_PORT:-8000}:8000"
+    volumes:
+      - app_data:/data
+      - ${MODELS_HOST_DIR:-../backend/data/models}:/models:ro
+
+  worker-cpu:
+    profiles: ["cpu"]
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.worker-cpu
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      <<: *common-env
+      DEVICE: cpu
+      COMPUTE_TYPE: int8
+      ASR_MODE: sequential
+    volumes:
+      - app_data:/data
+      - ${MODELS_HOST_DIR:-../backend/data/models}:/models:ro
+
+  worker-gpu:
+    profiles: ["gpu"]
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.worker-gpu
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      <<: *common-env
+      DEVICE: cuda
+      COMPUTE_TYPE: ${GPU_COMPUTE_TYPE:-float16}
+      ASR_MODE: ${GPU_ASR_MODE:-sequential}
+      ASR_BATCH_SIZE: ${ASR_BATCH_SIZE:-8}
+      GPU_MEMORY_MODE: ${GPU_MEMORY_MODE:-sequential}
+      DIARIZATION_CPU_FALLBACK: ${DIARIZATION_CPU_FALLBACK:-true}
+    volumes:
+      - app_data:/data
+      - ${MODELS_HOST_DIR:-../backend/data/models}:/models:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  caddy:
+    profiles: ["https"]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      AUDIO2TEXT_DOMAIN: ${AUDIO2TEXT_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pg_data:
+  app_data:
+  caddy_data:
+  caddy_config:

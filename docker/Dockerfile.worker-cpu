@@ -1,0 +1,34 @@
+# Worker CPU image (faster-whisper int8 + pyannote + Argos OPUS-MT, §9)
+FROM python:3.11-slim
+WORKDIR /app/backend
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ffmpeg \
+    libsndfile1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd -m -u 10001 appuser
+
+COPY backend/pyproject.toml backend/alembic.ini ./
+COPY backend/app ./app
+COPY backend/scripts ./scripts
+
+RUN pip install --no-cache-dir --upgrade pip \
+    && pip install --no-cache-dir ".[api,postgres,worker-cpu]" \
+    && pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu \
+       "pyannote.audio>=3.3.0,<4.0.0" "sentencepiece>=0.2.0,<1.0.0"
+
+RUN mkdir -p /data /models && chown -R appuser:appuser /data /models /app
+
+ENV PYTHONUNBUFFERED=1 \
+    DATA_DIR=/data \
+    MODELS_DIR=/models \
+    ARGOS_PACKAGES_DIR=/models/translation/argos-opus \
+    DEVICE=cpu \
+    COMPUTE_TYPE=int8 \
+    ASR_MODE=sequential \
+    EMBEDDED_WORKER=false \
+    HF_HUB_OFFLINE=1
+
+USER appuser
+
+CMD ["python", "-m", "app.worker"]
