@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { ApiClientError, Audio2TextClient, JobSummary } from "../api/client";
 import { IconPlay, IconPlus, IconRefresh, IconSearch } from "./icons";
 
@@ -80,6 +81,8 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
   const [filter, setFilter] = useState<StatusFilter>("all");
   const [loaded, setLoaded] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<JobSummary | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const onCountsChangeRef = useRef(onCountsChange);
   onCountsChangeRef.current = onCountsChange;
 
@@ -146,8 +149,48 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
     }
   };
 
+  const cancelDelete = useCallback(() => {
+    if (!deleting) setPendingDelete(null);
+  }, [deleting]);
+
+  const confirmDelete = async () => {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    setActionError(null);
+    try {
+      await client.deleteJob(pendingDelete.id);
+      await fetchJobs();
+    } catch (err) {
+      setActionError(
+        err instanceof ApiClientError ? `${err.code}: ${err.message}` : "No se pudo eliminar el trabajo."
+      );
+    } finally {
+      setDeleting(false);
+      setPendingDelete(null);
+    }
+  };
+
   return (
     <div className="mx-auto w-full max-w-[1400px] px-6 py-6">
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title="¿Eliminar este trabajo?"
+        message={
+          <>
+            <p className="break-all font-medium text-slate-900 dark:text-white">
+              {pendingDelete?.original_filename}
+            </p>
+            <p className="mt-2">
+              Se borrarán la transcripción, la traducción, el audio y las métricas. Esta acción no se
+              puede deshacer.
+            </p>
+          </>
+        }
+        confirmLabel={deleting ? "Eliminando..." : "Eliminar"}
+        busy={deleting}
+        onConfirm={() => void confirmDelete()}
+        onCancel={cancelDelete}
+      />
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
@@ -361,7 +404,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
 
                   {/* Acciones */}
                   <div
-                    className="flex flex-wrap justify-start gap-1.5 lg:col-span-1 lg:justify-end"
+                    className="flex flex-wrap justify-start gap-2 lg:col-span-1 lg:justify-end"
                     onClick={(e) => e.stopPropagation()}
                   >
                     {job.status === "completed" && (
@@ -397,7 +440,10 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                     {isTerminal && (
                       <button
                         type="button"
-                        onClick={(e) => void handleAction(e, () => client.deleteJob(job.id))}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPendingDelete(job);
+                        }}
                         className={`${actionBtn} border-rose-200 text-rose-600 hover:bg-rose-50 dark:border-rose-500/30 dark:text-rose-300 dark:hover:bg-rose-950/40`}
                       >
                         Eliminar
