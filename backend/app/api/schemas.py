@@ -156,3 +156,13 @@ class CreateFromExistingRequest(BaseModel):
     sha256: str = Field(min_length=64, max_length=64)
     filename: str = Field(min_length=1, max_length=512)
     options: JobOptions = Field(default_factory=JobOptions)
+
+
+class SpeakerNamesUpdateRequest(BaseModel):
+    speaker_names: dict[str, str] = Field(default_factory=dict)
+
+
+class SpeakerNamesUpdateResponse(BaseModel):
+    job_id: str
+    speaker_names: dict[str, str]
+    speakers: list[dict[str, Any]]

@@ -136,3 +136,30 @@ def test_export_translated_raises_409_when_translation_missing():
         export_result(result, "srt", variant="translated")
     assert exc_info.value.code == "TRANSLATION_NOT_AVAILABLE"
     assert exc_info.value.status_code == 409
+
+
+def test_export_uses_custom_speaker_names_and_falls_back_when_cleared():
+    result = _sample_result()
+    result.speaker_names = {"SPEAKER_00": "Ana"}
+
+    txt_named, _ = export_result(result, "txt", variant="original", include_speakers=True)
+    assert "[Ana] Hello everyone, welcome to Audio2text." in txt_named
+    assert "[SPEAKER_01] Thanks for having me!" in txt_named
+
+    srt_named, _ = export_result(result, "srt", variant="original", include_speakers=True)
+    assert "[Ana] Hello everyone" in srt_named
+    assert "[SPEAKER_01] Thanks for having me!" in srt_named
+
+    vtt_named, _ = export_result(result, "vtt", variant="original", include_speakers=True)
+    assert "<v Ana>Hello everyone" in vtt_named
+    assert "<v SPEAKER_01>Thanks for having me!" in vtt_named
+
+    raw_json, _ = export_result(result, "json", variant="original", include_speakers=True)
+    parsed = json.loads(raw_json)
+    assert parsed["speaker_names"] == {"SPEAKER_00": "Ana"}
+    assert parsed["speakers"][0]["name"] == "Ana"
+    assert "name" not in parsed["speakers"][1]
+
+    result.speaker_names.clear()
+    txt_reset, _ = export_result(result, "txt", variant="original", include_speakers=True)
+    assert "[SPEAKER_00] Hello everyone" in txt_reset

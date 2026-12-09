@@ -44,8 +44,9 @@ def _export_txt(result: JobResultPayload, variant: str, include_speakers: bool) 
         if not current_parts:
             return
         body = " ".join(current_parts).strip()
-        if current_speaker:
-            paragraphs.append(f"[{current_speaker}] {body}")
+        label = result.resolve_speaker_name(current_speaker)
+        if label:
+            paragraphs.append(f"[{label}] {body}")
         else:
             paragraphs.append(body)
         current_parts.clear()
@@ -85,8 +86,9 @@ def _export_srt(
         start_ts = _format_timestamp(cue.start, ",")
         end_ts = _format_timestamp(cue.end, ",")
         lines = list(cue.lines)
-        if include_speakers and cue.speaker and lines:
-            lines[0] = f"[{cue.speaker}] {lines[0]}"
+        label = result.resolve_speaker_name(cue.speaker) if include_speakers else None
+        if include_speakers and label and lines:
+            lines[0] = f"[{label}] {lines[0]}"
         blocks.append(f"{idx}\n{start_ts} --> {end_ts}\n" + "\n".join(lines))
     return "\n\n".join(blocks) + ("\n" if blocks else "")
 
@@ -113,8 +115,9 @@ def _export_vtt(
         start_ts = _format_timestamp(cue.start, ".")
         end_ts = _format_timestamp(cue.end, ".")
         lines = list(cue.lines)
-        if include_speakers and cue.speaker and lines:
-            lines[0] = f"<v {cue.speaker}>{lines[0]}"
+        label = result.resolve_speaker_name(cue.speaker) if include_speakers else None
+        if include_speakers and label and lines:
+            lines[0] = f"<v {label}>{lines[0]}"
         blocks.append(f"{start_ts} --> {end_ts}\n" + "\n".join(lines))
     return "\n\n".join(blocks) + "\n"
 

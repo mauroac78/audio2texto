@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -298,6 +299,7 @@ def materialize_reused_result(
             seg.translated_text = None
     if "diarization" not in plan.layer_sources:
         payload.speakers = []
+        payload.speaker_names = {}
         for seg in payload.segments:
             seg.speaker = None
             for w in seg.words:
@@ -311,6 +313,25 @@ def materialize_reused_result(
     dest = storage.job_result_path(new_job_id)
     write_result_json(dest, payload)
     return storage.to_relpath(dest)
+
+
+def copy_playback_if_available(
+    storage: StorageService,
+    source_job: Job,
+    new_job_id: str,
+) -> str | None:
+    """Copy existing Opus playback file from source_job when reusing results."""
+    if not source_job.playback_relpath:
+        return None
+    try:
+        src = storage.from_relpath(source_job.playback_relpath)
+    except ValueError:
+        return None
+    if not src.exists():
+        return None
+    dst = storage.job_playback_path(new_job_id)
+    shutil.copy2(src, dst)
+    return storage.to_relpath(dst)
 
 
 def record_job_layers(

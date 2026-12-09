@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import multiprocessing
 import queue as stdlib_queue
+import shutil
 import threading
 import time
 import uuid
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import Engine
@@ -64,6 +66,7 @@ class WorkerSupervisor:
         reused_diar_from = opts.get("_reused_diarization_from")
         base_result_job_id = reused_diar_from or reused_asr_from
         reused_asr_result_path: str | None = None
+        reused_playback_src: Path | None = None
         known_media_type: str | None = None
         known_engine: dict[str, Any] | None = None
 
@@ -74,6 +77,12 @@ class WorkerSupervisor:
                     reused_asr_result_path = str(self.storage.from_relpath(src.result_relpath))
                     known_media_type = src.media_type
                     known_engine = src.engine
+                if src and src.playback_relpath:
+                    reused_playback_src = self.storage.from_relpath(src.playback_relpath)
+                elif reused_asr_from and reused_asr_from != base_result_job_id:
+                    asr_src = s.get(Job, str(reused_asr_from))
+                    if asr_src and asr_src.playback_relpath:
+                        reused_playback_src = self.storage.from_relpath(asr_src.playback_relpath)
 
         if not claimed.input_relpath and not reused_asr_result_path:
             self.queue.fail_job(job_id, "INVALID_MEDIA", "Job has no input media path.")
@@ -246,6 +255,15 @@ class WorkerSupervisor:
                 if final_outcome.get("playback_generated") and playback_path.exists()
                 else None
             )
+            if (
+                pb_rel is None
+                and self.settings.keep_playback_audio
+                and reused_playback_src is not None
+                and reused_playback_src.exists()
+            ):
+                playback_path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(reused_playback_src, playback_path)
+                pb_rel = self.storage.to_relpath(playback_path)
             self.queue.complete_job(
                 job_id=job_id,
                 result_relpath=self.storage.to_relpath(result_path),

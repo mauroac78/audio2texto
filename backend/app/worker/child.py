@@ -83,6 +83,7 @@ def _persist_result_snapshot(
     full_text: str,
     segments: list[Segment],
     speakers: list[dict[str, Any]],
+    speaker_names: dict[str, str] | None = None,
     translated_to: str | None,
     translation_backend: str | None,
     translated_full_text: str | None,
@@ -105,6 +106,7 @@ def _persist_result_snapshot(
             translation_backend=translation_backend,
             translated_full_text=translated_full_text,
             speakers=speakers,
+            speaker_names=dict(speaker_names or {}),
             warnings=warnings,
             reused_from=reused_from,
             options=public_options,
@@ -141,6 +143,7 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
         trans_start, trans_end = (85 if want_diar else 70), 95
 
         speakers: list[dict[str, Any]] = []
+        speaker_names: dict[str, str] = {}
         translated_to: str | None = None
         translation_backend: str | None = None
         translated_full_text: str | None = None
@@ -158,6 +161,7 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
             model_load_seconds = 0.0
             full_text = src_payload.full_text
             speakers = list(src_payload.speakers) if reused_diar_job_id else []
+            speaker_names = dict(src_payload.speaker_names) if reused_diar_job_id else {}
             segments = [
                 Segment(
                     id=s.id,
@@ -303,10 +307,16 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
         def _build_metrics() -> dict[str, Any]:
             total_proc = sum(stage_seconds.values())
             rtf = round(total_proc / max(0.001, duration_seconds), 4) if stage_seconds else 0.0
+            word_count = sum(
+                len(s.words) if s.words else len(s.text.split()) for s in segments
+            )
             m: dict[str, Any] = {
                 "stage_seconds": dict(stage_seconds),
                 "model_load_seconds": model_load_seconds,
                 "rtf": rtf,
+                "word_count": word_count,
+                "segment_count": len(segments),
+                "speaker_count": len(speakers),
                 "effective_config": dict(effective_cfg),
             }
             if reused_layers:
@@ -323,6 +333,7 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
             full_text=full_text,
             segments=segments,
             speakers=speakers,
+            speaker_names=speaker_names,
             translated_to=translated_to,
             translation_backend=translation_backend,
             translated_full_text=translated_full_text,
@@ -388,6 +399,7 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
                     full_text=full_text,
                     segments=segments,
                     speakers=speakers,
+                    speaker_names=speaker_names,
                     translated_to=translated_to,
                     translation_backend=translation_backend,
                     translated_full_text=translated_full_text,
@@ -478,6 +490,7 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
             full_text=full_text,
             segments=segments,
             speakers=speakers,
+            speaker_names=speaker_names,
             translated_to=translated_to,
             translation_backend=translation_backend,
             translated_full_text=translated_full_text,

@@ -65,6 +65,9 @@ export interface JobDetail extends JobSummary {
     stage_seconds?: Record<string, number>;
     model_load_seconds?: number;
     rtf?: number;
+    word_count?: number;
+    segment_count?: number;
+    speaker_count?: number;
     effective_config?: Record<string, unknown>;
     reused_layers?: string[];
     saved_seconds_estimate?: number;
@@ -82,6 +85,14 @@ export interface JobDetail extends JobSummary {
   has_playback: boolean;
 }
 
+export interface WordTimingItem {
+  start: number;
+  end: number;
+  word: string;
+  probability?: number;
+  speaker?: string | null;
+}
+
 export interface SegmentItem {
   id: number;
   source_segment_id: number;
@@ -91,6 +102,13 @@ export interface SegmentItem {
   text: string;
   translated_text: string | null;
   flags: string[];
+  words?: WordTimingItem[];
+}
+
+export interface SpeakerInfo {
+  id: string;
+  name?: string | null;
+  total_speech_seconds: number;
 }
 
 export interface JobResult {
@@ -103,12 +121,13 @@ export interface JobResult {
   translation_backend: string | null;
   full_text: string;
   translated_full_text: string | null;
-  speakers: Array<{ id: string; total_speech_seconds: number }>;
+  speakers: SpeakerInfo[];
+  speaker_names?: Record<string, string>;
   warnings: Array<{ code: string; message: string }>;
   segments: SegmentItem[];
   options?: Record<string, unknown> | null;
   engine?: Record<string, unknown> | null;
-  metrics?: Record<string, unknown> | null;
+  metrics?: JobDetail["metrics"] | null;
   reused_from?: Record<string, string | null>;
 }
 
@@ -241,6 +260,21 @@ export class Audio2TextClient {
 
   getJobResult(jobId: string, includeWords = false): Promise<JobResult> {
     return this.request(`/jobs/${jobId}/result?include_words=${includeWords ? "true" : "false"}`);
+  }
+
+  updateSpeakerNames(
+    jobId: string,
+    speakerNames: Record<string, string>
+  ): Promise<{
+    job_id: string;
+    speaker_names: Record<string, string>;
+    speakers: SpeakerInfo[];
+  }> {
+    return this.request(`/jobs/${jobId}/speakers`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ speaker_names: speakerNames }),
+    });
   }
 
   createDirectJob(

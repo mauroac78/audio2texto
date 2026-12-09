@@ -80,13 +80,29 @@ class JobResultPayload:
     translation_backend: str | None = None
     translated_full_text: str | None = None
     speakers: list[dict[str, Any]] = field(default_factory=list)
+    speaker_names: dict[str, str] = field(default_factory=dict)
     warnings: list[dict[str, str]] = field(default_factory=list)
     reused_from: dict[str, str | None] = field(default_factory=dict)
     options: dict[str, Any] | None = None
     engine: dict[str, Any] | None = None
     metrics: dict[str, Any] | None = None
 
+    def resolve_speaker_name(self, speaker_id: str | None) -> str | None:
+        if not speaker_id:
+            return None
+        return self.speaker_names.get(speaker_id) or speaker_id
+
     def to_dict(self, include_words: bool = True) -> dict[str, Any]:
+        speakers_out: list[dict[str, Any]] = []
+        for spk in self.speakers:
+            entry = dict(spk)
+            sid = entry.get("id")
+            if sid and self.speaker_names.get(str(sid)):
+                entry["name"] = self.speaker_names[str(sid)]
+            else:
+                entry.pop("name", None)
+            speakers_out.append(entry)
+
         payload: dict[str, Any] = {
             "schema_version": self.schema_version,
             "job_id": self.job_id,
@@ -97,7 +113,8 @@ class JobResultPayload:
             "translation_backend": self.translation_backend,
             "full_text": self.full_text,
             "translated_full_text": self.translated_full_text,
-            "speakers": list(self.speakers),
+            "speakers": speakers_out,
+            "speaker_names": dict(self.speaker_names),
             "warnings": list(self.warnings),
             "segments": [s.to_dict(include_words=include_words) for s in self.segments],
         }
@@ -142,6 +159,12 @@ class JobResultPayload:
                     words=words,
                 )
             )
+        raw_names = data.get("speaker_names") or {}
+        speaker_names = {
+            str(k): str(v).strip()
+            for k, v in raw_names.items()
+            if str(k).strip() and str(v).strip()
+        }
         return cls(
             schema_version=int(data.get("schema_version", 1)),
             job_id=str(data["job_id"]),
@@ -152,7 +175,8 @@ class JobResultPayload:
             translation_backend=data.get("translation_backend"),
             full_text=str(data["full_text"]),
             translated_full_text=data.get("translated_full_text"),
-            speakers=list(data.get("speakers", [])),
+            speakers=[dict(s) for s in data.get("speakers", [])],
+            speaker_names=speaker_names,
             warnings=list(data.get("warnings", [])),
             segments=segments,
             reused_from=dict(data.get("reused_from", {})),

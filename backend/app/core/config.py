@@ -44,7 +44,7 @@ class Settings(BaseSettings):
 
     # Retention
     keep_original_media: bool = Field(default=False)
-    keep_playback_audio: bool = Field(default=False)
+    keep_playback_audio: bool = Field(default=True)
     failed_media_retention_hours: int = Field(default=48)
     job_retention_days: int | None = Field(default=None)
 

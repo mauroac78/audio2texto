@@ -21,6 +21,7 @@ from app.models.manager import ModelManager
 from app.queue.base import JobQueue
 from app.services.dedup import (
     build_job_reuse_info,
+    copy_playback_if_available,
     find_active_duplicate,
     find_reusable_layers,
     materialize_reused_result,
@@ -237,6 +238,11 @@ def create_job_with_dedup(
                     options=validated_options,
                     metrics=reuse_metrics,
                 )
+                playback_relpath = (
+                    copy_playback_if_available(storage, plan.source_job, job_id)
+                    if settings.keep_playback_audio
+                    else None
+                )
                 final_input_relpath = input_relpath
                 if not settings.keep_original_media and input_relpath:
                     storage.cleanup_input_dir(job_id)
@@ -260,6 +266,7 @@ def create_job_with_dedup(
                     metrics=reuse_metrics,
                     input_relpath=final_input_relpath,
                     result_relpath=result_relpath,
+                    playback_relpath=playback_relpath,
                     input_size_bytes=file_size_bytes,
                     input_quick_hash=input_quick_hash,
                     input_sha256=input_sha256,

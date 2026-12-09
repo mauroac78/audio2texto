@@ -7,12 +7,40 @@ import {
   JobResult,
   SegmentItem,
 } from "../api/client";
+import {
+  findActiveKaraokePosition,
+  getWordKaraokeState,
+} from "../lib/karaoke";
+import { resolveSpeakerDisplayName } from "../lib/metrics";
+import { AudioPlayer, SeekRequest } from "./AudioPlayer";
+import { MetricsModal } from "./MetricsModal";
 import { ExportFormat } from "./UploadPanel";
+
+export interface MetricsOpenRequest {
+  jobId: string;
+  nonce: number;
+}
 
 interface JobDetailViewProps {
   client: Audio2TextClient;
   jobId: string | null;
   preferredExportFormat: ExportFormat;
+  metricsRequest?: MetricsOpenRequest | null;
+}
+
+const SPEAKER_BADGE_COLORS = [
+  "text-emerald-300",
+  "text-sky-300",
+  "text-amber-300",
+  "text-violet-300",
+  "text-rose-300",
+  "text-cyan-300",
+];
+
+function speakerColorClass(speakerId: string): string {
+  const match = speakerId.match(/(\d+)$/);
+  const idx = match ? Number(match[1]) : speakerId.length;
+  return SPEAKER_BADGE_COLORS[idx % SPEAKER_BADGE_COLORS.length];
 }
 
 function formatTs(seconds: number): string {
@@ -29,6 +57,7 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
   client,
   jobId,
   preferredExportFormat,
+  metricsRequest = null,
 }) => {
   const [detail, setDetail] = useState<JobDetail | null>(null);
   const [result, setResult] = useState<JobResult | null>(null);
@@ -37,18 +66,43 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
   const [includeSpeakers, setIncludeSpeakers] = useState(true);
   const [exportVariant, setExportVariant] = useState<"original" | "translated">("original");
   const [copied, setCopied] = useState(false);
+
+  // Playback & karaoke state
   const [playbackUrl, setPlaybackUrl] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [autoFollow, setAutoFollow] = useState(true);
+  const [seekRequest, setSeekRequest] = useState<SeekRequest | null>(null);
+
+  // Metrics & speaker renaming UI state
+  const [showMetrics, setShowMetrics] = useState(false);
+  const [editingSpeakers, setEditingSpeakers] = useState(false);
+  const [speakerDraft, setSpeakerDraft] = useState<Record<string, string>>({});
+  const [savingSpeakers, setSavingSpeakers] = useState(false);
+  const [speakerError, setSpeakerError] = useState<string | null>(null);
+  const [speakerSavedMsg, setSpeakerSavedMsg] = useState(false);
+
   const [error, setError] = useState<string | null>(null);
 
-  const audioRef = useRef<HTMLAudioElement | null>(null);
   const scrollParentRef = useRef<HTMLDivElement | null>(null);
+  const activeFullWordRef = useRef<HTMLSpanElement | null>(null);
+  const lastScrolledSegRef = useRef<number>(-1);
+  const handledMetricsNonceRef = useRef<number>(0);
 
   useEffect(() => {
     setResult(null);
     setDetail(null);
     setError(null);
     setQuery("");
+    setShowMetrics(false);
+    setEditingSpeakers(false);
+    setSpeakerDraft({});
+    setSpeakerError(null);
+    setSpeakerSavedMsg(false);
+    setCurrentTime(0);
+    setIsPlaying(false);
+    setSeekRequest(null);
+    lastScrolledSegRef.current = -1;
     if (!jobId) return;
 
     let cancelled = false;
@@ -60,7 +114,7 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
         if (cancelled) return;
         setDetail(d);
         if (d.status === "completed") {
-          const res = await client.getJobResult(jobId, false);
+          const res = await client.getJobResult(jobId, true);
           if (!cancelled) setResult(res);
         } else if (d.status === "queued" || d.status === "running" || d.status === "cancelling") {
           timer = window.setTimeout(load, 2000);
@@ -80,21 +134,40 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
   }, [client, jobId]);
 
   useEffect(() => {
+    if (
+      metricsRequest &&
+      detail &&
+      metricsRequest.jobId === detail.id &&
+      metricsRequest.nonce !== handledMetricsNonceRef.current
+    ) {
+      handledMetricsNonceRef.current = metricsRequest.nonce;
+      setShowMetrics(true);
+    }
+  }, [metricsRequest, detail]);
+
+  useEffect(() => {
+    let cancelled = false;
     let activeUrl: string | null = null;
     if (detail?.status === "completed" && detail.has_playback && jobId) {
       void client
         .fetchPlaybackBlob(jobId)
         .then((blob) => {
-          activeUrl = URL.createObjectURL(blob);
-          setPlaybackUrl(activeUrl);
+          const objUrl = URL.createObjectURL(blob);
+          if (cancelled) {
+            URL.revokeObjectURL(objUrl);
+            return;
+          }
+          activeUrl = objUrl;
+          setPlaybackUrl(objUrl);
         })
         .catch(() => {
-          setPlaybackUrl(null);
+          if (!cancelled) setPlaybackUrl(null);
         });
     } else {
       setPlaybackUrl(null);
     }
     return () => {
+      cancelled = true;
       if (activeUrl) URL.revokeObjectURL(activeUrl);
     };
   }, [client, jobId, detail?.status, detail?.has_playback]);
@@ -103,20 +176,92 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
     const segs = result?.segments || [];
     const q = query.trim().toLowerCase();
     if (!q) return segs;
-    return segs.filter(
-      (s) =>
+    return segs.filter((s) => {
+      const spkLabel = s.speaker ? resolveSpeakerDisplayName(s.speaker, result).toLowerCase() : "";
+      return (
         s.text.toLowerCase().includes(q) ||
         (s.translated_text || "").toLowerCase().includes(q) ||
-        (s.speaker || "").toLowerCase().includes(q)
-    );
+        (s.speaker || "").toLowerCase().includes(q) ||
+        spkLabel.includes(q)
+      );
+    });
   }, [result, query]);
 
   const virtualizer = useVirtualizer({
     count: filteredSegments.length,
     getScrollElement: () => scrollParentRef.current,
-    estimateSize: () => 68,
+    estimateSize: () => 74,
     overscan: 8,
   });
+
+  const karaokeEnabled = playbackUrl !== null && (isPlaying || currentTime > 0 || seekRequest !== null);
+
+  const activePosFiltered = useMemo(
+    () =>
+      karaokeEnabled
+        ? findActiveKaraokePosition(filteredSegments, currentTime)
+        : { segmentIndex: -1, wordIndex: -1 },
+    [karaokeEnabled, filteredSegments, currentTime]
+  );
+
+  const fullSegments = result?.segments || [];
+  const activePosFull = useMemo(
+    () =>
+      karaokeEnabled
+        ? findActiveKaraokePosition(fullSegments, currentTime)
+        : { segmentIndex: -1, wordIndex: -1 },
+    [karaokeEnabled, fullSegments, currentTime]
+  );
+
+  // Auto-scroll virtualized segments while playing
+  useEffect(() => {
+    if (!isPlaying) {
+      lastScrolledSegRef.current = -1;
+      return;
+    }
+    if (
+      tab === "segments" &&
+      autoFollow &&
+      !query.trim() &&
+      activePosFiltered.segmentIndex >= 0 &&
+      activePosFiltered.segmentIndex !== lastScrolledSegRef.current
+    ) {
+      lastScrolledSegRef.current = activePosFiltered.segmentIndex;
+      virtualizer.scrollToIndex(activePosFiltered.segmentIndex, { align: "center" });
+    }
+  }, [tab, autoFollow, isPlaying, query, activePosFiltered.segmentIndex, virtualizer]);
+
+  // Auto-scroll full-text karaoke word while playing
+  useEffect(() => {
+    if (
+      tab === "text" &&
+      autoFollow &&
+      isPlaying &&
+      activePosFull.segmentIndex >= 0 &&
+      activeFullWordRef.current
+    ) {
+      activeFullWordRef.current.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }, [tab, autoFollow, isPlaying, activePosFull.segmentIndex, activePosFull.wordIndex]);
+
+  // Build speaker-grouped paragraphs for the "Texto completo" view
+  const speakerParagraphs = useMemo(() => {
+    const segs = result?.segments || [];
+    const groups: Array<{
+      speaker: string | null;
+      items: Array<{ seg: SegmentItem; segIdx: number }>;
+    }> = [];
+    for (let i = 0; i < segs.length; i += 1) {
+      const seg = segs[i];
+      const prev = groups[groups.length - 1];
+      if (prev && prev.speaker === seg.speaker) {
+        prev.items.push({ seg, segIdx: i });
+      } else {
+        groups.push({ speaker: seg.speaker, items: [{ seg, segIdx: i }] });
+      }
+    }
+    return groups;
+  }, [result?.segments]);
 
   if (!jobId) {
     return (
@@ -144,6 +289,13 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
 
   const hasSpeakers = (result?.speakers?.length || 0) > 0;
   const hasTranslation = Boolean(result?.translated_full_text || result?.translated_to);
+  const canShowMetrics = Boolean(detail.metrics || (detail.status === "completed" && result));
+
+  const seekTo = (time: number, autoplay = true) => {
+    if (!playbackUrl) return;
+    setCurrentTime(time);
+    setSeekRequest((prev) => ({ time, autoplay, nonce: (prev?.nonce || 0) + 1 }));
+  };
 
   const handleDownload = async (fmt: ExportFormat) => {
     const { blob, filename } = await client.exportBlob(
@@ -164,13 +316,62 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
 
   const handleCopy = async () => {
     if (!result) return;
-    const text =
-      tab === "translation" && result.translated_full_text
-        ? result.translated_full_text
-        : result.full_text;
+    let text = result.full_text;
+    if (tab === "translation" && result.translated_full_text) {
+      text = result.translated_full_text;
+    } else if (hasSpeakers && includeSpeakers && speakerParagraphs.length > 0) {
+      text = speakerParagraphs
+        .map((grp) => {
+          const body = grp.items.map((it) => it.seg.text.trim()).filter(Boolean).join(" ");
+          if (!grp.speaker) return body;
+          return `[${resolveSpeakerDisplayName(grp.speaker, result)}] ${body}`;
+        })
+        .filter(Boolean)
+        .join("\n\n");
+    }
     await navigator.clipboard.writeText(text);
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1800);
+  };
+
+  const openSpeakerEditor = () => {
+    if (!result) return;
+    const draft: Record<string, string> = {};
+    for (const spk of result.speakers) {
+      draft[spk.id] = result.speaker_names?.[spk.id] || spk.name || "";
+    }
+    setSpeakerDraft(draft);
+    setSpeakerError(null);
+    setSpeakerSavedMsg(false);
+    setEditingSpeakers(true);
+  };
+
+  const handleSaveSpeakers = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!result) return;
+    setSavingSpeakers(true);
+    setSpeakerError(null);
+    try {
+      const updated = await client.updateSpeakerNames(detail.id, speakerDraft);
+      setResult((prev) =>
+        prev
+          ? {
+              ...prev,
+              speaker_names: updated.speaker_names,
+              speakers: updated.speakers,
+            }
+          : prev
+      );
+      setEditingSpeakers(false);
+      setSpeakerSavedMsg(true);
+      window.setTimeout(() => setSpeakerSavedMsg(false), 2500);
+    } catch (err) {
+      setSpeakerError(
+        err instanceof ApiClientError ? err.message : "No se pudieron guardar los nombres."
+      );
+    } finally {
+      setSavingSpeakers(false);
+    }
   };
 
   return (
@@ -196,31 +397,43 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
           </p>
         </div>
 
-        {detail.status === "completed" && result && (
-          <div className="flex flex-wrap items-center gap-2">
-            {(["txt", "srt", "vtt", "json"] as ExportFormat[]).map((fmt) => (
-              <button
-                key={fmt}
-                type="button"
-                onClick={() => void handleDownload(fmt)}
-                className={`rounded-lg px-2.5 py-1 text-xs font-medium uppercase transition ${
-                  fmt === preferredExportFormat
-                    ? "bg-sky-600 text-white hover:bg-sky-500"
-                    : "border border-slate-700 text-slate-300 hover:bg-slate-800"
-                }`}
-              >
-                .{fmt}
-              </button>
-            ))}
+        <div className="flex flex-wrap items-center gap-2">
+          {canShowMetrics && (
             <button
               type="button"
-              onClick={() => void handleCopy()}
-              className="rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-800"
+              onClick={() => setShowMetrics(true)}
+              className="rounded-lg border border-emerald-500/50 bg-emerald-950/40 px-2.5 py-1 text-xs font-medium text-emerald-300 transition hover:bg-emerald-900/50"
             >
-              {copied ? "Copiado" : "Copiar texto"}
+              Métricas
             </button>
-          </div>
-        )}
+          )}
+
+          {detail.status === "completed" && result && (
+            <>
+              {(["txt", "srt", "vtt", "json"] as ExportFormat[]).map((fmt) => (
+                <button
+                  key={fmt}
+                  type="button"
+                  onClick={() => void handleDownload(fmt)}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-medium uppercase transition ${
+                    fmt === preferredExportFormat
+                      ? "bg-sky-600 text-white hover:bg-sky-500"
+                      : "border border-slate-700 text-slate-300 hover:bg-slate-800"
+                  }`}
+                >
+                  .{fmt}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => void handleCopy()}
+                className="rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-800"
+              >
+                {copied ? "Copiado" : "Copiar texto"}
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Config used summary */}
@@ -282,16 +495,81 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
         )}
       </div>
 
-      {/* Speakers summary */}
+      {/* Speakers summary + inline rename form */}
       {result && result.speakers.length > 0 && (
-        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs text-slate-300">
-          <span className="font-medium text-slate-400">Hablantes:</span>
-          {result.speakers.map((spk) => (
-            <span key={spk.id} className="rounded bg-slate-800 px-2 py-0.5 text-slate-200">
-              <strong className="text-emerald-300">{spk.id}</strong> ·{" "}
-              {formatTs(spk.total_speech_seconds)}
-            </span>
-          ))}
+        <div className="mt-3 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs text-slate-300">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium text-slate-400">Hablantes:</span>
+              {result.speakers.map((spk) => {
+                const display = resolveSpeakerDisplayName(spk.id, result);
+                return (
+                  <span key={spk.id} className="rounded bg-slate-800 px-2 py-0.5 text-slate-200">
+                    <strong className={speakerColorClass(spk.id)}>{display}</strong>
+                    {display !== spk.id && (
+                      <span className="ml-1 text-[10px] text-slate-500">({spk.id})</span>
+                    )}{" "}
+                    · {formatTs(spk.total_speech_seconds)}
+                  </span>
+                );
+              })}
+              {speakerSavedMsg && (
+                <span className="text-[11px] font-medium text-emerald-400">Nombres guardados</span>
+              )}
+            </div>
+
+            {!editingSpeakers && (
+              <button
+                type="button"
+                onClick={openSpeakerEditor}
+                className="rounded border border-slate-700 px-2.5 py-0.5 text-xs text-sky-300 hover:bg-slate-800"
+              >
+                Configurar nombres
+              </button>
+            )}
+          </div>
+
+          {editingSpeakers && (
+            <form onSubmit={(e) => void handleSaveSpeakers(e)} className="mt-3 space-y-2 border-t border-slate-800 pt-2.5">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {result.speakers.map((spk) => (
+                  <label key={spk.id} className="flex items-center gap-2">
+                    <span className={`w-24 shrink-0 font-mono text-[11px] ${speakerColorClass(spk.id)}`}>
+                      {spk.id}
+                    </span>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={speakerDraft[spk.id] ?? ""}
+                      onChange={(e) =>
+                        setSpeakerDraft((prev) => ({ ...prev, [spk.id]: e.target.value }))
+                      }
+                      placeholder={`Nombre para ${spk.id}`}
+                      className="flex-1 rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white placeholder-slate-500"
+                    />
+                  </label>
+                ))}
+              </div>
+              {speakerError && <p className="text-xs text-rose-300">{speakerError}</p>}
+              <div className="flex items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={savingSpeakers}
+                  className="rounded-lg bg-sky-600 px-3 py-1 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+                >
+                  {savingSpeakers ? "Guardando..." : "Guardar nombres"}
+                </button>
+                <button
+                  type="button"
+                  disabled={savingSpeakers}
+                  onClick={() => setEditingSpeakers(false)}
+                  className="rounded-lg border border-slate-700 px-3 py-1 text-xs text-slate-300 hover:bg-slate-800"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </form>
+          )}
         </div>
       )}
 
@@ -350,16 +628,24 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
         </div>
       )}
 
-      {/* Synced playback */}
+      {/* Custom synced playback with karaoke controls */}
       {playbackUrl && (
         <div className="mt-4">
-          <audio
-            ref={audioRef}
-            controls
+          <AudioPlayer
             src={playbackUrl}
-            onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-            className="w-full"
+            durationHint={detail.duration_seconds}
+            autoFollow={autoFollow}
+            onAutoFollowChange={setAutoFollow}
+            onTimeUpdate={setCurrentTime}
+            onPlayingChange={setIsPlaying}
+            seekRequest={seekRequest}
           />
+        </div>
+      )}
+
+      {detail.status === "completed" && !detail.has_playback && (
+        <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950/50 px-3 py-2 text-xs text-slate-400">
+          Audio de reproducción no disponible para esta corrida anterior. Los próximos archivos conservarán el audio automáticamente.
         </div>
       )}
 
@@ -447,11 +733,11 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
                 >
                   {virtualizer.getVirtualItems().map((vRow) => {
                     const seg = filteredSegments[vRow.index];
-                    const isCurrent =
-                      playbackUrl !== null &&
-                      currentTime >= seg.start &&
-                      currentTime <= seg.end;
+                    const isCurrent = karaokeEnabled && activePosFiltered.segmentIndex === vRow.index;
                     const suspect = seg.flags.includes("possible_hallucination");
+                    const spkLabel = seg.speaker
+                      ? resolveSpeakerDisplayName(seg.speaker, result)
+                      : null;
                     return (
                       <div
                         key={seg.id}
@@ -467,12 +753,7 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
                         className="pb-1.5"
                       >
                         <div
-                          onClick={() => {
-                            if (audioRef.current) {
-                              audioRef.current.currentTime = seg.start;
-                              void audioRef.current.play();
-                            }
-                          }}
+                          onClick={() => seekTo(seg.start, true)}
                           className={`rounded-lg border px-3 py-2 text-sm transition ${
                             isCurrent
                               ? "border-sky-500 bg-sky-950/40"
@@ -484,7 +765,14 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
                           <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
                             <span>
                               {formatTs(seg.start)} → {formatTs(seg.end)}
-                              {seg.speaker ? ` · ${seg.speaker}` : ""}
+                              {spkLabel && seg.speaker && (
+                                <>
+                                  {" · "}
+                                  <strong className={speakerColorClass(seg.speaker)}>
+                                    {spkLabel}
+                                  </strong>
+                                </>
+                              )}
                             </span>
                             {suspect && (
                               <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300">
@@ -492,7 +780,47 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
                               </span>
                             )}
                           </div>
-                          <p className="mt-1 text-slate-100">{seg.text}</p>
+
+                          {seg.words && seg.words.length > 0 ? (
+                            <p className="mt-1 leading-relaxed text-slate-100">
+                              {seg.words.map((w, wIdx) => {
+                                const state = karaokeEnabled
+                                  ? getWordKaraokeState(
+                                      vRow.index,
+                                      wIdx,
+                                      activePosFiltered,
+                                      w,
+                                      currentTime
+                                    )
+                                  : "upcoming";
+                                const wordCls =
+                                  state === "active"
+                                    ? "inline-block rounded bg-sky-400 px-1 font-semibold text-slate-950 shadow-sm transition-colors"
+                                    : state === "spoken"
+                                    ? "text-sky-200 transition-colors"
+                                    : "text-slate-100 hover:text-sky-300 transition-colors";
+                                return (
+                                  <React.Fragment key={`${seg.id}-w-${wIdx}`}>
+                                    {wIdx > 0 ? " " : ""}
+                                    <span
+                                      onClick={(e) => {
+                                        if (!playbackUrl) return;
+                                        e.stopPropagation();
+                                        seekTo(w.start, true);
+                                      }}
+                                      title={playbackUrl ? `${formatTs(w.start)} — Clic para ir aquí` : undefined}
+                                      className={`${wordCls} ${playbackUrl ? "cursor-pointer" : ""}`}
+                                    >
+                                      {w.word}
+                                    </span>
+                                  </React.Fragment>
+                                );
+                              })}
+                            </p>
+                          ) : (
+                            <p className="mt-1 text-slate-100">{seg.text}</p>
+                          )}
+
                           {seg.translated_text && (
                             <p className="mt-1 text-xs italic text-sky-300/90">
                               {seg.translated_text}
@@ -508,8 +836,83 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
           )}
 
           {tab === "text" && (
-            <div className="mt-3 max-h-[420px] overflow-auto rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-sm leading-relaxed text-slate-100 whitespace-pre-wrap">
-              {result.full_text}
+            <div className="mt-3 max-h-[420px] space-y-3 overflow-auto rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-sm leading-relaxed text-slate-100">
+              {speakerParagraphs.length > 0 ? (
+                speakerParagraphs.map((grp, gIdx) => {
+                  const spkLabel = grp.speaker
+                    ? resolveSpeakerDisplayName(grp.speaker, result)
+                    : null;
+                  return (
+                    <div key={`grp-${gIdx}`}>
+                      {spkLabel && grp.speaker && (
+                        <p className={`mb-1 text-xs font-semibold ${speakerColorClass(grp.speaker)}`}>
+                          [{spkLabel}]
+                        </p>
+                      )}
+                      <p className="leading-relaxed">
+                        {grp.items.map(({ seg, segIdx }, itemIdx) => {
+                          const hasWords = seg.words && seg.words.length > 0;
+                          if (!hasWords) {
+                            const segActive = karaokeEnabled && activePosFull.segmentIndex === segIdx;
+                            return (
+                              <React.Fragment key={seg.id}>
+                                {itemIdx > 0 ? " " : ""}
+                                <span
+                                  ref={segActive ? activeFullWordRef : undefined}
+                                  onClick={() => seekTo(seg.start, true)}
+                                  className={`${
+                                    segActive
+                                      ? "rounded bg-sky-400/90 px-1 font-medium text-slate-950"
+                                      : "text-slate-100 hover:text-sky-300"
+                                  } ${playbackUrl ? "cursor-pointer" : ""}`}
+                                >
+                                  {seg.text.trim()}
+                                </span>
+                              </React.Fragment>
+                            );
+                          }
+                          return (
+                            <React.Fragment key={seg.id}>
+                              {itemIdx > 0 ? " " : ""}
+                              {seg.words!.map((w, wIdx) => {
+                                const state = karaokeEnabled
+                                  ? getWordKaraokeState(
+                                      segIdx,
+                                      wIdx,
+                                      activePosFull,
+                                      w,
+                                      currentTime
+                                    )
+                                  : "upcoming";
+                                const isActiveWord = state === "active";
+                                const wordCls = isActiveWord
+                                  ? "inline-block rounded bg-sky-400 px-1 font-semibold text-slate-950 shadow-sm transition-colors"
+                                  : state === "spoken"
+                                  ? "text-sky-200 transition-colors"
+                                  : "text-slate-100 hover:text-sky-300 transition-colors";
+                                return (
+                                  <React.Fragment key={`${seg.id}-ft-${wIdx}`}>
+                                    {wIdx > 0 ? " " : ""}
+                                    <span
+                                      ref={isActiveWord ? activeFullWordRef : undefined}
+                                      onClick={() => seekTo(w.start, true)}
+                                      className={`${wordCls} ${playbackUrl ? "cursor-pointer" : ""}`}
+                                    >
+                                      {w.word}
+                                    </span>
+                                  </React.Fragment>
+                                );
+                              })}
+                            </React.Fragment>
+                          );
+                        })}
+                      </p>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="whitespace-pre-wrap">{result.full_text}</div>
+              )}
             </div>
           )}
 
@@ -521,28 +924,46 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
 
           {/* Metrics footer */}
           {detail.metrics && (
-            <div className="mt-4 flex flex-wrap gap-4 rounded-xl border border-slate-800 bg-slate-950/50 px-3.5 py-2.5 text-xs text-slate-400">
-              {typeof detail.metrics.rtf === "number" && (
-                <span>
-                  RTF: <strong className="text-slate-200">{detail.metrics.rtf}</strong>
-                </span>
-              )}
-              {typeof detail.metrics.model_load_seconds === "number" && (
-                <span>
-                  Carga modelo:{" "}
-                  <strong className="text-slate-200">{detail.metrics.model_load_seconds}s</strong>
-                </span>
-              )}
-              {detail.metrics.stage_seconds &&
-                Object.entries(detail.metrics.stage_seconds).map(([k, v]) => (
-                  <span key={k}>
-                    {k}: <strong className="text-slate-200">{v}s</strong>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/50 px-3.5 py-2.5 text-xs text-slate-400">
+              <div className="flex flex-wrap gap-4">
+                {typeof detail.metrics.rtf === "number" && (
+                  <span>
+                    RTF: <strong className="text-slate-200">{detail.metrics.rtf}</strong>
                   </span>
-                ))}
+                )}
+                {typeof detail.metrics.model_load_seconds === "number" && (
+                  <span>
+                    Carga modelo:{" "}
+                    <strong className="text-slate-200">{detail.metrics.model_load_seconds}s</strong>
+                  </span>
+                )}
+                {detail.metrics.stage_seconds &&
+                  Object.entries(detail.metrics.stage_seconds).map(([k, v]) => (
+                    <span key={k}>
+                      {k}: <strong className="text-slate-200">{v}s</strong>
+                    </span>
+                  ))}
+              </div>
+              {canShowMetrics && (
+                <button
+                  type="button"
+                  onClick={() => setShowMetrics(true)}
+                  className="text-sky-400 hover:underline"
+                >
+                  Ver resumen completo
+                </button>
+              )}
             </div>
           )}
         </div>
       )}
+
+      <MetricsModal
+        isOpen={showMetrics}
+        onClose={() => setShowMetrics(false)}
+        detail={detail}
+        result={result}
+      />
     </section>
   );
 };

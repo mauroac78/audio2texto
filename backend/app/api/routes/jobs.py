@@ -17,13 +17,20 @@ from app.api.deps import (
     get_storage,
     require_api_key,
 )
-from app.api.schemas import JobDetail, JobListResponse, JobOptions, JobSummary
+from app.api.schemas import (
+    JobDetail,
+    JobListResponse,
+    JobOptions,
+    JobSummary,
+    SpeakerNamesUpdateRequest,
+    SpeakerNamesUpdateResponse,
+)
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.db.models import ApiKey
 from app.models.manager import ModelManager
 from app.pipeline.exporters import export_result
-from app.pipeline.result_store import read_result_json
+from app.pipeline.result_store import read_result_json, write_result_json
 from app.queue.base import JobQueue
 from app.services.jobs import (
     cancel_job,
@@ -148,6 +155,74 @@ def get_job_result(
         )
     result = read_result_json(storage.from_relpath(job.result_relpath))
     return result.to_dict(include_words=include_words)
+
+
+@router.patch("/{job_id}/speakers", response_model=SpeakerNamesUpdateResponse)
+def update_job_speakers(
+    job_id: str,
+    body: SpeakerNamesUpdateRequest,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    storage: StorageService = Depends(get_storage),
+) -> SpeakerNamesUpdateResponse:
+    job = get_job_or_404(session, job_id, owner, settings)
+    if job.status != "completed" or not job.result_relpath:
+        raise AppError(
+            code="JOB_NOT_READY",
+            message=f"Job '{job_id}' is not completed yet (status: {job.status}).",
+            status_code=409,
+        )
+    result_path = storage.from_relpath(job.result_relpath)
+    result = read_result_json(result_path)
+    valid_ids = {
+        str(s["id"]) for s in result.speakers if s.get("id")
+    } | {s.speaker for s in result.segments if s.speaker}
+    if not valid_ids:
+        raise AppError(
+            code="VALIDATION_ERROR",
+            message="This job does not contain diarized speakers.",
+            status_code=400,
+        )
+
+    updated_names = dict(result.speaker_names)
+    for spk_id, raw_name in body.speaker_names.items():
+        if spk_id not in valid_ids:
+            raise AppError(
+                code="VALIDATION_ERROR",
+                message=f"Unknown speaker '{spk_id}'.",
+                status_code=422,
+            )
+        cleaned = raw_name.strip()
+        if len(cleaned) > 80:
+            raise AppError(
+                code="VALIDATION_ERROR",
+                message=f"Speaker name for '{spk_id}' exceeds 80 characters.",
+                status_code=422,
+            )
+        if cleaned:
+            updated_names[spk_id] = cleaned
+        else:
+            updated_names.pop(spk_id, None)
+
+    result.speaker_names = updated_names
+    updated_speakers: list[dict[str, Any]] = []
+    for spk in result.speakers:
+        entry = dict(spk)
+        sid = str(entry.get("id") or "")
+        if sid and sid in updated_names:
+            entry["name"] = updated_names[sid]
+        else:
+            entry.pop("name", None)
+        updated_speakers.append(entry)
+    result.speakers = updated_speakers
+
+    write_result_json(result_path, result)
+    return SpeakerNamesUpdateResponse(
+        job_id=job_id,
+        speaker_names=dict(result.speaker_names),
+        speakers=updated_speakers,
+    )
 
 
 @router.get("/{job_id}/export")

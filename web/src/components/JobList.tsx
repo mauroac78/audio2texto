@@ -5,6 +5,7 @@ interface JobListProps {
   client: Audio2TextClient;
   selectedJobId: string | null;
   onSelectJob: (jobId: string) => void;
+  onOpenMetrics?: (jobId: string) => void;
   refreshSignal: number;
 }
 
@@ -23,6 +24,7 @@ export const JobList: React.FC<JobListProps> = ({
   client,
   selectedJobId,
   onSelectJob,
+  onOpenMetrics,
   refreshSignal,
 }) => {
   const [jobs, setJobs] = useState<JobSummary[]>([]);
@@ -221,6 +223,18 @@ export const JobList: React.FC<JobListProps> = ({
                       className="rounded border border-sky-500/40 px-2 py-0.5 text-xs text-sky-300 hover:bg-sky-950/40"
                     >
                       Reintentar
+                    </button>
+                  )}
+                  {job.status === "completed" && onOpenMetrics && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenMetrics(job.id);
+                      }}
+                      className="rounded border border-emerald-500/40 px-2 py-0.5 text-xs text-emerald-300 hover:bg-emerald-950/40"
+                    >
+                      Métricas
                     </button>
                   )}
                   {!isActive && (

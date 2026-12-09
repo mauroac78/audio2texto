@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Audio2TextClient, JobSummary, SystemStatus } from "./api/client";
-import { JobDetailView } from "./components/JobDetailView";
+import { JobDetailView, MetricsOpenRequest } from "./components/JobDetailView";
 import { JobList } from "./components/JobList";
 import { LoginView } from "./components/LoginView";
 import {
@@ -17,6 +17,7 @@ export function App() {
   );
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [metricsRequest, setMetricsRequest] = useState<MetricsOpenRequest | null>(null);
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [showLicenses, setShowLicenses] = useState(false);
   const [preferredExportFormat, setPreferredExportFormat] = useState<ExportFormat>(() =>
@@ -150,6 +151,10 @@ export function App() {
             client={client}
             selectedJobId={selectedJobId}
             onSelectJob={setSelectedJobId}
+            onOpenMetrics={(id) => {
+              setSelectedJobId(id);
+              setMetricsRequest((prev) => ({ jobId: id, nonce: (prev?.nonce || 0) + 1 }));
+            }}
             refreshSignal={refreshSignal}
           />
         </div>
@@ -158,6 +163,7 @@ export function App() {
             client={client}
             jobId={selectedJobId}
             preferredExportFormat={preferredExportFormat}
+            metricsRequest={metricsRequest}
           />
         </div>
       </main>
