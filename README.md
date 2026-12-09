@@ -2,13 +2,13 @@
 
 Plataforma privada y **100 % operativa offline** (una vez descargados los modelos) para transcribir audio y video local (desde minutos hasta grabaciones de varias horas), detectar automáticamente el idioma, identificar hablantes (diarización), traducir por bloques con contexto y exportar en `.txt`, `.srt`, `.vtt` y `.json`.
 
-> **Estado actual:** **Etapa 1 completa (Hitos 1A + 1B + 1C)** — Web + API REST `/api/v1` + Worker local con ASR (`faster-whisper`), diarización (`pyannote-3.1`), traducción (`Argos OPUS-MT` / `CTranslate2`) y suite de benchmarks funcionando en local.
+> **Estado actual:** **Etapa 1 + Etapa 2 completas (Docker, PostgreSQL, Rate Limiting y Google Colab)** — Web + API REST `/api/v1` + Worker local o en contenedores (`SQLite` / `PostgreSQL`) con ASR (`faster-whisper`), diarización (`pyannote-3.1`), traducción (`Argos OPUS-MT` / `CTranslate2`), suite de benchmarks local y notebook GPU en Colab.
 
 ---
 
 ## Tabla de contenidos
 
-1. [Qué está implementado hoy (Etapa 1)](#qué-está-implementado-hoy-etapa-1)
+1. [Qué está implementado hoy (Etapas 1 y 2)](#qué-está-implementado-hoy-etapas-1-y-2)
 2. [Arquitectura y estructura del proyecto](#arquitectura-y-estructura-del-proyecto)
 3. [Cómo reproducirlo en otra computadora](#cómo-reproducirlo-en-otra-computadora)
    - [Requisitos previos](#requisitos-previos)
@@ -19,14 +19,15 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
    - [5. Compilar la interfaz web (`web/dist`)](#5-compilar-la-interfaz-web-webdist)
    - [6. Iniciar la aplicación](#6-iniciar-la-aplicación)
    - [Notas para redes con proxy corporativo](#notas-para-redes-con-proxy-corporativo)
-4. [Comandos CLI, tests y benchmarks](#comandos-cli-tests-y-benchmarks)
-5. [Política de licencias comerciales](#política-de-licencias-comerciales)
-6. [Pasos posteriores (Roadmap pendiente)](#pasos-posteriores-roadmap-pendiente)
-7. [Documentación relacionada](#documentación-relacionada)
+4. [Despliegue con Docker (CPU / GPU NVIDIA) y Google Colab](#despliegue-con-docker-cpu--gpu-nvidia-y-google-colab)
+5. [Comandos CLI, tests y benchmarks](#comandos-cli-tests-y-benchmarks)
+6. [Política de licencias comerciales](#política-de-licencias-comerciales)
+7. [Pasos posteriores (Roadmap pendiente)](#pasos-posteriores-roadmap-pendiente)
+8. [Documentación relacionada](#documentación-relacionada)
 
 ---
 
-## Qué está implementado hoy (Etapa 1)
+## Qué está implementado hoy (Etapas 1 y 2)
 
 ### Hito 1A — Núcleo backend y pipeline ASR
 - API REST versionada bajo `/api/v1` (`FastAPI`) con autenticación `X-API-Key` (claves `a2t_...` almacenadas como hash SHA-256), `GET /api/v1/health`, `GET /api/v1/system/status` y manejo uniforme de errores (`VALIDATION_ERROR`, `MODEL_NOT_ALLOWED`, `INSUFFICIENT_STORAGE`, etc.).
@@ -53,6 +54,12 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
   - Validación temprana `400 TRANSLATION_PAIR_UNSUPPORTED` cuando idioma origen y destino vienen fijados.
 - **Suite de benchmarks (`backend/scripts/benchmark.py`)**: mide carga fría y caliente separada de la inferencia, RTF, RAM pico, VRAM pico (NVML en GPU), WER, CER, DER (desde RTTM) y chrF, exportando Markdown + CSV en `docs/benchmarks/`.
 
+### Etapa 2 — PostgreSQL, hardening de red, Docker y Google Colab
+- **Cola PostgreSQL (`PostgresJobQueue`)**: implementación portable sobre `BaseSQLJobQueue` y factory `create_job_queue` con `FOR UPDATE SKIP LOCKED`, `UPDATE ... RETURNING`, extra opcional `postgres` (`psycopg`) y verificación de DDL Alembic para PostgreSQL 16 (conservando `SQLiteJobQueue` por defecto en local).
+- **Rate limiting deslizante por IP**: middleware configurable (`RATE_LIMIT_ENABLED`, `TRUST_PROXY_HEADERS`, límites separados para `auth`, `write` y `chunk`) que responde HTTP `429 RATE_LIMITED` con cabecera `Retry-After` al exponer la API fuera de `localhost`.
+- **Stack Docker multi-servicio**: imagen liviana `docker/Dockerfile.api` (sin librerías ML, con `web/dist` y `ffprobe`), `docker/Dockerfile.worker-cpu`, `docker/Dockerfile.worker-gpu` (CUDA 12.4 + cuDNN 9 runtime), `docker/docker-compose.yml` (perfiles `cpu`, `gpu`, `https`), `docker/Caddyfile`, `docker/.env.docker.example` y guía operativa en [docs/deployment.md](docs/deployment.md).
+- **Notebook GPU en Google Colab ([notebooks/benchmark_colab.ipynb](notebooks/benchmark_colab.ipynb))**: automatiza la evaluación en GPU (T4 / L4 / A100) de Whisper `medium`, `large-v3` y `large-v3-turbo` (`float16` / `int8_float16`, `sequential` / `batched`), diarización (`pyannote-3.1`) y comparación de traducción offline por `chrF` (`argos`, `madlad`, `m2m100`, `translategemma`).
+
 ---
 
 ## Arquitectura y estructura del proyecto
@@ -62,17 +69,17 @@ Audio2text/
 ├── README.md
 ├── start_audio2text.bat          # Lanzador todo-en-uno para Windows
 ├── backend/
-│   ├── pyproject.toml            # Extras: api, worker-cpu, worker-gpu, diarization, translation, alignment, bench, dev
+│   ├── pyproject.toml            # Extras: api, worker-cpu, worker-gpu, postgres, diarization, translation, alignment, bench, dev
 │   ├── .env.example              # Plantilla de configuración
-│   ├── alembic/                  # Migraciones de esquema BD
+│   ├── alembic/                  # Migraciones de esquema BD (SQLite + PostgreSQL 16)
 │   ├── app/
 │   │   ├── api/                  # FastAPI routes, deps y esquemas Pydantic
 │   │   ├── bench/                # Métricas WER/CER/DER/chrF, normalización y monitor de RAM/VRAM
-│   │   ├── core/                 # Config (.env), seguridad X-API-Key, errores y logs JSON
-│   │   ├── db/                   # Modelos SQLAlchemy 2.x + sesión SQLite WAL
+│   │   ├── core/                 # Config (.env), seguridad X-API-Key, rate limiting, errores y logs JSON
+│   │   ├── db/                   # Modelos SQLAlchemy 2.x + sesión SQLite WAL / PostgreSQL
 │   │   ├── models/               # registry.yaml (licencias) y ModelManager (capacidades)
 │   │   ├── pipeline/             # media, asr, diarization, alignment, translation/, subtitles, exporters, result_store
-│   │   ├── queue/                # JobQueue + SQLiteJobQueue
+│   │   ├── queue/                # JobQueue, SQLiteJobQueue, PostgresJobQueue y factory
 │   │   ├── services/             # uploads, jobs, dedup, hashing, retention, storage
 │   │   ├── worker/               # Supervisor, worker.lock, child runner, IPC
 │   │   ├── cli.py                # CLI de administración
@@ -81,9 +88,13 @@ Audio2text/
 │   │   ├── download_models.py    # Descarga offline controlada por registry.yaml (Whisper, pyannote, Argos)
 │   │   └── benchmark.py          # Batería de rendimiento y calidad
 │   └── tests/                    # unit / contract / integration / slow
+├── docker/                       # Dockerfile.api, worker-cpu, worker-gpu, docker-compose.yml, Caddyfile, .env.docker.example
+├── notebooks/
+│   └── benchmark_colab.ipynb     # Benchmark GPU en Google Colab (Whisper large-v3/turbo, diarización y chrF)
 ├── web/                          # Frontend React 18 + TypeScript + Vite + Tailwind (compila en web/dist)
 └── docs/
     ├── compat-matrix.md          # Matriz de versiones fijadas
+    ├── deployment.md             # Guía Docker (CPU/GPU), PostgreSQL, VPN privada y Caddy HTTPS
     ├── benchmarks/               # DATASETS.md y reportes CPU generados
     ├── specs/                    # quick-hash-vectors.json
     └── superpowers/              # Especificación de diseño v3 y planes por hito
@@ -281,6 +292,29 @@ Si la otra PC está detrás de un proxy TLS corporativo (con inspección HTTPS o
 
 ---
 
+## Despliegue con Docker (CPU / GPU NVIDIA) y Google Colab
+
+Para ejecutar el stack completo en contenedores (`PostgreSQL 16` + `API liviana` + `Worker` dedicado, con modelos montados en modo lectura offline `:ro`):
+
+```bash
+# 1. Crear archivo de entorno Docker desde la plantilla (definir POSTGRES_PASSWORD)
+cp docker/.env.docker.example docker/.env
+
+# 2A. Levantar stack en CPU (sin GPU NVIDIA)
+docker compose -f docker/docker-compose.yml --profile cpu up -d --build
+
+# 2B. O levantar stack con GPU NVIDIA (CUDA 12.4 + cuDNN 9 runtime)
+docker compose -f docker/docker-compose.yml --profile gpu up -d --build
+
+# 2C. Opcional: exponer con HTTPS automático vía Caddy (--profile https)
+docker compose -f docker/docker-compose.yml --profile gpu --profile https up -d --build
+```
+
+- Detalle completo de variables, migración Alembic inicial, VPN privada recomendada (Tailscale / WireGuard), Caddy HTTPS y *rate limiting*: [docs/deployment.md](docs/deployment.md) y [docker/docker-compose.yml](docker/docker-compose.yml).
+- Benchmark GPU remoto en Google Colab: abrí [notebooks/benchmark_colab.ipynb](notebooks/benchmark_colab.ipynb) para medir `medium`, `large-v3` y `large-v3-turbo` en CUDA (`float16` / `int8_float16`, `sequential` / `batched`) y comparar traducción (`argos`, `madlad`, `m2m100`, `translategemma`) por `chrF`.
+
+---
+
 ## Comandos CLI, tests y benchmarks
 
 Todos los comandos Python se ejecutan dentro de `backend/` usando el intérprete de `.venv`:
@@ -308,7 +342,7 @@ Todos los comandos Python se ejecutan dentro de `backend/` usando el intérprete
 
 ```powershell
 # Desde la raíz del repo:
-# Suite rápida de backend (unit + contract + integration): 71 tests pasando en CPU
+# Suite rápida de backend (unit + contract + integration): 80 tests pasando en CPU
 backend\.venv\Scripts\pytest.exe backend/tests -v
 
 # Smoke test real offline con faster-whisper (marcado @pytest.mark.slow)
@@ -347,17 +381,17 @@ Todo modelo descargable se declara en [backend/app/models/registry.yaml](backend
 
 ## Pasos posteriores (Roadmap pendiente)
 
-### Etapa 2 — Docker, servidor GPU NVIDIA y Google Colab *(siguiente paso)*
-- [ ] **Cola PostgreSQL (`PostgresJobQueue`)**: implementación sobre `JobQueue` con `FOR UPDATE SKIP LOCKED` y validación de migraciones Alembic en PostgreSQL 16 (manteniendo `SQLiteJobQueue` para desarrollo local).
-- [ ] **Hardening de red**: *rate limiting* en `/api/v1/auth/verify` y endpoints de escritura cuando la API se exponga fuera de `localhost`.
-- [ ] **Contenedores Docker (`docker/`)**:
+### Etapa 2 — Docker, servidor GPU NVIDIA y Google Colab *(completada)*
+- [x] **Cola PostgreSQL (`PostgresJobQueue`)**: implementación sobre `JobQueue` / `BaseSQLJobQueue` con `FOR UPDATE SKIP LOCKED`, `create_job_queue` y validación de migraciones Alembic en PostgreSQL 16 (manteniendo `SQLiteJobQueue` para desarrollo local).
+- [x] **Hardening de red**: *rate limiting* deslizante por IP (`RATE_LIMIT_ENABLED`, `TRUST_PROXY_HEADERS`) en `/api/v1/auth/verify` y endpoints de escritura cuando la API se exponga fuera de `localhost`.
+- [x] **Contenedores Docker (`docker/`)**:
   - `Dockerfile.api` (imagen liviana con `web/dist` + `ffprobe`, sin librerías ML).
-  - `Dockerfile.worker-cpu` y `Dockerfile.worker-gpu` (base CUDA 12 + cuDNN 9 runtime).
-  - `docker-compose.yml` con volúmenes `models_cache` (solo lectura offline) y `app_data`.
-  - Acceso remoto seguro: guía VPN privada (Tailscale/WireGuard, recomendado) y `Caddyfile` con HTTPS automático.
-- [ ] **Google Colab (`notebooks/benchmark_colab.ipynb`)**: batería de benchmarks GPU (T4 / L4 / A100) con `medium`, `large-v3`, `large-v3-turbo` (`float16` / `int8_float16`), diarización (DER) y comparación de traductores GPU (`MADLAD-400` vs `TranslateGemma` por chrF) para fijar la configuración de producción.
+  - `Dockerfile.worker-cpu` y `Dockerfile.worker-gpu` (base CUDA 12.4 + cuDNN 9 runtime).
+  - `docker-compose.yml` con volúmenes `models` (`:ro` offline) y `app_data`.
+  - Acceso remoto seguro: guía VPN privada (Tailscale/WireGuard, recomendado en [docs/deployment.md](docs/deployment.md)) y `Caddyfile` con HTTPS automático.
+- [x] **Google Colab (`notebooks/benchmark_colab.ipynb`)**: batería de benchmarks GPU (T4 / L4 / A100) con `medium`, `large-v3`, `large-v3-turbo` (`float16` / `int8_float16`, `sequential` / `batched`), diarización (DER) y comparación de traductores GPU (`argos`, `madlad`, `m2m100`, `translategemma` por `chrF`) para fijar la configuración de producción.
 
-### Etapa 3 — App móvil (Android e iOS)
+### Etapa 3 — App móvil (Android e iOS) *(siguiente paso)*
 - [ ] Proyecto `mobile/` con **React Native + Expo (development build) + TypeScript**:
   - **Share Sheet**: recibir notas de voz y videos desde mensajería/galería.
   - **Subida**: cliente de chunks reanudable en primer plano (`POST/PATCH/complete`) + spike inicial para evaluar subida nativa en segundo plano (`PUT /api/v1/uploads/{id}/content`).
@@ -369,6 +403,8 @@ Todo modelo descargable se declara en [backend/app/models/registry.yaml](backend
 ## Documentación relacionada
 
 - [Especificación de diseño v3](docs/superpowers/specs/2026-12-03-audio2text-design-v2.md)
+- [Guía de despliegue Docker / GPU / HTTPS](docs/deployment.md)
+- [Notebook de benchmark GPU en Google Colab](notebooks/benchmark_colab.ipynb)
 - [Matriz de compatibilidad](docs/compat-matrix.md)
 - [Inventario y licencias de datasets](docs/benchmarks/DATASETS.md)
 - [Reporte benchmark CPU (`benchmark.py`)](docs/benchmarks/2026-12-03-cpu-benchmark.md)
