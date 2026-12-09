@@ -246,10 +246,10 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
   };
 
   return (
-    <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 shadow-lg">
+    <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 p-5 shadow-sm">
       <div className="mb-4 flex items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold text-white">Nuevo trabajo</h2>
-        <div className="flex items-center gap-2 text-xs text-slate-400">
+        <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Nuevo trabajo</h2>
+        <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
           <label htmlFor="pref-format">Formato preferido:</label>
           <select
             id="pref-format"
@@ -259,7 +259,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
               localStorage.setItem(EXPORT_PREF_KEY, fmt);
               onPreferredExportFormatChange(fmt);
             }}
-            className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-200"
+            className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-slate-700 dark:text-slate-200"
           >
             <option value="txt">.txt</option>
             <option value="srt">.srt</option>
@@ -270,9 +270,9 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
       </div>
 
       {pendingUpload && !busy && (
-        <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-950/30 p-3.5 text-sm text-amber-100">
+        <div className="mb-4 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-950/30 p-3.5 text-sm text-amber-900 dark:text-amber-100">
           <p className="font-medium">Tenés una subida interrumpida pendiente</p>
-          <p className="mt-1 text-xs text-amber-200/80">
+          <p className="mt-1 text-xs text-amber-700 dark:text-amber-200/80">
             Archivo: <strong>{pendingUpload.name}</strong> (
             {(pendingUpload.size / (1024 * 1024)).toFixed(1)} MB). Seleccioná el mismo archivo para
             reanudar desde donde quedó.
@@ -306,7 +306,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
             <button
               type="button"
               onClick={() => void handleDiscardPending()}
-              className="rounded-lg border border-amber-400/40 px-3 py-1.5 text-xs text-amber-200 hover:bg-amber-900/40"
+              className="rounded-lg border border-amber-300 dark:border-amber-400/40 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/40"
             >
               Descartar
             </button>
@@ -325,8 +325,8 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
         onClick={() => !busy && fileInputRef.current?.click()}
         className={`cursor-pointer rounded-xl border-2 border-dashed p-6 text-center transition ${
           dragging
-            ? "border-sky-400 bg-sky-950/30"
-            : "border-slate-700 bg-slate-950/60 hover:border-slate-500"
+            ? "border-indigo-400 bg-indigo-50 dark:bg-indigo-950/30"
+            : "border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60 hover:border-indigo-400 dark:hover:border-slate-500"
         }`}
       >
         <input
@@ -344,8 +344,8 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
         />
         {selectedFile ? (
           <div>
-            <p className="font-medium text-sky-300">{selectedFile.name}</p>
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="font-medium text-indigo-600 dark:text-indigo-300">{selectedFile.name}</p>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
               {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB —{" "}
               {selectedFile.size > 20 * 1024 * 1024
                 ? "Subida por bloques reanudable"
@@ -359,7 +359,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
                   setSelectedFile(null);
                   if (fileInputRef.current) fileInputRef.current.value = "";
                 }}
-                className="mt-2 rounded border border-slate-700 px-2.5 py-0.5 text-xs text-slate-300 hover:bg-slate-800"
+                className="mt-2 rounded border border-slate-300 dark:border-slate-700 px-2.5 py-0.5 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 Quitar
               </button>
@@ -367,7 +367,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
           </div>
         ) : (
           <div>
-            <p className="text-sm font-medium text-slate-200">
+            <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
               Arrastrá un audio o video acá, o hacé clic para elegir
             </p>
             <p className="mt-1 text-xs text-slate-500">
@@ -380,12 +380,12 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
       {/* Options */}
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>
-          <label className="block text-xs font-medium text-slate-400">Idioma del audio</label>
+          <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">Idioma del audio</label>
           <select
             value={language}
             onChange={(e) => setLanguage(e.target.value)}
             disabled={busy}
-            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+            className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
           >
             {LANGUAGE_OPTIONS.map((opt) => (
               <option key={opt.code} value={opt.code}>
@@ -396,12 +396,12 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-slate-400">Modelo Whisper</label>
+          <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">Modelo Whisper</label>
           <select
             value={modelSize}
             onChange={(e) => setModelSize(e.target.value)}
             disabled={busy}
-            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+            className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
           >
             {allowedModels.map((m) => (
               <option key={m} value={m}>
@@ -411,14 +411,14 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
           </select>
         </div>
 
-        <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
-          <label className="flex items-center gap-2 text-sm text-slate-200">
+        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3">
+          <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-200">
             <input
               type="checkbox"
               checked={enableDiarization}
               disabled={busy || !diarizationAvailable}
               onChange={(e) => setEnableDiarization(e.target.checked)}
-              className="rounded border-slate-600 bg-slate-900"
+              className="rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900"
             />
             <span>Identificar hablantes (diarización)</span>
           </label>
@@ -435,19 +435,19 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
                 value={numSpeakers}
                 onChange={(e) => setNumSpeakers(e.target.value)}
                 placeholder="Nº hablantes (opcional)"
-                className="mt-2 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white"
+                className="mt-2 w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-xs text-slate-900 dark:text-white"
               />
             )
           )}
         </div>
 
-        <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
-          <label className="block text-xs font-medium text-slate-400">Traducir salida a</label>
+        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3">
+          <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">Traducir salida a</label>
           <select
             value={effectiveTranslateTo}
             onChange={(e) => setTranslateTo(e.target.value)}
             disabled={busy || !translationAvailable}
-            className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100 disabled:opacity-50"
+            className="mt-1 w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-sm text-slate-900 dark:text-slate-100 disabled:opacity-50"
           >
             <option value="">Sin traducción</option>
             {availableTargetOptions.map(([tgt, isPivot]) => (
@@ -470,14 +470,14 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
         <button
           type="button"
           onClick={() => setShowAdvanced((v) => !v)}
-          className="text-xs text-sky-400 hover:underline"
+          className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline"
         >
           {showAdvanced ? "Ocultar opciones avanzadas" : "Mostrar opciones avanzadas"}
         </button>
         {showAdvanced && (
-          <div className="mt-2 grid grid-cols-1 gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3 sm:grid-cols-3">
+          <div className="mt-2 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3 sm:grid-cols-3">
             <div className="sm:col-span-2">
-              <label className="block text-xs text-slate-400">
+              <label className="block text-xs text-slate-500 dark:text-slate-400">
                 Prompt inicial (vocabulario o contexto)
               </label>
               <input
@@ -485,22 +485,22 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
                 maxLength={500}
                 value={initialPrompt}
                 onChange={(e) => setInitialPrompt(e.target.value)}
-                className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                className="mt-1 w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
               />
             </div>
             <div>
-              <label className="block text-xs text-slate-400">Pista de audio (índice)</label>
+              <label className="block text-xs text-slate-500 dark:text-slate-400">Pista de audio (índice)</label>
               <input
                 type="number"
                 min={0}
                 max={32}
                 value={audioTrack}
                 onChange={(e) => setAudioTrack(Number(e.target.value) || 0)}
-                className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                className="mt-1 w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
               />
             </div>
             <div className="sm:col-span-3">
-              <label className="block text-xs text-slate-400">
+              <label className="block text-xs text-slate-500 dark:text-slate-400">
                 Palabras clave / hotwords (separadas por coma)
               </label>
               <input
@@ -508,7 +508,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
                 value={hotwordsRaw}
                 onChange={(e) => setHotwordsRaw(e.target.value)}
                 placeholder="Audio2text, FastAPI, Whisper"
-                className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                className="mt-1 w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
               />
             </div>
           </div>
@@ -517,12 +517,12 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
 
       {/* Dedup confirmation prompt */}
       {dedupPrompt && (
-        <div className="mt-4 rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-3.5 text-sm text-emerald-100">
+        <div className="mt-4 rounded-xl border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/30 p-3.5 text-sm text-emerald-900 dark:text-emerald-100">
           <p className="font-medium">
             Este archivo ya se procesó anteriormente (ahorro estimado:{" "}
             {Math.round(dedupPrompt.info.saved_seconds_estimate || 0)} s).
           </p>
-          <p className="mt-1 text-xs text-emerald-200/80">
+          <p className="mt-1 text-xs text-emerald-700 dark:text-emerald-200/80">
             Capas reutilizables: {(dedupPrompt.info.reusable_layers || []).join(", ") || "asr"}.
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
@@ -536,7 +536,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
             <button
               type="button"
               onClick={() => dedupPrompt.resolve("force")}
-              className="rounded-lg border border-emerald-400/50 px-3 py-1.5 text-xs text-emerald-200 hover:bg-emerald-900/40"
+              className="rounded-lg border border-emerald-300 dark:border-emerald-400/50 px-3 py-1.5 text-xs text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/40"
             >
               Reprocesar igual
             </button>
@@ -546,14 +546,14 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
 
       {/* Progress / status */}
       {(busy || paused || statusMessage) && (
-        <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/80 p-3">
-          <div className="flex items-center justify-between text-xs text-slate-300">
+        <div className="mt-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/80 p-3">
+          <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
             <span>{statusMessage || "Procesando..."}</span>
             <span>{progressPct}%</span>
           </div>
-          <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+          <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
             <div
-              className="h-full bg-sky-500 transition-all duration-200"
+              className="h-full bg-indigo-500 transition-all duration-200"
               style={{ width: `${progressPct}%` }}
             />
           </div>
@@ -562,7 +562,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
               <button
                 type="button"
                 onClick={handleSkipVerification}
-                className="rounded border border-slate-600 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-800"
+                className="rounded border border-slate-300 dark:border-slate-600 px-2.5 py-1 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 Omitir verificación
               </button>
@@ -571,7 +571,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
               <button
                 type="button"
                 onClick={handlePause}
-                className="rounded border border-amber-500/50 px-2.5 py-1 text-xs text-amber-200 hover:bg-amber-950/50"
+                className="rounded border border-amber-300 dark:border-amber-500/50 px-2.5 py-1 text-xs text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-950/50"
               >
                 Pausar subida
               </button>
@@ -581,7 +581,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
       )}
 
       {error && (
-        <div className="mt-4 rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-sm text-rose-200">
+        <div className="mt-4 rounded-lg border border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-950/50 px-3 py-2 text-sm text-rose-800 dark:text-rose-200">
           {error}
         </div>
       )}
@@ -591,7 +591,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
           type="button"
           disabled={!selectedFile || busy}
           onClick={() => selectedFile && void runUpload(selectedFile, null)}
-          className="rounded-lg bg-sky-600 px-5 py-2 text-sm font-semibold text-white transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-40"
+          className="rounded-lg bg-slate-900 dark:bg-indigo-600 px-5 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
         >
           {busy ? "Subiendo..." : "Transcribir"}
         </button>

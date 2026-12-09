@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo } from "react";
 import { JobDetail, JobResult } from "../api/client";
 import { computeRunMetrics } from "../lib/metrics";
+import { getSpeakerPalette } from "../lib/speakerColors";
 
 interface MetricsModalProps {
   isOpen: boolean;
@@ -50,26 +51,26 @@ export const MetricsModal: React.FC<MetricsModalProps> = ({
       aria-modal="true"
       aria-labelledby="metrics-modal-title"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm dark:bg-slate-950/80"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"
+        className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-6 shadow-2xl"
       >
-        <div className="flex items-start justify-between gap-4 border-b border-slate-800 pb-4">
+        <div className="flex items-start justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
           <div>
-            <h2 id="metrics-modal-title" className="text-lg font-semibold text-white">
+            <h2 id="metrics-modal-title" className="text-lg font-semibold text-slate-900 dark:text-white">
               Métricas de procesamiento
             </h2>
-            <p className="mt-0.5 text-xs text-slate-400">
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
               {detail.original_filename} · Estado:{" "}
-              <strong className="text-slate-200">{detail.status}</strong>
+              <strong className="text-slate-700 dark:text-slate-200">{detail.status}</strong>
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-slate-700 px-3 py-1 text-xs text-slate-300 hover:bg-slate-800"
+            className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             Cerrar
           </button>
@@ -77,9 +78,9 @@ export const MetricsModal: React.FC<MetricsModalProps> = ({
 
         {/* KPI Cards */}
         <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
-            <p className="text-[11px] text-slate-400">Duración del audio</p>
-            <p className="mt-1 text-xl font-bold text-white">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 p-3">
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">Duración del audio</p>
+            <p className="mt-1 text-xl font-bold text-slate-900 dark:text-white">
               {formatTs(summary.durationSeconds)}
             </p>
             <p className="mt-0.5 text-[11px] text-slate-500">
@@ -87,9 +88,9 @@ export const MetricsModal: React.FC<MetricsModalProps> = ({
             </p>
           </div>
 
-          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
-            <p className="text-[11px] text-slate-400">Tiempo de proceso</p>
-            <p className="mt-1 text-xl font-bold text-sky-300">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 p-3">
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">Tiempo de proceso</p>
+            <p className="mt-1 text-xl font-bold text-indigo-600 dark:text-indigo-300">
               {summary.totalProcessingSeconds.toFixed(2)}s
             </p>
             <p className="mt-0.5 text-[11px] text-slate-500">
@@ -98,9 +99,9 @@ export const MetricsModal: React.FC<MetricsModalProps> = ({
             </p>
           </div>
 
-          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
-            <p className="text-[11px] text-slate-400">Cantidad de palabras</p>
-            <p className="mt-1 text-xl font-bold text-white">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 p-3">
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">Cantidad de palabras</p>
+            <p className="mt-1 text-xl font-bold text-slate-900 dark:text-white">
               {summary.wordCount.toLocaleString()}
             </p>
             <p className="mt-0.5 text-[11px] text-slate-500">
@@ -109,9 +110,9 @@ export const MetricsModal: React.FC<MetricsModalProps> = ({
             </p>
           </div>
 
-          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
-            <p className="text-[11px] text-slate-400">Cantidad de hablantes</p>
-            <p className="mt-1 text-xl font-bold text-emerald-300">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 p-3">
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">Cantidad de hablantes</p>
+            <p className="mt-1 text-xl font-bold text-emerald-700 dark:text-emerald-300">
               {summary.speakerCount}
             </p>
             <p className="mt-0.5 text-[11px] text-slate-500">
@@ -121,13 +122,13 @@ export const MetricsModal: React.FC<MetricsModalProps> = ({
         </div>
 
         {/* Stage breakdown */}
-        <div className="mt-5 rounded-xl border border-slate-800 bg-slate-950/50 p-4">
+        <div className="mt-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-white">Tiempos por etapa</h3>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Tiempos por etapa</h3>
             {summary.modelLoadSeconds !== null && (
-              <span className="text-xs text-slate-400">
+              <span className="text-xs text-slate-500 dark:text-slate-400">
                 Carga de modelo:{" "}
-                <strong className="text-slate-200">{summary.modelLoadSeconds}s</strong>
+                <strong className="text-slate-700 dark:text-slate-200">{summary.modelLoadSeconds}s</strong>
               </span>
             )}
           </div>
@@ -136,15 +137,15 @@ export const MetricsModal: React.FC<MetricsModalProps> = ({
             <div className="mt-3 space-y-2.5">
               {summary.stages.map((st) => (
                 <div key={st.key}>
-                  <div className="flex justify-between text-xs text-slate-300">
+                  <div className="flex justify-between text-xs text-slate-600 dark:text-slate-300">
                     <span>{st.label}</span>
                     <span className="font-mono">
                       {formatDurationSec(st.seconds)} ({st.pct}%)
                     </span>
                   </div>
-                  <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
                     <div
-                      className="h-full rounded-full bg-sky-500"
+                      className="h-full rounded-full bg-indigo-500"
                       style={{ width: `${Math.max(2, Math.min(100, st.pct))}%` }}
                     />
                   </div>
@@ -152,13 +153,13 @@ export const MetricsModal: React.FC<MetricsModalProps> = ({
               ))}
             </div>
           ) : (
-            <p className="mt-2 text-xs text-slate-400">
+            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
               Resultado servido desde caché sin tiempos nuevos de cómputo.
             </p>
           )}
 
           {summary.reusedLayers.length > 0 && (
-            <p className="mt-3 rounded-lg border border-emerald-500/30 bg-emerald-950/30 px-3 py-1.5 text-xs text-emerald-200">
+            <p className="mt-3 rounded-lg border border-emerald-300 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-950/30 px-3 py-1.5 text-xs text-emerald-800 dark:text-emerald-200">
               Capas reutilizadas: <strong>{summary.reusedLayers.join(", ")}</strong>
               {summary.savedSecondsEstimate !== null &&
                 ` (ahorro estimado: ${Math.round(summary.savedSecondsEstimate)} s)`}
@@ -168,11 +169,11 @@ export const MetricsModal: React.FC<MetricsModalProps> = ({
 
         {/* Speakers breakdown */}
         {summary.speakerStats.length > 0 && (
-          <div className="mt-5 rounded-xl border border-slate-800 bg-slate-950/50 p-4">
-            <h3 className="text-sm font-semibold text-white">Detalle por hablante</h3>
+          <div className="mt-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 p-4">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Detalle por hablante</h3>
             <div className="mt-2.5 overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-800 text-slate-400">
+                <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
                   <tr>
                     <th className="py-1.5 pr-3">Hablante</th>
                     <th className="py-1.5 pr-3">Tiempo hablado</th>
@@ -182,9 +183,12 @@ export const MetricsModal: React.FC<MetricsModalProps> = ({
                 </thead>
                 <tbody>
                   {summary.speakerStats.map((spk) => (
-                    <tr key={spk.id} className="border-b border-slate-800/50 text-slate-200">
+                    <tr key={spk.id} className="border-b border-slate-100 dark:border-slate-800/50 text-slate-700 dark:text-slate-200">
                       <td className="py-1.5 pr-3 font-medium">
-                        <span className="text-emerald-300">{spk.displayName}</span>
+                        <span
+                          className={`mr-2 inline-block h-2.5 w-2.5 rounded-full align-middle ${getSpeakerPalette(spk.id).dotClass}`}
+                        />
+                        <span className={getSpeakerPalette(spk.id).textClass}>{spk.displayName}</span>
                         {spk.displayName !== spk.id && (
                           <span className="ml-1.5 font-mono text-[11px] text-slate-500">
                             ({spk.id})
@@ -205,10 +209,10 @@ export const MetricsModal: React.FC<MetricsModalProps> = ({
         )}
 
         {/* Technical run info */}
-        <div className="mt-5 grid grid-cols-1 gap-2 rounded-xl border border-slate-800 bg-slate-950/40 p-4 text-xs text-slate-300 sm:grid-cols-2">
+        <div className="mt-5 grid grid-cols-1 gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/40 p-4 text-xs text-slate-600 dark:text-slate-300 sm:grid-cols-2">
           <div>
             <span className="text-slate-500">Modelo:</span>{" "}
-            <strong className="text-sky-300">
+            <strong className="text-indigo-600 dark:text-indigo-300">
               {detail.model_size || String(detail.options.model_size || "-")}
             </strong>
           </div>
