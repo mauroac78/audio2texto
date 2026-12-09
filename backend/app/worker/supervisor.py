@@ -17,7 +17,7 @@ from app.db.models import Job
 from app.db.session import create_session_factory
 from app.queue.base import ClaimedJob
 from app.queue.factory import create_job_queue
-from app.services.dedup import record_completed_job_layers_and_unblock
+from app.services.dedup import copy_frames_if_available, record_completed_job_layers_and_unblock
 from app.services.retention import RetentionService
 from app.services.storage import StorageService
 from app.worker.child import run_job_in_child
@@ -106,6 +106,8 @@ class WorkerSupervisor:
                 "result_path": str(result_path),
                 "playback_path": str(playback_path),
                 "keep_playback_audio": self.settings.keep_playback_audio,
+                "extract_video_frames": self.settings.extract_video_frames,
+                "frames_dir": str(self.storage.job_frames_dir(job_id)),
                 "models_dir": str(self.settings.resolved_models_dir),
                 "options": claimed.options,
                 "existing_warnings": claimed.existing_warnings,
@@ -267,6 +269,8 @@ class WorkerSupervisor:
                 if src_peaks.is_file():
                     shutil.copy2(src_peaks, playback_path.with_name("peaks.json"))
                 pb_rel = self.storage.to_relpath(playback_path)
+            if base_result_job_id and not (self.storage.job_frames_dir(job_id) / "frames.json").is_file():
+                copy_frames_if_available(self.storage, str(base_result_job_id), job_id)
             self.queue.complete_job(
                 job_id=job_id,
                 result_relpath=self.storage.to_relpath(result_path),

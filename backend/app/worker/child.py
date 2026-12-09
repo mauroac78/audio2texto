@@ -18,6 +18,7 @@ from app.pipeline.diarization import (
     assign_speakers_to_segments,
 )
 from app.pipeline.media import FFmpegMediaProcessor
+from app.pipeline.frames import extract_video_frames
 from app.pipeline.peaks import compute_audio_peaks, write_peaks_json
 from app.pipeline.result_store import read_result_json, write_result_json
 from app.pipeline.translation import create_translation_engine, translate_segments
@@ -512,6 +513,34 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
                     write_peaks_json(playback_out.with_name("peaks.json"), peaks_payload)
                 except Exception:  # noqa: BLE001
                     pass
+
+        # Stage 6: scene-change frame capture for videos (visual index next to the transcript)
+        if (
+            media_type == "video"
+            and payload.get("extract_video_frames", True)
+            and payload.get("frames_dir")
+            and input_path is not None
+            and input_path.exists()
+        ):
+            t_frames = time.perf_counter()
+            try:
+                manifest = extract_video_frames(
+                    input_path,
+                    Path(payload["frames_dir"]),
+                    duration=float(duration_seconds or 0.0),
+                    video_bytes=input_path.stat().st_size,
+                    segments=segments,
+                )
+                stage_seconds["frames"] = round(time.perf_counter() - t_frames, 3)
+                final_metrics["frames_captured"] = len(manifest["frames"])
+                final_metrics["frames_bytes"] = manifest["total_bytes"]
+            except Exception as exc:  # noqa: BLE001
+                warnings.append(
+                    {
+                        "code": "FRAMES_FAILED",
+                        "message": f"No se pudieron capturar fotogramas del video: {exc}"[:500],
+                    }
+                )
 
         event_queue.put(
             {

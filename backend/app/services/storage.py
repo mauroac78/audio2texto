@@ -70,6 +70,9 @@ class StorageService:
         path.parent.mkdir(parents=True, exist_ok=True)
         return path
 
+    def job_frames_dir(self, job_id: str) -> Path:
+        return self.job_dir(job_id) / "frames"
+
     def upload_part_path(self, upload_id: str) -> Path:
         path = self.data_dir / "uploads" / f"{upload_id}.part"
         path.parent.mkdir(parents=True, exist_ok=True)

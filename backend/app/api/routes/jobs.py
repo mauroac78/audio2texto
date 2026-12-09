@@ -5,7 +5,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, Response, UploadFile
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
@@ -31,6 +31,7 @@ from app.core.errors import AppError
 from app.db.models import ApiKey
 from app.models.manager import ModelManager
 from app.pipeline.exporters import export_result
+from app.pipeline.frames import read_frames_manifest
 from app.pipeline.peaks import compute_audio_peaks, read_peaks_json, write_peaks_json
 from app.pipeline.result_store import read_result_json, write_result_json
 from app.queue.base import JobQueue
@@ -374,6 +375,46 @@ def get_job_peaks(
     payload = compute_audio_peaks(pb_path, duration_hint=job.duration_seconds)
     write_peaks_json(peaks_path, payload)
     return AudioPeaksResponse.model_validate(payload)
+
+
+@router.get("/{job_id}/frames")
+def get_job_frames(
+    job_id: str,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    storage: StorageService = Depends(get_storage),
+) -> dict[str, Any]:
+    """Frame manifest: time, segment and speaker of every captured video frame (empty for audio)."""
+    get_job_or_404(session, job_id, owner, settings)
+    manifest = read_frames_manifest(storage.job_frames_dir(job_id))
+    if manifest is None:
+        return {"version": 1, "total_bytes": 0, "frames": []}
+    return manifest
+
+
+@router.get("/{job_id}/frames/{index}")
+def get_job_frame_image(
+    job_id: str,
+    index: int,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    storage: StorageService = Depends(get_storage),
+) -> FileResponse:
+    get_job_or_404(session, job_id, owner, settings)
+    frames_dir = storage.job_frames_dir(job_id)
+    manifest = read_frames_manifest(frames_dir) or {"frames": []}
+    # The file name comes from our own manifest, never from the URL
+    entry = next((f for f in manifest["frames"] if f.get("index") == index), None)
+    path = frames_dir / str(entry["file"]) if entry else None
+    if path is None or path.parent != frames_dir or not path.is_file():
+        raise AppError("NOT_FOUND", f"Frame {index} for job '{job_id}' is not available.", status_code=404)
+    return FileResponse(
+        path,
+        media_type="image/webp",
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
 
 
 @router.post("/{job_id}/cancel", response_model=JobSummary)

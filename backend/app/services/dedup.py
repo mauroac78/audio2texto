@@ -337,6 +337,18 @@ def copy_playback_if_available(
     return storage.to_relpath(dst)
 
 
+def copy_frames_if_available(storage: StorageService, source_job_id: str, new_job_id: str) -> bool:
+    """Copy captured video frames (and their manifest) when a job reuses another job's results."""
+    src = storage.job_frames_dir(source_job_id)
+    if not (src / "frames.json").is_file():
+        return False
+    dst = storage.job_frames_dir(new_job_id)
+    if dst.exists():
+        shutil.rmtree(dst, ignore_errors=True)
+    shutil.copytree(src, dst)
+    return True
+
+
 def record_job_layers(
     session: Session,
     job_id: str,
