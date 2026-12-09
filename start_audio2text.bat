@@ -18,23 +18,40 @@ if not exist "%BACKEND_DIR%\.venv\Scripts\uvicorn.exe" (
     exit /b 1
 )
 
-if not exist "%WEB_DIR%\dist\index.html" (
-    if exist "%WEB_DIR%\node_modules" (
-        echo [INFO] Compilando interfaz web en web\dist...
-        set "PATH=%BACKEND_DIR%\.venv\Scripts;%PATH%"
-        pushd "%WEB_DIR%"
-        call npm run build
-        if errorlevel 1 (
-            popd
-            echo [ERROR] Fallo la compilacion de la interfaz web.
-            pause
-            exit /b 1
-        )
-        popd
+rem --- Interfaz web: recompilar si falta web\dist o si el codigo fuente es mas nuevo ---
+rem   FORCE_WEB_BUILD=1 fuerza la compilacion; SKIP_WEB_BUILD=1 la omite.
+set "NEED_WEB_BUILD=0"
+if "%SKIP_WEB_BUILD%"=="1" goto :web_build_done
+if "%FORCE_WEB_BUILD%"=="1" set "NEED_WEB_BUILD=1"
+if not exist "%WEB_DIR%\dist\index.html" set "NEED_WEB_BUILD=1"
+if "%NEED_WEB_BUILD%"=="0" (
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "$w='%WEB_DIR%'; $built=(Get-Item (Join-Path $w 'dist\index.html')).LastWriteTimeUtc; $src=@(Get-ChildItem -Path (Join-Path $w 'src') -Recurse -File) + @(Get-ChildItem -Path $w -File -Include 'index.html','package.json','package-lock.json','tailwind.config.js','postcss.config.js','vite.config.ts','tsconfig*.json' -ErrorAction SilentlyContinue); if (@($src | Where-Object { $_.LastWriteTimeUtc -gt $built }).Count -gt 0) { exit 1 } else { exit 0 }"
+    if errorlevel 1 set "NEED_WEB_BUILD=1"
+)
+if "%NEED_WEB_BUILD%"=="0" (
+    echo [INFO] Interfaz web al dia ^(web\dist^).
+    goto :web_build_done
+)
+if not exist "%WEB_DIR%\node_modules" (
+    if exist "%WEB_DIR%\dist\index.html" (
+        echo [AVISO] Hay cambios en web\ pero falta web\node_modules; se usara la compilacion anterior.
     ) else (
         echo [AVISO] No se encontro web\dist\index.html; se iniciara solo la API.
     )
+    goto :web_build_done
 )
+echo [INFO] Compilando interfaz web en web\dist ^(hay cambios en el codigo^)...
+set "PATH=%BACKEND_DIR%\.venv\Scripts;%PATH%"
+pushd "%WEB_DIR%"
+call npm run build
+if errorlevel 1 (
+    popd
+    echo [ERROR] Fallo la compilacion de la interfaz web.
+    pause
+    exit /b 1
+)
+popd
+:web_build_done
 
 cd /d "%BACKEND_DIR%"
 
