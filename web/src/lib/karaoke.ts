@@ -109,3 +109,57 @@ export function getWordKaraokeState(
   }
   return "upcoming";
 }
+
+export interface ScrollContainerMetrics {
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+  containerTop: number;
+  elementTop: number;
+  elementBottom: number;
+}
+
+export function computeContainerScrollTarget(
+  metrics: ScrollContainerMetrics,
+  options?: {
+    topZoneRatio?: number;
+    bottomZoneRatio?: number;
+    targetOffsetRatio?: number;
+  }
+): number | null {
+  const {
+    scrollTop,
+    scrollHeight,
+    clientHeight,
+    containerTop,
+    elementTop,
+    elementBottom,
+  } = metrics;
+
+  if (clientHeight <= 0 || scrollHeight <= clientHeight + 1) {
+    return null;
+  }
+
+  const topZone = clientHeight * (options?.topZoneRatio ?? 0.15);
+  const bottomZone = clientHeight * (options?.bottomZoneRatio ?? 0.72);
+  const targetOffset = clientHeight * (options?.targetOffsetRatio ?? 0.3);
+
+  const relTop = elementTop - containerTop;
+  const relBottom = elementBottom - containerTop;
+
+  if (relTop >= topZone && relBottom <= bottomZone) {
+    return null;
+  }
+
+  const maxScroll = Math.max(0, scrollHeight - clientHeight);
+  let desired = Math.max(0, Math.min(maxScroll, scrollTop + relTop - targetOffset));
+  // Guard against upward scroll if a tall element overflows past bottomZone
+  if (relBottom > bottomZone && relTop >= topZone && desired <= scrollTop) {
+    desired = Math.max(0, Math.min(maxScroll, scrollTop + (relBottom - bottomZone)));
+  }
+
+  if (Math.abs(desired - scrollTop) < 2) {
+    return null;
+  }
+  return Math.round(desired);
+}

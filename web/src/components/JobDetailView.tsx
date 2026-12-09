@@ -8,6 +8,7 @@ import {
   SegmentItem,
 } from "../api/client";
 import {
+  computeContainerScrollTarget,
   findActiveKaraokePosition,
   getWordKaraokeState,
 } from "../lib/karaoke";
@@ -85,8 +86,11 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const scrollParentRef = useRef<HTMLDivElement | null>(null);
+  const fullTextScrollRef = useRef<HTMLDivElement | null>(null);
+  const activeSegCardRef = useRef<HTMLDivElement | null>(null);
+  const activeSegWordRef = useRef<HTMLSpanElement | null>(null);
   const activeFullWordRef = useRef<HTMLSpanElement | null>(null);
-  const lastScrolledSegRef = useRef<number>(-1);
+  const pendingScrollRef = useRef<{ target: number; expiresAt: number } | null>(null);
   const handledMetricsNonceRef = useRef<number>(0);
 
   useEffect(() => {
@@ -102,7 +106,7 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
     setCurrentTime(0);
     setIsPlaying(false);
     setSeekRequest(null);
-    lastScrolledSegRef.current = -1;
+    pendingScrollRef.current = null;
     if (!jobId) return;
 
     let cancelled = false;
@@ -213,36 +217,71 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
     [karaokeEnabled, fullSegments, currentTime]
   );
 
-  // Auto-scroll virtualized segments while playing
   useEffect(() => {
-    if (!isPlaying) {
-      lastScrolledSegRef.current = -1;
+    pendingScrollRef.current = null;
+  }, [tab]);
+
+  // Re-bind / re-measure virtualizer when switching back to Segments or loading results
+  useEffect(() => {
+    if (tab === "segments" && filteredSegments.length > 0) {
+      virtualizer.measure();
+    }
+  }, [tab, filteredSegments.length, virtualizer]);
+
+  // Auto-scroll active karaoke word/segment smoothly inside its own scroll container
+  useEffect(() => {
+    if (!autoFollow || !karaokeEnabled) return;
+
+    const scrollContainerToElement = (container: HTMLDivElement, el: HTMLElement) => {
+      const cRect = container.getBoundingClientRect();
+      const eRect = el.getBoundingClientRect();
+      const target = computeContainerScrollTarget({
+        scrollTop: container.scrollTop,
+        scrollHeight: container.scrollHeight,
+        clientHeight: container.clientHeight,
+        containerTop: cRect.top,
+        elementTop: eRect.top,
+        elementBottom: eRect.bottom,
+      });
+      if (target === null) return;
+
+      const now = performance.now();
+      const pending = pendingScrollRef.current;
+      if (pending && now < pending.expiresAt && Math.abs(target - pending.target) < 140) {
+        return;
+      }
+      pendingScrollRef.current = { target, expiresAt: now + 450 };
+      container.scrollTo({ top: target, behavior: "smooth" });
+    };
+
+    if (tab === "segments" && activePosFiltered.segmentIndex >= 0) {
+      const container = scrollParentRef.current;
+      const targetEl = activeSegWordRef.current || activeSegCardRef.current;
+      if (container && targetEl) {
+        scrollContainerToElement(container, targetEl);
+      } else if (container) {
+        virtualizer.scrollToIndex(activePosFiltered.segmentIndex, { align: "center" });
+      }
       return;
     }
-    if (
-      tab === "segments" &&
-      autoFollow &&
-      !query.trim() &&
-      activePosFiltered.segmentIndex >= 0 &&
-      activePosFiltered.segmentIndex !== lastScrolledSegRef.current
-    ) {
-      lastScrolledSegRef.current = activePosFiltered.segmentIndex;
-      virtualizer.scrollToIndex(activePosFiltered.segmentIndex, { align: "center" });
-    }
-  }, [tab, autoFollow, isPlaying, query, activePosFiltered.segmentIndex, virtualizer]);
 
-  // Auto-scroll full-text karaoke word while playing
-  useEffect(() => {
-    if (
-      tab === "text" &&
-      autoFollow &&
-      isPlaying &&
-      activePosFull.segmentIndex >= 0 &&
-      activeFullWordRef.current
-    ) {
-      activeFullWordRef.current.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (tab === "text" && activePosFull.segmentIndex >= 0) {
+      const container = fullTextScrollRef.current;
+      const targetEl = activeFullWordRef.current;
+      if (container && targetEl) {
+        scrollContainerToElement(container, targetEl);
+      }
     }
-  }, [tab, autoFollow, isPlaying, activePosFull.segmentIndex, activePosFull.wordIndex]);
+  }, [
+    tab,
+    autoFollow,
+    karaokeEnabled,
+    activePosFiltered.segmentIndex,
+    activePosFiltered.wordIndex,
+    activePosFull.segmentIndex,
+    activePosFull.wordIndex,
+    virtualizer,
+  ]);
 
   // Build speaker-grouped paragraphs for the "Texto completo" view
   const speakerParagraphs = useMemo(() => {
@@ -753,6 +792,7 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
                         className="pb-1.5"
                       >
                         <div
+                          ref={isCurrent ? activeSegCardRef : undefined}
                           onClick={() => seekTo(seg.start, true)}
                           className={`rounded-lg border px-3 py-2 text-sm transition ${
                             isCurrent
@@ -803,6 +843,7 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
                                   <React.Fragment key={`${seg.id}-w-${wIdx}`}>
                                     {wIdx > 0 ? " " : ""}
                                     <span
+                                      ref={isCurrent && state === "active" ? activeSegWordRef : undefined}
                                       onClick={(e) => {
                                         if (!playbackUrl) return;
                                         e.stopPropagation();
@@ -836,7 +877,10 @@ export const JobDetailView: React.FC<JobDetailViewProps> = ({
           )}
 
           {tab === "text" && (
-            <div className="mt-3 max-h-[420px] space-y-3 overflow-auto rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-sm leading-relaxed text-slate-100">
+            <div
+              ref={fullTextScrollRef}
+              className="mt-3 max-h-[420px] space-y-3 overflow-auto rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-sm leading-relaxed text-slate-100"
+            >
               {speakerParagraphs.length > 0 ? (
                 speakerParagraphs.map((grp, gIdx) => {
                   const spkLabel = grp.speaker

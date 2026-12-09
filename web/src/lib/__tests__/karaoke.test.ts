@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { SegmentItem } from "../../api/client";
-import { findActiveKaraokePosition, getWordKaraokeState } from "../karaoke";
+import {
+  computeContainerScrollTarget,
+  findActiveKaraokePosition,
+  getWordKaraokeState,
+} from "../karaoke";
 
 const SAMPLE_SEGMENTS: SegmentItem[] = [
   {
@@ -98,5 +102,86 @@ describe("karaoke helpers", () => {
     expect(
       getWordKaraokeState(1, 0, active, SAMPLE_SEGMENTS[1].words![0], 0.9)
     ).toBe("upcoming");
+  });
+});
+
+describe("computeContainerScrollTarget", () => {
+  it("returns null when container does not overflow", () => {
+    expect(
+      computeContainerScrollTarget({
+        scrollTop: 0,
+        scrollHeight: 400,
+        clientHeight: 420,
+        containerTop: 100,
+        elementTop: 350,
+        elementBottom: 374,
+      })
+    ).toBeNull();
+  });
+
+  it("returns null when active word is inside the safe reading zone", () => {
+    // clientHeight=400 -> topZone=60 (15%), bottomZone=288 (72%)
+    expect(
+      computeContainerScrollTarget({
+        scrollTop: 120,
+        scrollHeight: 1200,
+        clientHeight: 400,
+        containerTop: 100,
+        elementTop: 240, // relTop=140
+        elementBottom: 264, // relBottom=164
+      })
+    ).toBeNull();
+  });
+
+  it("scrolls down and clamps when active word goes below bottom zone", () => {
+    // relTop=340, relBottom=364 (> 288) -> target = 0 + 340 - 120 = 220
+    expect(
+      computeContainerScrollTarget({
+        scrollTop: 0,
+        scrollHeight: 1200,
+        clientHeight: 400,
+        containerTop: 100,
+        elementTop: 440,
+        elementBottom: 464,
+      })
+    ).toBe(220);
+
+    // Clamps to maxScroll = 1200 - 400 = 800
+    expect(
+      computeContainerScrollTarget({
+        scrollTop: 760,
+        scrollHeight: 1200,
+        clientHeight: 400,
+        containerTop: 100,
+        elementTop: 480,
+        elementBottom: 504,
+      })
+    ).toBe(800);
+  });
+
+  it("scrolls up and clamps to 0 when seeking above top zone", () => {
+    // relTop=20 (< 60) -> target = 400 + 20 - 120 = 300
+    expect(
+      computeContainerScrollTarget({
+        scrollTop: 400,
+        scrollHeight: 1200,
+        clientHeight: 400,
+        containerTop: 100,
+        elementTop: 120,
+        elementBottom: 144,
+      })
+    ).toBe(300);
+
+    // Near top clamps to 0
+    expect(
+      computeContainerScrollTarget({
+        scrollTop: 50,
+        scrollHeight: 1200,
+        clientHeight: 400,
+        containerTop: 100,
+        elementTop: 110,
+        elementBottom: 134,
+      })
+    ).toBe(0);
   });
 });
