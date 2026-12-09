@@ -431,19 +431,28 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       )}
       <button
         type="button"
+        role="switch"
+        aria-checked={segmentMode}
         onClick={() => setSegmentMode((v) => !v)}
         title={
           segmentMode
-            ? "Volver a la lectura por párrafos"
-            : "Revisión técnica: un segmento por fila con inicio y fin exactos"
+            ? "Apagar para volver a la lectura por párrafos"
+            : "Un segmento por fila con inicio y fin exactos"
         }
-        className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
-          segmentMode
-            ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-200"
-            : "text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-        }`}
+        className="group flex items-center gap-2 rounded-md px-1.5 py-1 text-xs font-medium text-slate-600 transition hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
       >
-        {segmentMode ? "← Ver como documento" : `Ver por segmentos (${segments.length})`}
+        <span>Segmentos ({segments.length})</span>
+        <span
+          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 ${
+            segmentMode ? "bg-[#34C759]" : "bg-slate-300 dark:bg-slate-600"
+          }`}
+        >
+          <span
+            className={`absolute left-0.5 h-4 w-4 rounded-full bg-white shadow-sm ring-1 ring-black/5 transition-transform duration-200 ${
+              segmentMode ? "translate-x-4" : "translate-x-0"
+            }`}
+          />
+        </span>
       </button>
     </>
   ) : null;
@@ -803,14 +812,32 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                               </span>
                             )}
                           </div>
-                          <p className="mt-1 leading-relaxed text-slate-800 dark:text-slate-100">
-                            {renderWords(seg, vRow.index, activePosFiltered, isCurrent)}
-                          </p>
-                          {seg.translated_text && effLang !== "original" && (
-                            <p className="mt-1 text-xs italic text-indigo-600/90 dark:text-indigo-300/90">
-                              {seg.translated_text}
-                            </p>
-                          )}
+                          {(() => {
+                            const original = (
+                              <p className="leading-relaxed text-slate-800 dark:text-slate-100">
+                                {renderWords(seg, vRow.index, activePosFiltered, isCurrent)}
+                              </p>
+                            );
+                            const translated = (
+                              <p className="leading-relaxed text-slate-700 dark:text-slate-300">
+                                {seg.translated_text ? (
+                                  renderTranslatedWords(seg, isCurrent, effLang === "translation")
+                                ) : (
+                                  <span className="text-slate-400 dark:text-slate-600">—</span>
+                                )}
+                              </p>
+                            );
+                            if (effLang === "original") return <div className="mt-1">{original}</div>;
+                            if (effLang === "translation") return <div className="mt-1">{translated}</div>;
+                            return (
+                              <div className="mt-1 grid grid-cols-1 gap-1 lg:grid-cols-2 lg:gap-5">
+                                {original}
+                                <div className="border-t border-slate-100 pt-1 dark:border-slate-800 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
+                                  {translated}
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </div>
                       </div>
                     );
