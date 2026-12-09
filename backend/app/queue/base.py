@@ -40,6 +40,7 @@ class JobQueue(Protocol):
         engine: dict[str, Any],
         metrics: dict[str, Any],
         warnings: list[dict[str, Any]],
+        playback_relpath: str | None = None,
     ) -> None: ...
 
     def fail_job(

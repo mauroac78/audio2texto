@@ -10,7 +10,7 @@ from app.core.errors import AppError
 from app.core.security import verify_api_key
 from app.db.models import ApiKey
 from app.models.manager import ModelManager
-from app.queue.sqlite_queue import SQLiteJobQueue
+from app.queue.base import JobQueue
 from app.services.storage import StorageService
 
 
@@ -34,7 +34,7 @@ def get_storage(request: Request) -> StorageService:
     return request.app.state.storage
 
 
-def get_job_queue(request: Request) -> SQLiteJobQueue:
+def get_job_queue(request: Request) -> JobQueue:
     return request.app.state.job_queue
 
 

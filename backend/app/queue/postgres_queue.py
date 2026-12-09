@@ -1,0 +1,51 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import text
+
+from app.queue.base import ClaimedJob
+from app.queue.sql_base import BaseSQLJobQueue, build_claimed_job
+
+
+class PostgresJobQueue(BaseSQLJobQueue):
+    """PostgreSQL-backed JobQueue using FOR UPDATE SKIP LOCKED for multi-worker concurrency (§3.4)."""
+
+    def claim_next(self, worker_id: str) -> ClaimedJob | None:
+        now = datetime.now(timezone.utc)
+        lease_until = now + timedelta(seconds=self.lease_duration_seconds)
+
+        with self.engine.begin() as conn:
+            row = conn.execute(
+                text(
+                    """
+                    WITH next_job AS (
+                        SELECT id
+                        FROM jobs
+                        WHERE status = 'queued' AND depends_on_job_id IS NULL
+                        ORDER BY created_at ASC
+                        FOR UPDATE SKIP LOCKED
+                        LIMIT 1
+                    )
+                    UPDATE jobs
+                    SET status = 'running',
+                        worker_id = :worker_id,
+                        lease_expires_at = :lease_until,
+                        attempts = attempts + 1,
+                        started_at = COALESCE(started_at, :now_ts),
+                        updated_at = :now_ts
+                    FROM next_job
+                    WHERE jobs.id = next_job.id
+                    RETURNING jobs.id, jobs.attempts, jobs.input_relpath, jobs.options, jobs.warnings
+                    """
+                ),
+                {
+                    "worker_id": worker_id,
+                    "lease_until": lease_until,
+                    "now_ts": now,
+                },
+            ).fetchone()
+
+        if row is None:
+            return None
+        return build_claimed_job(row)

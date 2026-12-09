@@ -14,7 +14,7 @@ from app.core.logging import get_logger
 from app.db.models import Job
 from app.db.session import create_session_factory
 from app.queue.base import ClaimedJob
-from app.queue.sqlite_queue import SQLiteJobQueue
+from app.queue.factory import create_job_queue
 from app.services.dedup import record_completed_job_layers_and_unblock
 from app.services.retention import RetentionService
 from app.services.storage import StorageService
@@ -37,7 +37,7 @@ class WorkerSupervisor:
         self.engine = engine
         self.worker_id = worker_id or f"worker-{uuid.uuid4().hex[:8]}"
         self.storage = StorageService(settings)
-        self.queue = SQLiteJobQueue(
+        self.queue = create_job_queue(
             engine=engine,
             lease_duration_seconds=settings.lease_duration_seconds,
             max_attempts=settings.job_max_attempts,

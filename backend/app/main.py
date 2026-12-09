@@ -15,7 +15,7 @@ from app.core.logging import configure_logging, get_logger
 from app.core.security import bootstrap_api_key_if_empty
 from app.db.session import create_db_engine, create_session_factory, init_db
 from app.models.manager import ModelManager
-from app.queue.sqlite_queue import SQLiteJobQueue
+from app.queue.factory import create_job_queue
 from app.services.storage import StorageService
 from app.worker.supervisor import WorkerSupervisor
 
@@ -37,7 +37,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         engine = create_db_engine(cfg.resolved_database_url)
         init_db(engine)
         session_factory = create_session_factory(engine)
-        job_queue = SQLiteJobQueue(
+        job_queue = create_job_queue(
             engine=engine,
             lease_duration_seconds=cfg.lease_duration_seconds,
             max_attempts=cfg.job_max_attempts,

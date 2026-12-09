@@ -17,7 +17,7 @@ from app.core.config import Settings
 from app.db.models import ApiKey
 from app.models.manager import ModelManager
 from app.pipeline.media import get_ffmpeg_version
-from app.queue.sqlite_queue import SQLiteJobQueue
+from app.queue.base import JobQueue
 from app.services.storage import StorageService
 
 router = APIRouter(tags=["system"])
@@ -34,7 +34,7 @@ def system_status(
     settings: Settings = Depends(get_app_settings),
     model_manager: ModelManager = Depends(get_model_manager),
     storage: StorageService = Depends(get_storage),
-    queue: SQLiteJobQueue = Depends(get_job_queue),
+    queue: JobQueue = Depends(get_job_queue),
 ) -> dict[str, Any]:
     return {
         "device": settings.device,

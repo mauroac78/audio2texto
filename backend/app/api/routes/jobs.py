@@ -24,7 +24,7 @@ from app.db.models import ApiKey
 from app.models.manager import ModelManager
 from app.pipeline.exporters import export_result
 from app.pipeline.result_store import read_result_json
-from app.queue.sqlite_queue import SQLiteJobQueue
+from app.queue.base import JobQueue
 from app.services.jobs import (
     cancel_job,
     create_direct_upload_job,
@@ -124,7 +124,7 @@ def get_job_detail(
     owner: ApiKey = Depends(require_api_key),
     session: Session = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
-    queue: SQLiteJobQueue = Depends(get_job_queue),
+    queue: JobQueue = Depends(get_job_queue),
 ) -> JobDetail:
     job = get_job_or_404(session, job_id, owner, settings)
     return job_to_detail(job, queue, session=session)

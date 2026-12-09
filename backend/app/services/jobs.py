@@ -18,7 +18,7 @@ from app.core.config import ALLOWED_EXTENSIONS, Settings
 from app.core.errors import AppError
 from app.db.models import ACTIVE_JOB_STATUSES, ApiKey, IdempotencyKey, Job, TERMINAL_JOB_STATUSES
 from app.models.manager import ModelManager
-from app.queue.sqlite_queue import SQLiteJobQueue
+from app.queue.base import JobQueue
 from app.services.dedup import (
     build_job_reuse_info,
     find_active_duplicate,
@@ -125,7 +125,7 @@ def job_to_summary(job: Job, duplicate_of_active: bool = False) -> JobSummary:
     )
 
 
-def job_to_detail(job: Job, queue: SQLiteJobQueue, session: Session | None = None) -> JobDetail:
+def job_to_detail(job: Job, queue: JobQueue, session: Session | None = None) -> JobDetail:
     error_info = None
     if job.error_code:
         error_info = JobErrorInfo(code=job.error_code, message=job.error_message or "")
