@@ -163,3 +163,32 @@ export function computeContainerScrollTarget(
   }
   return Math.round(desired);
 }
+
+export function splitWords(text: string): string[] {
+  return text.split(/\s+/).filter((w) => w.length > 0);
+}
+
+/**
+ * Estimates which word of an untimed text (e.g. a translation) is being "spoken",
+ * spreading the segment's time span across words proportionally to their length.
+ * Returns -1 before the segment, words.length once it is over.
+ */
+export function estimateInterpolatedWordIndex(
+  words: string[],
+  segStart: number,
+  segEnd: number,
+  currentTime: number
+): number {
+  if (words.length === 0 || currentTime < segStart) return -1;
+  const span = segEnd - segStart;
+  if (span <= 0 || currentTime >= segEnd) return words.length;
+  const weights = words.map((w) => w.length + 1);
+  const total = weights.reduce((a, b) => a + b, 0);
+  const target = ((currentTime - segStart) / span) * total;
+  let acc = 0;
+  for (let i = 0; i < weights.length; i += 1) {
+    acc += weights[i];
+    if (target < acc) return i;
+  }
+  return words.length - 1;
+}

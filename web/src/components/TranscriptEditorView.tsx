@@ -11,8 +11,10 @@ import {
 import {
   ActiveKaraokePosition,
   computeContainerScrollTarget,
+  estimateInterpolatedWordIndex,
   findActiveKaraokePosition,
   getWordKaraokeState,
+  splitWords,
 } from "../lib/karaoke";
 import { resolveSpeakerDisplayName } from "../lib/metrics";
 import { getSpeakerPalette } from "../lib/speakerColors";
@@ -69,6 +71,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
 
   const docScrollRef = useRef<HTMLDivElement | null>(null);
   const segScrollRef = useRef<HTMLDivElement | null>(null);
+  const transScrollRef = useRef<HTMLDivElement | null>(null);
   const activeWordRef = useRef<HTMLSpanElement | null>(null);
   const activeSegCardRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollRef = useRef<{ target: number; expiresAt: number } | null>(null);
@@ -226,8 +229,8 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       container.scrollTo({ top: target, behavior: "smooth" });
     };
 
-    if (tab === "document" && activePos.segmentIndex >= 0) {
-      const c = docScrollRef.current;
+    if ((tab === "document" || tab === "translation") && activePos.segmentIndex >= 0) {
+      const c = tab === "document" ? docScrollRef.current : transScrollRef.current;
       const el = activeWordRef.current;
       if (c && el) scrollTo(c, el);
     } else if (tab === "segments" && activePosFiltered.segmentIndex >= 0) {
@@ -308,6 +311,29 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           >
             {w.word.trim()}
           </span>
+        </React.Fragment>
+      );
+    });
+  };
+
+  // Untimed translated text: paint words by proportional interpolation within the active segment
+  const renderTranslatedWords = (seg: SegmentItem, isActiveSeg: boolean) => {
+    const palette = getSpeakerPalette(seg.speaker);
+    const words = splitWords(seg.translated_text || "");
+    const est = isActiveSeg
+      ? estimateInterpolatedWordIndex(words, seg.start, seg.end, currentTime)
+      : -1;
+    return words.map((w, wIdx) => {
+      let cls = "";
+      if (isActiveSeg) {
+        if (wIdx === est) cls = palette.activeWordClass;
+        else if (wIdx < est) cls = palette.spokenWordClass;
+      }
+      if (!cls && matchesQuery(w, q)) cls = SEARCH_MARK;
+      return (
+        <React.Fragment key={`${seg.id}-t-${wIdx}`}>
+          {wIdx > 0 ? " " : ""}
+          <span className={`transition-colors ${cls}`}>{w}</span>
         </React.Fragment>
       );
     });
@@ -667,12 +693,73 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             </div>
           )}
 
-          {/* Translation view */}
+          {/* Translation view: original and translation side by side, row per segment */}
           {result && tab === "translation" && (
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              <article className="mx-auto max-w-4xl whitespace-pre-wrap px-6 py-6 text-[15px] leading-7 text-slate-800 dark:text-slate-200">
-                {result.translated_full_text || "Sin traducción disponible."}
-              </article>
+            <div ref={transScrollRef} className="min-h-0 flex-1 overflow-y-auto">
+              {segments.some((sg) => sg.translated_text) ? (
+                <div className="mx-auto max-w-6xl px-6 pb-6">
+                  <div className="sticky top-0 z-10 grid grid-cols-[104px_1fr_1fr] gap-4 border-b border-slate-200 bg-slate-50/95 py-3 text-[11px] font-semibold uppercase tracking-wide text-slate-500 backdrop-blur dark:border-slate-800 dark:bg-slate-950/95 dark:text-slate-400">
+                    <span />
+                    <span>
+                      Original
+                      {detail.detected_language ? ` · ${detail.detected_language}` : ""}
+                    </span>
+                    <span>
+                      Traducción
+                      {result.translated_to ? ` · ${result.translated_to}` : ""}
+                    </span>
+                  </div>
+                  {segments.map((seg, segIdx) => {
+                    const isActiveSeg = activePos.segmentIndex === segIdx;
+                    const palette = getSpeakerPalette(seg.speaker);
+                    const label = seg.speaker ? resolveSpeakerDisplayName(seg.speaker, result) : null;
+                    const prevSpeaker = segIdx > 0 ? segments[segIdx - 1].speaker : undefined;
+                    return (
+                      <div
+                        key={seg.id}
+                        onClick={() => seekTo(seg.start, true)}
+                        className={`grid grid-cols-[104px_1fr_1fr] gap-4 rounded-lg px-2 py-2 -mx-2 transition-colors ${
+                          isActiveSeg
+                            ? "bg-white shadow-sm ring-1 ring-indigo-200 dark:bg-slate-900 dark:ring-indigo-500/30"
+                            : ""
+                        } ${playbackUrl ? "cursor-pointer hover:bg-white dark:hover:bg-slate-900" : ""}`}
+                      >
+                        <div className="flex flex-col gap-0.5 pt-0.5">
+                          <span className="font-mono text-[11px] text-slate-400">{formatTs(seg.start)}</span>
+                          {label && seg.speaker && seg.speaker !== prevSpeaker && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                requestRename(seg.speaker as string);
+                              }}
+                              title={`${label} — renombrar hablante`}
+                              className={`flex min-w-0 items-center gap-1 text-left text-[11px] font-semibold hover:underline ${palette.textClass}`}
+                            >
+                              <span className={`h-2 w-2 shrink-0 rounded-full ${palette.dotClass}`} />
+                              <span className="truncate">{label}</span>
+                            </button>
+                          )}
+                        </div>
+                        <p className="text-[15px] leading-7 text-slate-800 dark:text-slate-200">
+                          {renderWords(seg, segIdx, activePos, isActiveSeg)}
+                        </p>
+                        <p className="border-l border-slate-200 pl-4 text-[15px] leading-7 text-slate-700 dark:border-slate-800 dark:text-slate-300">
+                          {seg.translated_text ? (
+                            renderTranslatedWords(seg, isActiveSeg)
+                          ) : (
+                            <span className="text-slate-400 dark:text-slate-600">—</span>
+                          )}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <article className="mx-auto max-w-4xl whitespace-pre-wrap px-6 py-6 text-[15px] leading-7 text-slate-800 dark:text-slate-200">
+                  {result.translated_full_text || "Sin traducción disponible."}
+                </article>
+              )}
             </div>
           )}
         </main>
