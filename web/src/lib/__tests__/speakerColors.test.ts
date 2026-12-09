@@ -1,0 +1,19 @@
+import { describe, expect, it } from "vitest";
+import { getSpeakerPalette } from "../speakerColors";
+
+describe("getSpeakerPalette", () => {
+  it("assigns distinct deterministic palettes to SPEAKER_00, SPEAKER_01, SPEAKER_02", () => {
+    const p0 = getSpeakerPalette("SPEAKER_00");
+    const p1 = getSpeakerPalette("SPEAKER_01");
+    const p2 = getSpeakerPalette("SPEAKER_02");
+    expect(p0.borderHex).not.toBe(p1.borderHex);
+    expect(p1.borderHex).not.toBe(p2.borderHex);
+    expect(getSpeakerPalette("SPEAKER_00").key).toBe(p0.key);
+  });
+
+  it("returns neutral indigo palette when speakerId is null", () => {
+    const neutral = getSpeakerPalette(null);
+    expect(neutral.key).toBe("indigo");
+    expect(neutral.activeWordClass).toContain("bg-indigo-");
+  });
+});

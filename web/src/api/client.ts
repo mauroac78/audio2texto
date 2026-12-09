@@ -49,6 +49,12 @@ export interface JobSummary {
   created_at: string;
   updated_at: string;
   duplicate_of_active?: boolean;
+  duration_seconds?: number | null;
+  has_playback?: boolean;
+  word_count?: number | null;
+  speaker_count?: number | null;
+  rtf?: number | null;
+  processing_seconds?: number | null;
 }
 
 export interface JobDetail extends JobSummary {
@@ -194,6 +200,13 @@ export interface UploadStatusResponse {
   job_id: string | null;
 }
 
+export interface AudioPeaksPayload {
+  version: number;
+  peaks_per_second: number;
+  duration_seconds: number;
+  peaks: number[];
+}
+
 export class Audio2TextClient {
   constructor(
     private readonly apiKey: string,
@@ -260,6 +273,10 @@ export class Audio2TextClient {
 
   getJobResult(jobId: string, includeWords = false): Promise<JobResult> {
     return this.request(`/jobs/${jobId}/result?include_words=${includeWords ? "true" : "false"}`);
+  }
+
+  getJobPeaks(jobId: string): Promise<AudioPeaksPayload> {
+    return this.request(`/jobs/${jobId}/peaks`);
   }
 
   updateSpeakerNames(
