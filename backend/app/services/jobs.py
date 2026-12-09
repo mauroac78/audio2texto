@@ -56,7 +56,24 @@ def validate_job_options(
     options: JobOptions,
     model_manager: ModelManager,
 ) -> dict[str, Any]:
-    model_manager.ensure_whisper_model_allowed(options.model_size)
+    asr_entry = model_manager.ensure_whisper_model_allowed(options.model_size)
+    settings = model_manager.settings
+    if (
+        settings.asr_backend == "faster-whisper"
+        and settings.hf_hub_offline
+        and not model_manager.is_cached(asr_entry)
+    ):
+        selected = options.model_size or settings.default_whisper_model
+        raise AppError(
+            code="MODEL_NOT_INSTALLED",
+            message=(
+                f"El modelo Whisper '{selected}' no está descargado en este equipo y el servidor "
+                "funciona sin conexión. Elegí un modelo marcado como descargado o instalalo con "
+                f"'python scripts/download_models.py'."
+            ),
+            status_code=400,
+            details={"model": selected},
+        )
     capabilities = model_manager.get_capabilities()
     if options.enable_diarization and not capabilities["diarization"]:
         raise AppError(

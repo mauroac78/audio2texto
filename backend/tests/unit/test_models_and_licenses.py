@@ -68,3 +68,31 @@ def test_allowed_models_restriction_and_cli_licenses_report(tmp_path, capsys, mo
     assert "whisper-small" in report
     assert "MIT" in report
     get_settings.cache_clear()
+
+
+def test_offline_job_with_uncached_whisper_model_is_rejected_upfront(tmp_path):
+    """A model that is allowed but not downloaded must fail at submit time, not deep in the worker."""
+    from app.api.schemas import JobOptions
+    from app.services.jobs import validate_job_options
+
+    settings = Settings(data_dir=tmp_path, asr_backend="faster-whisper", hf_hub_offline=True)
+    manager = ModelManager(settings)
+    cached_dir = manager.cache_path_for(manager.registry.by_alias("asr", "small"))
+    cached_dir.mkdir(parents=True, exist_ok=True)
+    (cached_dir / "model.bin").write_bytes(b"x")
+
+    validate_job_options(JobOptions(model_size="small"), manager)  # cached: accepted
+
+    with pytest.raises(AppError) as exc_info:
+        validate_job_options(JobOptions(model_size="base"), manager)
+    assert exc_info.value.code == "MODEL_NOT_INSTALLED"
+    assert exc_info.value.status_code == 400
+    assert "base" in exc_info.value.message
+
+
+def test_uncached_model_is_accepted_when_downloads_are_enabled(tmp_path):
+    from app.api.schemas import JobOptions
+    from app.services.jobs import validate_job_options
+
+    settings = Settings(data_dir=tmp_path, asr_backend="faster-whisper", hf_hub_offline=False)
+    validate_job_options(JobOptions(model_size="base"), ModelManager(settings))

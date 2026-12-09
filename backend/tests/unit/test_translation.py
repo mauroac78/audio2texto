@@ -118,6 +118,7 @@ def test_discover_argos_pairs_and_pivot_without_importing_argos(tmp_path):
 def test_commercial_policy_and_forced_language_option_validation(tmp_path):
     settings = Settings(
         data_dir=tmp_path,
+        asr_backend="fake",
         translator_backend="fake",
         allow_noncommercial_models=False,
     )

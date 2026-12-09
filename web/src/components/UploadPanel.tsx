@@ -115,6 +115,17 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
     : "";
   const allowedModels = systemStatus?.allowed_models || ["small"];
   const cachedModels = new Set(capabilities?.asr_models_cached || []);
+  // Offline server: a model that is not downloaded would fail inside the worker, so it can't be picked
+  const isModelUnavailable = (m: string) =>
+    Boolean(capabilities?.offline_mode) && cachedModels.size > 0 && !cachedModels.has(m);
+  const firstCachedModel = allowedModels.find((m) => cachedModels.has(m));
+
+  useEffect(() => {
+    if (modelSize && isModelUnavailable(modelSize) && firstCachedModel) {
+      setModelSize(firstCachedModel);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modelSize, firstCachedModel, capabilities?.offline_mode]);
 
   const buildOptions = (): JobOptionsPayload => {
     const hotwords = hotwordsRaw
@@ -404,8 +415,9 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
             className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
           >
             {allowedModels.map((m) => (
-              <option key={m} value={m}>
-                {m} {cachedModels.has(m) ? "(en caché)" : ""}
+              <option key={m} value={m} disabled={isModelUnavailable(m)}>
+                {m}{" "}
+                {cachedModels.has(m) ? "(descargado)" : isModelUnavailable(m) ? "(no descargado)" : ""}
               </option>
             ))}
           </select>

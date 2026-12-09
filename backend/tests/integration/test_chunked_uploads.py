@@ -178,6 +178,7 @@ def test_chunked_upload_client_sha256_mismatch_concurrent_busy_abort_and_expiry(
     total_size = len(wav_bytes)
     settings = Settings(
         data_dir=tmp_path / "data2",
+        asr_backend="fake",
         bootstrap_api_key="a2t_chunk_edge_1234567890123456789012345",
         embedded_worker=False,
         upload_chunk_size_bytes=8192,
