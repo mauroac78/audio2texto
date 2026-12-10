@@ -89,3 +89,12 @@ def test_init_db_adds_is_favorite_to_legacy_sqlite_jobs_table(tmp_path):
     cols = {c["name"]: c for c in inspect(engine).get_columns("jobs")}
     assert "is_favorite" in cols
     assert cols["is_favorite"]["nullable"] is False
+
+
+def test_jobs_is_favorite_default_compiles_for_postgresql():
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.schema import CreateTable
+
+    ddl = str(CreateTable(Job.__table__).compile(dialect=postgresql.dialect()))
+    line = next(l for l in ddl.splitlines() if "is_favorite" in l)
+    assert "DEFAULT false" in line

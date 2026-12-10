@@ -4,6 +4,7 @@ import { FavoriteButton } from "./FavoriteButton";
 import { ApiClientError, Audio2TextClient, JobSummary } from "../api/client";
 import { IconAudioFile, IconPlus, IconRefresh, IconSearch, IconVideoFile } from "./icons";
 import { resolveMediaKind } from "../lib/mediaKind";
+import { PendingFavorites, settlePendingFavorite, withPendingFavorite } from "../lib/favorites";
 import { elapsedInfo, formatElapsed, stageLabel, useNow } from "../lib/progress";
 
 interface JobsDashboardViewProps {
@@ -87,6 +88,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
   const [actionError, setActionError] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<JobSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const pendingFavoritesRef = useRef<PendingFavorites>(new Map());
   const onCountsChangeRef = useRef(onCountsChange);
   onCountsChangeRef.current = onCountsChange;
 
@@ -101,10 +103,13 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
         q,
         favorite: filter === "favorites",
       });
-      const items =
-        filter === "active" ? resp.items.filter((j) => ACTIVE_STATUSES.has(j.status)) : resp.items;
+      const pending = pendingFavoritesRef.current;
+      const items = resp.items
+        .map((j) => withPendingFavorite(j, pending))
+        .filter((j) => (filter === "active" ? ACTIVE_STATUSES.has(j.status) : true))
+        .filter((j) => (filter === "favorites" ? j.is_favorite : true));
       setJobs(items);
-      setTotal(filter === "active" ? items.length : resp.total);
+      setTotal(filter === "active" ? items.length : resp.total - (resp.items.length - items.length));
       setLoaded(true);
 
       if (filter === "all" && !q) {
@@ -160,21 +165,29 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
   };
 
   const toggleFavorite = async (job: JobSummary) => {
-    const next = !job.is_favorite;
-    const dropFromView = filter === "favorites" && !next;
-    const snapshot = { jobs, total };
+    const pending = pendingFavoritesRef.current;
+    const next = !(pending.get(job.id) ?? job.is_favorite);
+    const applyLocal = (value: boolean) => {
+      if (filter === "favorites" && !value) {
+        setJobs((prev) => prev.filter((j) => j.id !== job.id));
+        setTotal((t) => Math.max(0, t - 1));
+      } else {
+        setJobs((prev) => prev.map((j) => (j.id === job.id ? { ...j, is_favorite: value } : j)));
+      }
+    };
+    pending.set(job.id, next);
     setActionError(null);
-    if (dropFromView) {
-      setJobs((prev) => prev.filter((j) => j.id !== job.id));
-      setTotal((t) => Math.max(0, t - 1));
-    } else {
-      setJobs((prev) => prev.map((j) => (j.id === job.id ? { ...j, is_favorite: next } : j)));
-    }
+    applyLocal(next);
     try {
       await client.setFavorite(job.id, next);
+      settlePendingFavorite(pending, job.id, next);
     } catch (err) {
-      setJobs(snapshot.jobs);
-      setTotal(snapshot.total);
+      settlePendingFavorite(pending, job.id, next);
+      if (!pending.has(job.id)) {
+        // Revert only this job; a row dropped from the Favoritas view comes back on refetch
+        if (filter === "favorites" && !next) void fetchJobs();
+        else applyLocal(!next);
+      }
       setActionError(
         err instanceof ApiClientError ? `${err.code}: ${err.message}` : "No se pudo actualizar el favorito."
       );

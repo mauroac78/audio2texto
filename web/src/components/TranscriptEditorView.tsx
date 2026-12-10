@@ -24,6 +24,7 @@ import { resolveSpeakerDisplayName } from "../lib/metrics";
 import { getSpeakerPalette } from "../lib/speakerColors";
 import { ThemeMode } from "../lib/theme";
 import { ExportMenu } from "./ExportMenu";
+import { PendingFavorites, settlePendingFavorite, withPendingFavorite } from "../lib/favorites";
 import { FavoriteButton } from "./FavoriteButton";
 import { IconBulb, IconChart, IconChevronLeft, IconSearch, IconUsers } from "./icons";
 import { KeyIdeasPanel } from "./KeyIdeasPanel";
@@ -99,6 +100,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   );
   useEffect(() => () => frameCache.dispose(), [frameCache]);
 
+  const pendingFavoritesRef = useRef<PendingFavorites>(new Map());
   const docScrollRef = useRef<HTMLDivElement | null>(null);
   const segScrollRef = useRef<HTMLDivElement | null>(null);
   const activeWordRef = useRef<HTMLSpanElement | null>(null);
@@ -125,7 +127,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       try {
         const d = await client.getJob(jobId);
         if (cancelled) return;
-        setDetail(d);
+        setDetail(withPendingFavorite(d, pendingFavoritesRef.current));
         if (d.status === "completed") {
           const res = await client.getJobResult(jobId, true);
           if (!cancelled) setResult(res);
@@ -519,13 +521,17 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
 
   const toggleFavorite = async () => {
     if (!detail) return;
-    const next = !detail.is_favorite;
+    const pending = pendingFavoritesRef.current;
+    const next = !(pending.get(detail.id) ?? detail.is_favorite);
+    pending.set(detail.id, next);
     setDetail((prev) => (prev ? { ...prev, is_favorite: next } : prev));
     try {
       await client.setFavorite(detail.id, next);
+      settlePendingFavorite(pending, detail.id, next);
     } catch {
+      settlePendingFavorite(pending, detail.id, next);
       // Revert only: `error` replaces the whole editor, too heavy for a failed star toggle
-      setDetail((prev) => (prev ? { ...prev, is_favorite: !next } : prev));
+      if (!pending.has(detail.id)) setDetail((prev) => (prev ? { ...prev, is_favorite: !next } : prev));
     }
   };
 
