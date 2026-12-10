@@ -63,7 +63,7 @@ if not defined COMPUTE_TYPE set "COMPUTE_TYPE=int8"
 if not defined HF_HUB_OFFLINE set "HF_HUB_OFFLINE=1"
 if not defined EMBEDDED_WORKER set "EMBEDDED_WORKER=true"
 if not defined KEEP_PLAYBACK_AUDIO set "KEEP_PLAYBACK_AUDIO=true"
-if not defined ALLOWED_MODELS set "ALLOWED_MODELS=tiny,base,small"
+rem ALLOWED_MODELS se toma de backend\.env: definirla aqui como variable de entorno pisaria ese valor
 if not defined HOST set "HOST=127.0.0.1"
 if not defined PORT set "PORT=8000"
 
