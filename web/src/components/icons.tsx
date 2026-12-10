@@ -171,3 +171,17 @@ export const IconBulb: React.FC<IconProps> = ({ className }) => (
     <path d="M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1.1 2V16h5v-.2c.1-.8.5-1.5 1.1-2A6 6 0 0 0 12 3z" />
   </svg>
 );
+
+export const IconSparkles: React.FC<IconProps> = ({ className }) => (
+  <svg {...base(className)}>
+    <path d="M12 4l1.6 4.4L18 10l-4.4 1.6L12 16l-1.6-4.4L6 10l4.4-1.6z" />
+    <path d="M19 3v4M17 5h4M5 17v3M3.5 18.5h3" />
+  </svg>
+);
+
+export const IconSpeaker: React.FC<IconProps> = ({ className }) => (
+  <svg {...base(className)}>
+    <path d="M11 5L6 9H3v6h3l5 4z" />
+    <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />
+  </svg>
+);

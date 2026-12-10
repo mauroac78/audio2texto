@@ -65,6 +65,17 @@ describe("KeyIdeasPanel", () => {
     expect(host.textContent).toContain("No hay suficiente texto para extraer ideas clave.");
   });
 
+  it("shows the upcoming AI summary and audio summary cards, even without ideas", () => {
+    render(makeResult([seg(1, 0, "Sí.", "SPEAKER_00")]));
+    expect(host.textContent).toContain("Resumen con IA");
+    expect(host.textContent).toContain(
+      "Próximamente: resúmenes ejecutivos, minutas y capítulos generados en este equipo."
+    );
+    expect(host.textContent).toContain("Audio-resumen");
+    expect(host.textContent).toContain("Próximamente: escuchá un resumen hablado de la grabación.");
+    expect(host.querySelectorAll("button[data-key-idea]")).toHaveLength(0);
+  });
+
   it("disables cards when there is no playback audio", () => {
     const onSelect = render(makeResult([seg(1, 0, "Buenos días a todos comenzamos la revisión", null)]), vi.fn(), false);
     const card = host.querySelector<HTMLButtonElement>("button[data-key-idea]")!;

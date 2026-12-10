@@ -14,8 +14,9 @@ Sumar tres funciones tomadas de capturas de referencia **sin rediseñar la inter
 ## Objetivos / No-objetivos
 
 - Objetivos: las tres funciones, funcionando sin conexión, con trabajos ya existentes incluidos.
-- No-objetivos: tarjetas "Resumen con IA" / "Audio-resumen" (no se muestran funciones inexistentes);
-  renombrar secciones o adoptar el estilo de las capturas.
+- No-objetivos: renombrar secciones o adoptar el estilo de las capturas.
+- Agregado luego a pedido del usuario: tarjetas informativas "Resumen con IA" y "Audio-resumen"
+  (solo texto "Próximamente", no interactivas) debajo de las ideas clave.
 - Anti-objetivos: perder trabajos existentes al cambiar la base de datos; descargar modelos nuevos.
 
 ## Enfoques considerados (Ideas clave)

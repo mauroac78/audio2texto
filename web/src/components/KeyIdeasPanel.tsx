@@ -3,7 +3,7 @@ import type { JobResult } from "../api/client";
 import { extractKeyIdeas } from "../lib/keyIdeas";
 import { resolveSpeakerDisplayName } from "../lib/metrics";
 import { getSpeakerPalette } from "../lib/speakerColors";
-import { IconBulb } from "./icons";
+import { IconBulb, IconSparkles, IconSpeaker } from "./icons";
 import { formatTs } from "./SpeakerDrawer";
 
 interface KeyIdeasPanelProps {
@@ -15,6 +15,19 @@ interface KeyIdeasPanelProps {
 }
 
 const NO_SPEAKER_BORDER = "#6366F1";
+
+const UPCOMING: Array<{ title: string; text: string; icon: React.ReactNode }> = [
+  {
+    title: "Resumen con IA",
+    text: "Próximamente: resúmenes ejecutivos, minutas y capítulos generados en este equipo.",
+    icon: <IconSparkles className="h-4 w-4 text-violet-500" />,
+  },
+  {
+    title: "Audio-resumen",
+    text: "Próximamente: escuchá un resumen hablado de la grabación.",
+    icon: <IconSpeaker className="h-4 w-4 text-cyan-500" />,
+  },
+];
 
 export const KeyIdeasPanel: React.FC<KeyIdeasPanelProps> = ({ result, canPlay, activeTime, onSelect }) => {
   const ideas = useMemo(() => extractKeyIdeas(result.segments), [result.segments]);
@@ -73,6 +86,22 @@ export const KeyIdeasPanel: React.FC<KeyIdeasPanelProps> = ({ result, canPlay, a
             })}
           </ul>
         )}
+
+        <div className="grid gap-3 pt-3 sm:grid-cols-2">
+          {UPCOMING.map((card) => (
+            <div
+              key={card.title}
+              aria-disabled="true"
+              className="rounded-xl border border-slate-200/90 bg-white/60 px-4 py-3.5 dark:border-slate-800 dark:bg-slate-900/50"
+            >
+              <p className="flex items-center gap-2 text-sm font-semibold text-slate-800 dark:text-slate-100">
+                {card.icon}
+                {card.title}
+              </p>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-400 dark:text-slate-500">{card.text}</p>
+            </div>
+          ))}
+        </div>
       </section>
     </div>
   );
