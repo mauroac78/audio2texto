@@ -34,12 +34,12 @@ interface SidebarProps {
 }
 
 const navBase =
-  "group relative flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition";
+  "group relative flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-slate-900";
 const navActive = "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-200";
 const navIdle =
   "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-100";
 const utilBtn =
-  "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-100";
+  "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-slate-900";
 
 export const Sidebar: React.FC<SidebarProps> = ({
   activeView,
@@ -119,12 +119,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
             collapsed ? "justify-center px-0" : ""
           } disabled:cursor-not-allowed disabled:opacity-40`}
         >
-          <IconEditor />
+          {/* Collapsed: the bars replace the icon instead of overlapping it */}
+          {!(collapsed && isPlaying) && <IconEditor />}
           {!collapsed && <span>Editor</span>}
           {isPlaying && (
             <span
               aria-label="Reproduciendo"
-              className={`flex h-3 items-end gap-[2px] ${collapsed ? "absolute right-2 top-1.5" : "ml-auto"}`}
+              className={`flex items-end gap-[3px] ${collapsed ? "h-5 w-5 justify-center pb-0.5" : "ml-auto h-3"}`}
             >
               {[0, 150, 300].map((delay) => (
                 <span
