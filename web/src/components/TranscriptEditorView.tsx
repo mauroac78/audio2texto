@@ -24,6 +24,7 @@ import { resolveSpeakerDisplayName } from "../lib/metrics";
 import { getSpeakerPalette } from "../lib/speakerColors";
 import { ThemeMode } from "../lib/theme";
 import { ExportMenu } from "./ExportMenu";
+import { FavoriteButton } from "./FavoriteButton";
 import { IconChart, IconChevronLeft, IconSearch, IconUsers } from "./icons";
 import { MultiTrackTimeline, SeekRequest } from "./MultiTrackTimeline";
 import { formatTs, SpeakerDrawer } from "./SpeakerDrawer";
@@ -513,6 +514,18 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     </>
   ) : null;
 
+  const toggleFavorite = async () => {
+    if (!detail) return;
+    const next = !detail.is_favorite;
+    setDetail((prev) => (prev ? { ...prev, is_favorite: next } : prev));
+    try {
+      await client.setFavorite(detail.id, next);
+    } catch {
+      // Revert only: `error` replaces the whole editor, too heavy for a failed star toggle
+      setDetail((prev) => (prev ? { ...prev, is_favorite: !next } : prev));
+    }
+  };
+
   const topBtn =
     "flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition";
 
@@ -529,6 +542,11 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
         >
           <IconChevronLeft />
         </button>
+        <FavoriteButton
+          isFavorite={detail.is_favorite}
+          onToggle={() => void toggleFavorite()}
+          className="-mx-1.5"
+        />
         <div className="min-w-0 flex-1 lg:flex-none lg:max-w-[28%]">
           <p
             title={detail.original_filename}

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { FavoriteButton } from "./FavoriteButton";
 import { ApiClientError, Audio2TextClient, JobSummary } from "../api/client";
 import { IconAudioFile, IconPlus, IconRefresh, IconSearch, IconVideoFile } from "./icons";
 import { resolveMediaKind } from "../lib/mediaKind";
@@ -15,12 +16,13 @@ interface JobsDashboardViewProps {
   refreshSignal: number;
 }
 
-type StatusFilter = "all" | "active" | "completed" | "failed" | "cancelled";
+type StatusFilter = "all" | "favorites" | "active" | "completed" | "failed" | "cancelled";
 
 const ACTIVE_STATUSES = new Set<JobSummary["status"]>(["queued", "running", "cancelling"]);
 
 const FILTERS: Array<{ key: StatusFilter; label: string }> = [
   { key: "all", label: "Todos" },
+  { key: "favorites", label: "Favoritas ★" },
   { key: "active", label: "En curso" },
   { key: "completed", label: "Completados" },
   { key: "failed", label: "Fallidos" },
@@ -93,7 +95,12 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
       const q = search.trim() || undefined;
       const serverStatus =
         filter === "completed" || filter === "failed" || filter === "cancelled" ? filter : undefined;
-      const resp = await client.listJobs({ limit: 100, status: serverStatus, q });
+      const resp = await client.listJobs({
+        limit: 100,
+        status: serverStatus,
+        q,
+        favorite: filter === "favorites",
+      });
       const items =
         filter === "active" ? resp.items.filter((j) => ACTIVE_STATUSES.has(j.status)) : resp.items;
       setJobs(items);
@@ -148,6 +155,28 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
     } catch (err) {
       setActionError(
         err instanceof ApiClientError ? `${err.code}: ${err.message}` : "No se pudo completar la acción."
+      );
+    }
+  };
+
+  const toggleFavorite = async (job: JobSummary) => {
+    const next = !job.is_favorite;
+    const dropFromView = filter === "favorites" && !next;
+    const snapshot = { jobs, total };
+    setActionError(null);
+    if (dropFromView) {
+      setJobs((prev) => prev.filter((j) => j.id !== job.id));
+      setTotal((t) => Math.max(0, t - 1));
+    } else {
+      setJobs((prev) => prev.map((j) => (j.id === job.id ? { ...j, is_favorite: next } : j)));
+    }
+    try {
+      await client.setFavorite(job.id, next);
+    } catch (err) {
+      setJobs(snapshot.jobs);
+      setTotal(snapshot.total);
+      setActionError(
+        err instanceof ApiClientError ? `${err.code}: ${err.message}` : "No se pudo actualizar el favorito."
       );
     }
   };
@@ -314,6 +343,11 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                 <div className="grid grid-cols-1 gap-3 lg:grid-cols-12 lg:items-center lg:gap-4">
                   {/* Archivo */}
                   <div className="flex min-w-0 items-center gap-3 lg:col-span-3">
+                    <FavoriteButton
+                      isFavorite={job.is_favorite}
+                      onToggle={() => void toggleFavorite(job)}
+                      className="-ml-1 -mr-1.5"
+                    />
                     {resolveMediaKind(job.media_type, job.original_filename) === "video" ? (
                       <span
                         title="Video"

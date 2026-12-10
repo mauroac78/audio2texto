@@ -53,6 +53,7 @@ export interface JobSummary {
   started_at?: string | null;
   completed_at?: string | null;
   duplicate_of_active?: boolean;
+  is_favorite: boolean;
   duration_seconds?: number | null;
   has_playback?: boolean;
   word_count?: number | null;
@@ -281,7 +282,9 @@ export class Audio2TextClient {
     return this.request("/system/status");
   }
 
-  listJobs(params: { limit?: number; offset?: number; status?: string; q?: string } = {}): Promise<{
+  listJobs(
+    params: { limit?: number; offset?: number; status?: string; q?: string; favorite?: boolean } = {}
+  ): Promise<{
     items: JobSummary[];
     total: number;
   }> {
@@ -290,8 +293,17 @@ export class Audio2TextClient {
     if (params.offset !== undefined) qs.set("offset", String(params.offset));
     if (params.status) qs.set("status", params.status);
     if (params.q) qs.set("q", params.q);
+    if (params.favorite) qs.set("favorite", "true");
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return this.request(`/jobs${suffix}`);
+  }
+
+  setFavorite(jobId: string, isFavorite: boolean): Promise<JobSummary> {
+    return this.request(`/jobs/${jobId}/favorite`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ is_favorite: isFavorite }),
+    });
   }
 
   getJob(jobId: string): Promise<JobDetail> {
