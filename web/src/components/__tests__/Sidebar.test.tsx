@@ -1,0 +1,53 @@
+// @vitest-environment jsdom
+import React from "react";
+import { act } from "react";
+import { createRoot, Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Sidebar } from "../Sidebar";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+});
+
+describe("Sidebar playback indicator", () => {
+  it("shows green bars while audio is playing", () => {
+    act(() => {
+      root.render(
+        <Sidebar
+          activeView="editor"
+          onNavigate={vi.fn()}
+          collapsed={false}
+          onToggleCollapse={vi.fn()}
+          hasSelectedJob
+          isPlaying
+          activeJobsCount={0}
+          totalJobsCount={1}
+          theme="light"
+          onToggleTheme={vi.fn()}
+          systemStatus={null}
+          onOpenLicenses={vi.fn()}
+          onLogout={vi.fn()}
+        />
+      );
+    });
+    const indicator = host.querySelector('[aria-label="Reproduciendo"]')!;
+    const bars = indicator.querySelectorAll("span");
+    expect(bars).toHaveLength(3);
+    for (const bar of bars) {
+      expect(bar.className).toContain("bg-emerald-500");
+      expect(bar.className).not.toContain("indigo");
+    }
+  });
+});

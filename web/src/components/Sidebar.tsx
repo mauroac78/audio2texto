@@ -130,7 +130,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {[0, 150, 300].map((delay) => (
                 <span
                   key={delay}
-                  className="w-[3px] animate-pulse rounded-full bg-indigo-500 dark:bg-indigo-300"
+                  className="w-[3px] animate-pulse rounded-full bg-emerald-500 dark:bg-emerald-400"
                   style={{ height: delay === 150 ? "100%" : "60%", animationDelay: `${delay}ms` }}
                 />
               ))}
