@@ -55,7 +55,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, theme = "light", 
 
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-xl dark:border-slate-800 dark:bg-slate-900">
         <div className="mb-6">
-          <BrandLogo />
+          <BrandLogo size="lg" />
           <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">
             Transcripción local privada de audio y video.
           </p>

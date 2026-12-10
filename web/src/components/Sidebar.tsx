@@ -52,12 +52,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   totalJobsCount,
   theme,
   onToggleTheme,
-  systemStatus,
   onOpenLicenses,
   onLogout,
 }) => {
   const badgeCount = activeJobsCount > 0 ? activeJobsCount : totalJobsCount;
-  const subtitle = systemStatus ? `${systemStatus.device} · ${systemStatus.compute_type}` : null;
 
   return (
     <aside
@@ -71,7 +69,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           collapsed ? "flex-col" : "justify-between"
         }`}
       >
-        <BrandLogo compact={collapsed} subtitle={subtitle} />
+        <BrandLogo compact={collapsed} />
         <button
           type="button"
           onClick={onToggleCollapse}

@@ -1,55 +1,32 @@
-import React, { useId } from "react";
+import React from "react";
+import logoDark from "../assets/brand/logo-dark.webp";
+import logoLight from "../assets/brand/logo-light.webp";
+import markDark from "../assets/brand/mark-dark.webp";
+import markLight from "../assets/brand/mark-light.webp";
+
+// Generated from web/pic/logo_claro.png and logo_oscuro.png (trimmed, symbol split from the wordmark)
 
 interface BrandLogoProps {
+  /** Symbol only (collapsed sidebar). */
   compact?: boolean;
-  subtitle?: string | null;
+  size?: "sm" | "lg";
 }
 
-export const BrandMark: React.FC<{ size?: number }> = ({ size = 36 }) => {
-  const gradientId = useId();
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 36 36"
-      role="img"
-      aria-label="Audio2text"
-      className="shrink-0"
-    >
-      <defs>
-        <linearGradient id={gradientId} x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor="#4F46E5" />
-          <stop offset="1" stopColor="#7C3AED" />
-        </linearGradient>
-      </defs>
-      <rect width="36" height="36" rx="9" fill={`url(#${gradientId})`} />
-      {/* Sound wave bars */}
-      <rect x="7" y="14" width="2.6" height="8" rx="1.3" fill="#FFFFFF" />
-      <rect x="11.2" y="10" width="2.6" height="16" rx="1.3" fill="#FFFFFF" />
-      <rect x="15.4" y="13" width="2.6" height="10" rx="1.3" fill="#FFFFFF" opacity="0.9" />
-      {/* Text lines */}
-      <rect x="20.5" y="13.5" width="9" height="2.6" rx="1.3" fill="#FFFFFF" opacity="0.95" />
-      <rect x="20.5" y="19.9" width="6" height="2.6" rx="1.3" fill="#FFFFFF" opacity="0.75" />
-    </svg>
-  );
-};
+const FULL_HEIGHT = { sm: "h-[34px]", lg: "h-14" };
+const MARK_SIZE = { sm: "h-10 w-10", lg: "h-14 w-14" };
 
-export const BrandLogo: React.FC<BrandLogoProps> = ({ compact = false, subtitle = null }) => {
+/**
+ * One image per theme; Tailwind's `dark:` variant shows the right one.
+ * Only the light image carries the alt text so screen readers announce the logo once.
+ */
+export const BrandLogo: React.FC<BrandLogoProps> = ({ compact = false, size = "sm" }) => {
+  const [light, dark, cls, alt] = compact
+    ? [markLight, markDark, MARK_SIZE[size], "Audio2text"]
+    : [logoLight, logoDark, `${FULL_HEIGHT[size]} w-auto max-w-full`, "Audio2text — Transcripción inteligente"];
   return (
-    <div className="flex min-w-0 items-center gap-2.5">
-      <BrandMark />
-      {!compact && (
-        <div className="min-w-0 leading-tight">
-          <p className="truncate text-[15px] font-bold tracking-tight text-slate-900 dark:text-white">
-            Audio2text
-          </p>
-          {subtitle && (
-            <p className="truncate text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              {subtitle}
-            </p>
-          )}
-        </div>
-      )}
-    </div>
+    <span className="flex min-w-0 shrink-0 items-center">
+      <img src={light} alt={alt} className={`${cls} object-contain dark:hidden`} draggable={false} />
+      <img src={dark} alt="" aria-hidden="true" className={`${cls} hidden object-contain dark:block`} draggable={false} />
+    </span>
   );
 };
