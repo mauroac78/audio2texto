@@ -164,3 +164,10 @@ export const IconStar: React.FC<IconProps & { filled?: boolean }> = ({ className
     <path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" />
   </svg>
 );
+
+export const IconBulb: React.FC<IconProps> = ({ className }) => (
+  <svg {...base(className)}>
+    <path d="M9 18h6M10 21h4" />
+    <path d="M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1.1 2V16h5v-.2c.1-.8.5-1.5 1.1-2A6 6 0 0 0 12 3z" />
+  </svg>
+);

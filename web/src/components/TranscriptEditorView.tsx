@@ -25,7 +25,8 @@ import { getSpeakerPalette } from "../lib/speakerColors";
 import { ThemeMode } from "../lib/theme";
 import { ExportMenu } from "./ExportMenu";
 import { FavoriteButton } from "./FavoriteButton";
-import { IconChart, IconChevronLeft, IconSearch, IconUsers } from "./icons";
+import { IconBulb, IconChart, IconChevronLeft, IconSearch, IconUsers } from "./icons";
+import { KeyIdeasPanel } from "./KeyIdeasPanel";
 import { MultiTrackTimeline, SeekRequest } from "./MultiTrackTimeline";
 import { formatTs, SpeakerDrawer } from "./SpeakerDrawer";
 import { ExportFormat } from "./UploadPanel";
@@ -77,6 +78,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   const [segmentMode, setSegmentMode] = useState(false);
   const [langMode, setLangMode] = useState<LangMode>("both");
   const [drawerOpen, setDrawerOpen] = useState(true);
+  const [keyIdeasOpen, setKeyIdeasOpen] = useState(false);
   const [focusedSpeakerId, setFocusedSpeakerId] = useState<string | null>(null);
   const [focusNonce, setFocusNonce] = useState(0);
   const [query, setQuery] = useState("");
@@ -114,6 +116,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     setIsPlaying(false);
     setSeekRequest(null);
     setFocusedSpeakerId(null);
+    setKeyIdeasOpen(false);
     pendingScrollRef.current = null;
 
     let cancelled = false;
@@ -279,8 +282,8 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
 
   useEffect(() => {
     pendingScrollRef.current = null;
-    if (tab === "segments" && filteredSegments.length > 0) virtualizer.measure();
-  }, [tab, filteredSegments.length, virtualizer]);
+    if (tab === "segments" && !keyIdeasOpen && filteredSegments.length > 0) virtualizer.measure();
+  }, [tab, keyIdeasOpen, filteredSegments.length, virtualizer]);
 
   // Safe-zone auto scroll of the active word
   useEffect(() => {
@@ -577,6 +580,22 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           {result && (
             <button
               type="button"
+              onClick={() => setKeyIdeasOpen((v) => !v)}
+              aria-pressed={keyIdeasOpen}
+              title={keyIdeasOpen ? "Volver a la transcripción" : "Fragmentos más representativos"}
+              className={`${topBtn} ${
+                keyIdeasOpen
+                  ? "border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-500/50 dark:bg-indigo-500/15 dark:text-indigo-200"
+                  : "border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              }`}
+            >
+              <IconBulb className="h-3.5 w-3.5" />
+              Ideas clave
+            </button>
+          )}
+          {result && (
+            <button
+              type="button"
               onClick={() => setDrawerOpen((v) => !v)}
               title={speakerCount === 0 ? "Sin diarización en esta corrida" : "Hablantes y búsqueda"}
               className={`${topBtn} ${
@@ -730,7 +749,16 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           )}
 
           {/* Document view: paragraphs per speaker, original / translation / both side by side */}
-          {result && tab === "document" && (
+          {result && keyIdeasOpen && (
+            <KeyIdeasPanel
+              result={result}
+              canPlay={playbackUrl !== null}
+              activeTime={currentTime}
+              onSelect={(t) => seekTo(t, true)}
+            />
+          )}
+
+          {result && !keyIdeasOpen && tab === "document" && (
             <div ref={docScrollRef} className="min-h-0 flex-1 overflow-y-auto">
               <article
                 className={`mx-auto space-y-5 px-6 py-6 ${effLang === "both" ? "max-w-6xl" : "max-w-4xl"}`}
@@ -870,7 +898,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           )}
 
           {/* Segments view */}
-          {result && tab === "segments" && (
+          {result && !keyIdeasOpen && tab === "segments" && (
             <div ref={segScrollRef} className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
               {filteredSegments.length === 0 ? (
                 <p className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">
