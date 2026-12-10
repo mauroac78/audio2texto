@@ -28,6 +28,8 @@ interface MultiTrackTimelineProps {
   onAutoFollowChange: (follow: boolean) => void;
   onTimeUpdate: (time: number) => void;
   onPlayingChange: (playing: boolean) => void;
+  /** Reports the panel's rendered height (null on unmount) so the app shell can align with it */
+  onHeightChange?: (height: number | null) => void;
   seekRequest: SeekRequest | null;
   onRequestRenameSpeaker?: (speakerId: string) => void;
   /** Times of captured video frames, drawn as marks on the ruler */
@@ -89,6 +91,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
   onAutoFollowChange,
   onTimeUpdate,
   onPlayingChange,
+  onHeightChange,
   seekRequest,
   onRequestRenameSpeaker,
   frameMarkerTimes,
@@ -486,8 +489,28 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
   const transportBtn =
     "flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white";
 
+  // Publish the panel height (the sidebar footer matches it so their top borders align)
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const onHeightChangeRef = useRef(onHeightChange);
+  onHeightChangeRef.current = onHeightChange;
+  useEffect(() => {
+    const el = panelRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const report = () => onHeightChangeRef.current?.(Math.round(el.getBoundingClientRect().height));
+    report();
+    const ro = new ResizeObserver(report);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      onHeightChangeRef.current?.(null);
+    };
+  }, []);
+
   return (
-    <div className="shrink-0 border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+    <div
+      ref={panelRef}
+      className="shrink-0 border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
+    >
       <audio
         ref={audioRef}
         src={playbackUrl}
@@ -519,7 +542,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       />
 
       {/* Transport bar */}
-      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 px-4 py-2">
+      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 bg-indigo-50/80 px-4 py-2 dark:bg-indigo-500/10">
         <div>
           <button
             type="button"
