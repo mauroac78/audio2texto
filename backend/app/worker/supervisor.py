@@ -119,6 +119,7 @@ class WorkerSupervisor:
                 "max_media_duration_seconds": self.settings.max_media_duration_seconds,
                 "asr_backend": self.settings.asr_backend,
                 "diarization_backend": self.settings.diarization_backend,
+                "default_diarization_model": self.settings.default_diarization_model,
                 "diarization_cpu_fallback": self.settings.diarization_cpu_fallback,
                 "aligner_backend": self.settings.aligner_backend,
                 "hf_hub_offline": self.settings.hf_hub_offline,

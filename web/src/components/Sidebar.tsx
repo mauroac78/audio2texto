@@ -10,7 +10,7 @@ import {
   IconLogout,
   IconMoon,
   IconPlus,
-  IconShield,
+  IconInfo,
   IconSun,
 } from "./icons";
 
@@ -187,11 +187,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <button
           type="button"
           onClick={onOpenLicenses}
-          title="Licencias y servidor"
+          title="Acerca de y licencias"
           className={`${utilBtn} ${collapsed ? "justify-center px-0" : ""}`}
         >
-          <IconShield />
-          {!collapsed && <span>Licencias y servidor</span>}
+          <IconInfo />
+          {!collapsed && <span>Acerca de</span>}
         </button>
         <button
           type="button"

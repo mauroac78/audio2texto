@@ -355,7 +355,11 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                         {job.compute_type ? `·${job.compute_type}` : ""}
                       </span>
                     )}
-                    {job.enable_diarization && <span className={chip}>hablantes</span>}
+                    {job.enable_diarization && (
+                      <span className={chip}>
+                        {job.diarization_model ? `hablantes · ${job.diarization_model}` : "hablantes"}
+                      </span>
+                    )}
                     {job.translate_to && <span className={chip}>→ {job.translate_to}</span>}
                   </div>
 

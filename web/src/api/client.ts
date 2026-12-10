@@ -21,6 +21,7 @@ export class ApiClientError extends Error {
 export interface JobOptionsPayload {
   language?: string | null;
   enable_diarization?: boolean;
+  diarization_model?: string | null;
   num_speakers?: number | null;
   min_speakers?: number | null;
   max_speakers?: number | null;
@@ -43,6 +44,7 @@ export interface JobSummary {
   detected_language?: string | null;
   requested_language?: string | null;
   enable_diarization?: boolean;
+  diarization_model?: string | null;
   translate_to?: string | null;
   device?: string | null;
   compute_type?: string | null;
@@ -153,6 +155,9 @@ export interface SystemStatus {
     asr_models_allowed: string[];
     asr_models_cached: string[];
     diarization: boolean;
+    diarization_models_available?: string[];
+    diarization_models_cached?: string[];
+    default_diarization_model?: string | null;
     translation_backend: string;
     translation_pairs: Array<{ source: string; target: string; pivot?: boolean }>;
     allow_noncommercial_models: boolean;
@@ -160,10 +165,14 @@ export interface SystemStatus {
   };
   licenses: Array<{
     id: string;
+    alias?: string;
     category: string;
     license: string;
+    license_url?: string | null;
     commercial_use: string;
+    attribution?: string;
     obligations: string;
+    source_url?: string;
   }>;
 }
 

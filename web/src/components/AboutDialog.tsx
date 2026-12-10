@@ -1,0 +1,271 @@
+import { ReactNode, useEffect, useState } from "react";
+import type { SystemStatus } from "../api/client";
+import { APP_NAME, APP_VERSION, CATEGORY_LABEL, commercialUseLabel, THIRD_PARTY_SOFTWARE } from "../lib/legal";
+import { IconX } from "./icons";
+
+type Tab = "about" | "licenses" | "legal" | "server";
+
+const TABS: Array<[Tab, string]> = [
+  ["about", "Acerca de"],
+  ["licenses", "Licencias"],
+  ["legal", "Aviso legal"],
+  ["server", "Servidor"],
+];
+
+interface AboutDialogProps {
+  open: boolean;
+  systemStatus: SystemStatus | null;
+  onClose: () => void;
+}
+
+const linkClass = "text-indigo-600 underline-offset-2 hover:underline dark:text-indigo-400";
+
+function ExtLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" className={linkClass}>
+      {children}
+    </a>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="mt-5 first:mt-0">
+      <h3 className="mb-2 text-sm font-semibold text-slate-900 dark:text-white">{title}</h3>
+      <div className="space-y-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">{children}</div>
+    </section>
+  );
+}
+
+export function AboutDialog({ open, systemStatus, onClose }: AboutDialogProps) {
+  const [tab, setTab] = useState<Tab>("about");
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+  const licenses = systemStatus?.licenses ?? [];
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="about-title"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm dark:bg-slate-950/80"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+      >
+        <div className="flex items-start justify-between gap-4 px-6 pt-6">
+          <div>
+            <h2 id="about-title" className="text-lg font-semibold text-slate-900 dark:text-white">
+              Acerca de {APP_NAME}
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">Versión {APP_VERSION}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Cerrar"
+            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+          >
+            <IconX />
+          </button>
+        </div>
+
+        <div role="tablist" className="mt-4 flex gap-1 border-b border-slate-200 px-6 dark:border-slate-800">
+          {TABS.map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              onClick={() => setTab(id)}
+              className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors ${
+                tab === id
+                  ? "border-indigo-600 text-indigo-700 dark:border-indigo-400 dark:text-indigo-300"
+                  : "border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {/* key remounts the panel so each tab starts scrolled to the top */}
+        <div key={tab} role="tabpanel" className="overflow-y-auto px-6 py-5">
+          {tab === "about" && (
+            <>
+              <Section title="Qué hace">
+                <p>
+                  {APP_NAME} transcribe audio y video, identifica quién habla en cada momento, traduce el texto y
+                  captura imágenes de los videos para ubicar lo que se dice.
+                </p>
+              </Section>
+              <Section title="Privacidad">
+                <p>
+                  Los archivos se procesan localmente en este servidor: el audio, el video, las transcripciones y las
+                  capturas no se envían a servicios externos. La conexión a internet solo se usa para descargar
+                  modelos cuando se instalan.
+                </p>
+              </Section>
+              <Section title="Construido con">
+                <p>
+                  Modelos Whisper de OpenAI (convertidos por SYSTRAN y Mobius Labs), modelos de pyannote para
+                  identificar hablantes, Argos Translate con modelos OPUS-MT para traducir y FFmpeg para procesar
+                  audio y video. El detalle de cada licencia está en la pestaña{" "}
+                  <button type="button" className={linkClass} onClick={() => setTab("licenses")}>
+                    Licencias
+                  </button>
+                  .
+                </p>
+              </Section>
+            </>
+          )}
+
+          {tab === "licenses" && (
+            <>
+              <Section title="Modelos de IA de esta instalación">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Se usan sin modificaciones, tal como los publican sus autores.
+                </p>
+                {licenses.length === 0 && <p>No hay modelos activos.</p>}
+                <ul className="space-y-2">
+                  {licenses.map((lic) => (
+                    <li
+                      key={lic.id}
+                      className="rounded-lg border border-slate-200 px-3 py-2.5 dark:border-slate-800"
+                    >
+                      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                        <p className="font-medium text-slate-900 dark:text-white">
+                          {lic.alias ?? lic.id}{" "}
+                          <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+                            · {CATEGORY_LABEL[lic.category] ?? lic.category}
+                          </span>
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          Uso comercial: {commercialUseLabel(lic.commercial_use)}
+                        </p>
+                      </div>
+                      {lic.attribution && <p className="mt-1 text-xs">Autoría: {lic.attribution}</p>}
+                      <p className="mt-1 text-xs">
+                        Licencia:{" "}
+                        {lic.license_url ? <ExtLink href={lic.license_url}>{lic.license}</ExtLink> : lic.license}
+                        {lic.source_url && (
+                          <>
+                            {" · "}
+                            <ExtLink href={lic.source_url}>Fuente del modelo</ExtLink>
+                          </>
+                        )}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              </Section>
+
+              <Section title="Software de terceros">
+                <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {THIRD_PARTY_SOFTWARE.map((c) => (
+                    <li key={c.name} className="flex flex-wrap justify-between gap-x-4 py-1.5 text-xs">
+                      <span>
+                        <ExtLink href={c.url}>{c.name}</ExtLink>
+                        <span className="text-slate-500 dark:text-slate-400"> — {c.purpose}</span>
+                        {c.note && <span className="block text-slate-500 dark:text-slate-400">{c.note}</span>}
+                      </span>
+                      <span className="text-slate-700 dark:text-slate-300">{c.license}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Los avisos completos están en el archivo THIRD_PARTY_NOTICES.md del proyecto.
+                </p>
+              </Section>
+            </>
+          )}
+
+          {tab === "legal" && (
+            <>
+              <Section title="Resultados generados automáticamente">
+                <p>
+                  Las transcripciones, la identificación de hablantes y las traducciones las genera una inteligencia
+                  artificial y pueden tener errores: palabras mal reconocidas, frases atribuidas a la persona
+                  equivocada o traducciones imprecisas. Revisalas antes de usarlas para tomar decisiones, publicarlas
+                  o presentarlas en ámbitos legales, médicos o laborales.
+                </p>
+              </Section>
+              <Section title="Derechos sobre las grabaciones">
+                <p>
+                  Quien sube un archivo es responsable de tener derecho a procesarlo: el consentimiento de las personas
+                  grabadas cuando la ley lo exija y los derechos de autor del contenido, por ejemplo en videos o
+                  podcasts de terceros. Las transcripciones y traducciones de una obra protegida son obras derivadas.
+                </p>
+              </Section>
+              <Section title="Datos personales">
+                <p>
+                  Las grabaciones contienen voces y datos personales. En Argentina su tratamiento se rige por la Ley
+                  25.326 de Protección de Datos Personales. Guardá solo lo necesario y eliminá los trabajos que ya no
+                  uses: al eliminar un trabajo se borran la transcripción, la traducción, el audio y las capturas.
+                </p>
+              </Section>
+              <Section title="Licencias de los modelos">
+                <p>
+                  Los modelos de pyannote son de acceso restringido: para descargarlos hay que aceptar sus condiciones
+                  con una cuenta de Hugging Face. La app bloquea los modelos que no permiten uso comercial, salvo que
+                  se habilite expresamente; los marcados "con condiciones" requieren revisar sus términos antes de un
+                  uso comercial.
+                </p>
+              </Section>
+              <Section title="Si distribuís la aplicación">
+                <p>
+                  FFmpeg se usa como programa externo. Si se entrega {APP_NAME} junto con FFmpeg, por ejemplo en un
+                  instalador, hay que cumplir su licencia GPL: incluir el aviso de licencia y ofrecer su código
+                  fuente. Lo mismo vale para mantener los avisos MIT, Apache y CC-BY de la pestaña Licencias.
+                </p>
+              </Section>
+              <p className="mt-5 text-xs text-slate-500 dark:text-slate-400">
+                Este resumen es informativo y no constituye asesoramiento legal.
+              </p>
+            </>
+          )}
+
+          {tab === "server" &&
+            (systemStatus ? (
+              <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
+                {[
+                  ["Hardware", `${systemStatus.device} · ${systemStatus.compute_type}`],
+                  ["Modelo por defecto", systemStatus.default_whisper_model],
+                  ["Modo ASR", systemStatus.asr_mode],
+                  ["Python", systemStatus.python_version],
+                  ["FFmpeg", systemStatus.ffmpeg_version || "—"],
+                  ["Cola", String(systemStatus.queue_length)],
+                  ["Diarización", systemStatus.capabilities.diarization ? "Disponible" : "No disponible"],
+                  ["Traducción", systemStatus.capabilities.translation_backend],
+                  ["Modo offline", systemStatus.capabilities.offline_mode ? "Sí" : "No"],
+                ].map(([k, v]) => (
+                  <div
+                    key={k}
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-950/60"
+                  >
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">{k}</p>
+                    <p className="truncate font-medium text-slate-800 dark:text-slate-100" title={v}>
+                      {v}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-slate-500">Cargando estado del servidor...</p>
+            ))}
+        </div>
+      </div>
+    </div>
+  );
+}

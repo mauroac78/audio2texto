@@ -62,6 +62,11 @@ class ModelEntry:
     commercial_use: str
     attribution: str
     obligations: str
+    source_url: str = ""
+
+    @property
+    def homepage(self) -> str:
+        return self.source_url or f"https://huggingface.co/{self.repo_id}"
 
 
 @dataclass(frozen=True)
@@ -96,12 +101,30 @@ def load_registry(path: Path = REGISTRY_PATH) -> ModelRegistry:
             commercial_use=commercial,
             attribution=str(item.get("attribution", "")),
             obligations=str(item.get("obligations", "")),
+            source_url=str(item.get("source_url", "")),
         )
         entries[entry.id] = entry
     return ModelRegistry(models=entries)
 
 
 MIN_WHISPER_WEIGHTS_BYTES = 10 * 1024 * 1024
+
+# Most restrictive first: "MIT / CC-BY 4.0" must point at the CC-BY terms the weights carry
+_LICENSE_URLS: list[tuple[tuple[str, ...], str]] = [
+    (("CC-BY-NC",), "https://creativecommons.org/licenses/by-nc/4.0/"),
+    (("CC-BY",), "https://creativecommons.org/licenses/by/4.0/"),
+    (("APACHE",), "https://www.apache.org/licenses/LICENSE-2.0"),
+    (("GEMMA",), "https://ai.google.dev/gemma/terms"),
+    (("MIT",), "https://opensource.org/license/mit"),
+]
+
+
+def license_url_for(license_name: str) -> str | None:
+    normalized = license_name.upper().replace(" ", "-")
+    for needles, url in _LICENSE_URLS:
+        if any(n in normalized for n in needles):
+            return url
+    return None
 
 
 class ModelManager:
@@ -158,6 +181,27 @@ class ModelManager:
     def get_translator_entry(self) -> ModelEntry | None:
         return self.registry.by_alias("translation", self.settings.translator_backend)
 
+    def get_diarization_entries(self) -> list[ModelEntry]:
+        return [
+            e
+            for e in self.registry.models.values()
+            if e.category == "diarization"
+            and (e.commercial_use != "false" or self.settings.allow_noncommercial_models)
+        ]
+
+    def ensure_diarization_model_allowed(self, alias: str | None) -> ModelEntry:
+        selected = alias or self.settings.default_diarization_model
+        entry = self.registry.by_alias("diarization", selected)
+        if entry is None:
+            raise AppError(
+                code="MODEL_NOT_ALLOWED",
+                message=f"Diarization model '{selected}' is not registered.",
+                status_code=400,
+                details={"model": selected},
+            )
+        self._assert_commercial_policy(entry)
+        return entry
+
     def validate_startup(self) -> None:
         self.ensure_whisper_model_allowed(self.settings.default_whisper_model)
         translator = self.get_translator_entry()
@@ -177,19 +221,23 @@ class ModelManager:
             translator.commercial_use != "false" or self.settings.allow_noncommercial_models
         ):
             entries.append(translator)
-        diar = self.registry.by_alias("diarization", "pyannote-3.1")
-        if diar and (self.is_cached(diar) or self.settings.hf_token):
-            entries.append(diar)
+        for diar in self.get_diarization_entries():
+            if self.is_cached(diar) or self.settings.hf_token:
+                entries.append(diar)
         return entries
 
     def get_license_summary(self) -> list[dict[str, Any]]:
         return [
             {
                 "id": e.id,
+                "alias": e.alias,
                 "category": e.category,
                 "license": e.license,
+                "license_url": license_url_for(e.license),
                 "commercial_use": e.commercial_use,
+                "attribution": e.attribution,
                 "obligations": e.obligations,
+                "source_url": e.homepage,
             }
             for e in self.get_active_entries()
         ]
@@ -241,19 +289,35 @@ class ModelManager:
             for alias in self.settings.allowed_models_list
             if (e := self.registry.by_alias("asr", alias)) is not None and self.is_cached(e)
         ]
-        if self.settings.diarization_backend in {"fake", "fake_fail"}:
+        diar_entries = self.get_diarization_entries()
+        diar_models_available = [e.alias for e in diar_entries]
+        if self.settings.diarization_backend in {"fake", "fake_fail", "fake_oom_once"}:
             diar_available = True
+            diar_models_cached = list(diar_models_available)
+            default_diar = (
+                self.settings.default_diarization_model
+                if self.settings.default_diarization_model in diar_models_available
+                else (diar_models_available[0] if diar_models_available else self.settings.default_diarization_model)
+            )
         else:
-            diar_entry = self.registry.by_alias("diarization", "pyannote-3.1")
-            diar_available = False
-            if diar_entry is not None:
-                diar_available = self.is_cached(diar_entry) or (
-                    not self.settings.hf_hub_offline and bool(self.settings.hf_token)
-                )
+            diar_models_cached = [e.alias for e in diar_entries if self.is_cached(e)]
+            online_ready = not self.settings.hf_hub_offline and bool(self.settings.hf_token)
+            diar_available = bool(diar_models_cached) or (online_ready and bool(diar_models_available))
+            if self.settings.default_diarization_model in diar_models_cached or (
+                online_ready and self.settings.default_diarization_model in diar_models_available
+            ):
+                default_diar = self.settings.default_diarization_model
+            elif diar_models_cached:
+                default_diar = diar_models_cached[0]
+            else:
+                default_diar = self.settings.default_diarization_model
         return {
             "asr_models_allowed": self.settings.allowed_models_list,
             "asr_models_cached": cached_asr,
             "diarization": diar_available,
+            "diarization_models_available": diar_models_available,
+            "diarization_models_cached": diar_models_cached,
+            "default_diarization_model": default_diar,
             "translation_backend": self.settings.translator_backend,
             "translation_pairs": self._discover_translation_pairs(),
             "allow_noncommercial_models": self.settings.allow_noncommercial_models,

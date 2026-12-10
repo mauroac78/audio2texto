@@ -82,6 +82,25 @@ def validate_job_options(
             message="Speaker diarization is not available on this server.",
             status_code=400,
         )
+    effective_diar_model: str | None = None
+    if options.enable_diarization:
+        effective_diar_model = (
+            options.diarization_model
+            or capabilities.get("default_diarization_model")
+            or settings.default_diarization_model
+        )
+        if settings.diarization_backend not in {"fake", "fake_fail", "fake_oom_once"}:
+            diar_entry = model_manager.ensure_diarization_model_allowed(effective_diar_model)
+            if settings.hf_hub_offline and not model_manager.is_cached(diar_entry):
+                raise AppError(
+                    code="DIARIZATION_UNAVAILABLE",
+                    message=(
+                        f"El modelo de diarización '{effective_diar_model}' no está descargado y "
+                        "el servidor funciona sin conexión."
+                    ),
+                    status_code=400,
+                    details={"diarization_model": effective_diar_model},
+                )
     if options.translate_to:
         translator = model_manager.get_translator_entry()
         if translator is not None:
@@ -109,6 +128,7 @@ def validate_job_options(
                         },
                     )
     data = options.model_dump()
+    data["diarization_model"] = effective_diar_model
     if data.get("hotwords") is not None:
         data["hotwords"] = " ".join(data["hotwords"])
     return data
@@ -131,6 +151,11 @@ def _extract_summary_config(job: Job) -> dict[str, Any]:
         "detected_language": job.detected_language,
         "requested_language": opts.get("language"),
         "enable_diarization": bool(opts.get("enable_diarization", False)),
+        "diarization_model": (
+            eng.get("diarization_model")
+            or eff.get("diarization_model")
+            or opts.get("diarization_model")
+        ),
         "translate_to": opts.get("translate_to"),
         "device": eng.get("device") or eff.get("device"),
         "compute_type": eng.get("compute_type") or eff.get("compute_type"),

@@ -60,6 +60,7 @@ def _is_oom_error(exc: BaseException) -> bool:
 def _create_diarization_engine(
     payload: dict[str, Any],
     models_dir: Path,
+    model_alias: str = "pyannote-3.1",
 ) -> FakeDiarizationEngine | PyannoteDiarizationEngine:
     backend = str(payload.get("diarization_backend", "pyannote")).strip().lower()
     if backend == "fake":
@@ -72,6 +73,7 @@ def _create_diarization_engine(
         models_dir=models_dir,
         offline=bool(payload.get("hf_hub_offline", True)),
         hf_token=payload.get("hf_token"),
+        model_alias=model_alias,
     )
 
 
@@ -360,7 +362,14 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
                     )
                     warnings.extend(align_warns)
 
-                diar_engine = _create_diarization_engine(payload, models_dir)
+                diar_model_alias = str(
+                    options.get("diarization_model")
+                    or payload.get("default_diarization_model")
+                    or "pyannote-3.1"
+                )
+                diar_engine = _create_diarization_engine(
+                    payload, models_dir, model_alias=diar_model_alias
+                )
                 run_device = str(payload["device"])
                 try:
                     turns = diar_engine.diarize(
@@ -390,7 +399,9 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
                 segments, speakers = assign_speakers_to_segments(segments, turns)
                 stage_seconds["diarizing"] = round(time.perf_counter() - t_diar, 3)
                 engine_info["diarization"] = str(payload.get("diarization_backend", "pyannote"))
+                engine_info["diarization_model"] = diar_model_alias
                 effective_cfg["diarization_device"] = run_device
+                effective_cfg["diarization_model"] = diar_model_alias
 
                 _persist_result_snapshot(
                     result_path=result_path,

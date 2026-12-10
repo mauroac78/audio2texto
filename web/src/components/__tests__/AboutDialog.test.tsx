@@ -1,0 +1,100 @@
+// @vitest-environment jsdom
+import React from "react";
+import { act } from "react";
+import { createRoot, Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SystemStatus } from "../../api/client";
+import { AboutDialog } from "../AboutDialog";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+});
+
+const status = {
+  device: "cpu",
+  compute_type: "int8",
+  asr_mode: "faster-whisper",
+  default_whisper_model: "small",
+  allowed_models: ["small"],
+  python_version: "3.11.9",
+  ffmpeg_version: "8.1.2",
+  free_disk_bytes: 1,
+  queue_length: 0,
+  capabilities: {
+    asr_models_allowed: ["small"],
+    asr_models_cached: ["small"],
+    diarization: true,
+    translation_backend: "argos",
+    translation_pairs: [],
+    allow_noncommercial_models: false,
+    offline_mode: true,
+  },
+  licenses: [
+    {
+      id: "pyannote-speaker-diarization-community-1",
+      alias: "pyannote-community-1",
+      category: "diarization",
+      license: "CC-BY-4.0 (gated HuggingFace terms)",
+      license_url: "https://creativecommons.org/licenses/by/4.0/",
+      commercial_use: "true",
+      attribution: "pyannoteAI (pyannote/speaker-diarization-community-1)",
+      obligations: "Display CC-BY-4.0 attribution.",
+      source_url: "https://huggingface.co/pyannote/speaker-diarization-community-1",
+    },
+  ],
+} as SystemStatus;
+
+function render(onClose = vi.fn()) {
+  act(() => {
+    root.render(<AboutDialog open systemStatus={status} onClose={onClose} />);
+  });
+  return onClose;
+}
+
+const tab = (label: string) =>
+  Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find((b) => b.textContent === label)!;
+
+describe("AboutDialog", () => {
+  it("opens on the About tab with the local-processing statement", () => {
+    render();
+    expect(host.querySelector('[role="dialog"]')?.getAttribute("aria-labelledby")).toBe("about-title");
+    expect(host.textContent).toContain("se procesan localmente");
+  });
+
+  it("credits each active model with links to its source and license text", () => {
+    render();
+    act(() => tab("Licencias").click());
+    expect(host.textContent).toContain("pyannoteAI (pyannote/speaker-diarization-community-1)");
+    const hrefs = Array.from(host.querySelectorAll("a")).map((a) => a.getAttribute("href"));
+    expect(hrefs).toContain("https://creativecommons.org/licenses/by/4.0/");
+    expect(hrefs).toContain("https://huggingface.co/pyannote/speaker-diarization-community-1");
+    // CC-BY requires stating whether the work was modified
+    expect(host.textContent).toContain("sin modificaciones");
+    // Third-party software, including the GPL FFmpeg build that runs as a separate program
+    expect(host.textContent).toContain("FFmpeg");
+    expect(host.textContent).toContain("GPL");
+  });
+
+  it("shows the legal notice and closes with Escape", () => {
+    const onClose = render();
+    act(() => tab("Aviso legal").click());
+    expect(host.textContent).toContain("consentimiento");
+    expect(host.textContent).toContain("Ley 25.326");
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    expect(onClose).toHaveBeenCalled();
+  });
+});

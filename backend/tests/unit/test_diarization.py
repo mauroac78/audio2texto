@@ -3,7 +3,12 @@ import sys
 import pytest
 
 from app.pipeline.alignment import NullAlignmentEngine, WhisperXAlignmentEngine
-from app.pipeline.diarization import SpeakerTurn, assign_speakers_to_segments
+from app.pipeline.diarization import (
+    PyannoteDiarizationEngine,
+    SpeakerTurn,
+    _extract_turns_from_output,
+    assign_speakers_to_segments,
+)
 from app.pipeline.types import Segment, WordTiming
 
 
@@ -110,3 +115,95 @@ def test_aligners_fail_gracefully_without_crashing(tmp_path):
     aligned2, warnings2 = wx_aligner.align(tmp_path / "missing.wav", [seg], "es")
     assert len(aligned2) == 1
     assert any(w["code"] == "ALIGNMENT_UNAVAILABLE" for w in warnings2)
+
+
+def test_assign_speakers_absorbs_micro_island_and_aligns_sentence_ending():
+    turns = [
+        SpeakerTurn(start=0.0, end=0.92, speaker="RAW_A"),
+        SpeakerTurn(start=0.92, end=1.18, speaker="RAW_B"),
+        SpeakerTurn(start=1.18, end=2.90, speaker="RAW_A"),
+        SpeakerTurn(start=2.90, end=5.5, speaker="RAW_B"),
+    ]
+    seg = Segment(
+        id=0,
+        source_segment_id=0,
+        start=0.0,
+        end=5.5,
+        text="Creo que sí claro. Vos sabés.",
+        words=[
+            WordTiming(start=0.1, end=0.90, word=" Creo"),
+            # Micro-island inside RAW_A (<0.45s, gaps <0.35s, no terminal punct) -> absorbed into RAW_A
+            WordTiming(start=0.95, end=1.15, word=" que"),
+            WordTiming(start=1.20, end=2.88, word=" sí"),
+            # Terminal sentence word closely following RAW_A (gap < 0.25s) while B continues at 3.15 -> aligned to A
+            WordTiming(start=2.92, end=3.10, word=" claro."),
+            WordTiming(start=3.15, end=3.7, word=" Vos"),
+            WordTiming(start=3.8, end=4.5, word=" sabés."),
+        ],
+    )
+
+    out_segments, speakers = assign_speakers_to_segments([seg], turns)
+    assert len(out_segments) == 2
+    assert out_segments[0].speaker == "SPEAKER_00"
+    assert out_segments[0].text == "Creo que sí claro."
+    assert out_segments[1].speaker == "SPEAKER_01"
+    assert out_segments[1].text == "Vos sabés."
+    assert [s["id"] for s in speakers] == ["SPEAKER_00", "SPEAKER_01"]
+
+
+def test_assign_speakers_preserves_genuine_paused_backchannel():
+    turns = [
+        SpeakerTurn(start=0.0, end=1.5, speaker="RAW_A"),
+        SpeakerTurn(start=2.0, end=2.3, speaker="RAW_B"),
+        SpeakerTurn(start=2.8, end=4.0, speaker="RAW_A"),
+    ]
+    seg = Segment(
+        id=0,
+        source_segment_id=0,
+        start=0.0,
+        end=4.0,
+        text="Hola. Sí. Seguimos",
+        words=[
+            WordTiming(start=0.2, end=1.0, word=" Hola."),
+            # Genuine paused backchannel with punctuation -> NOT absorbed
+            WordTiming(start=2.0, end=2.25, word=" Sí."),
+            WordTiming(start=2.9, end=3.6, word=" Seguimos"),
+        ],
+    )
+    out_segments, _ = assign_speakers_to_segments([seg], turns)
+    assert [s.speaker for s in out_segments] == ["SPEAKER_00", "SPEAKER_01", "SPEAKER_00"]
+
+
+def test_extract_turns_prefers_exclusive_diarization_from_pyannote4_output(tmp_path):
+    class _FakeAnnotation:
+        def __init__(self, items):
+            self._items = items
+
+        def itertracks(self, yield_label=False):
+            class _Turn:
+                def __init__(self, s, e):
+                    self.start = s
+                    self.end = e
+
+            for s, e, spk in self._items:
+                yield _Turn(s, e), None, spk
+
+    class _FakeDiarizeOutput:
+        def __init__(self):
+            self.speaker_diarization = _FakeAnnotation([(0.0, 2.0, "S0"), (1.5, 3.0, "S1")])
+            self.exclusive_speaker_diarization = _FakeAnnotation([(0.0, 1.8, "S0"), (1.8, 3.0, "S1")])
+
+    turns = _extract_turns_from_output(_FakeDiarizeOutput())
+    assert turns == [
+        SpeakerTurn(start=0.0, end=1.8, speaker="S0"),
+        SpeakerTurn(start=1.8, end=3.0, speaker="S1"),
+    ]
+
+    legacy_turns = _extract_turns_from_output(_FakeAnnotation([(0.0, 1.0, "A")]))
+    assert legacy_turns == [SpeakerTurn(start=0.0, end=1.0, speaker="A")]
+
+    eng = PyannoteDiarizationEngine(models_dir=tmp_path, model_alias="pyannote-community-1")
+    assert eng.repo_id == "pyannote/speaker-diarization-community-1"
+    (tmp_path / "diarization" / eng.model_id).mkdir(parents=True)
+    (tmp_path / "diarization" / eng.model_id / "config.yaml").write_text("pipeline: {}", encoding="utf-8")
+    assert eng._resolve_model_source() == str(tmp_path / "diarization" / eng.model_id)

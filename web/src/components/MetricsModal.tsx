@@ -236,6 +236,14 @@ export const MetricsModal: React.FC<MetricsModalProps> = ({
             <span className="text-slate-500">Tamaño archivo:</span>{" "}
             <strong>{(detail.file_size_bytes / (1024 * 1024)).toFixed(2)} MB</strong>
           </div>
+          {detail.enable_diarization && (
+            <div>
+              <span className="text-slate-500">Diarización:</span>{" "}
+              <strong>
+                {detail.diarization_model || String(detail.options.diarization_model || "pyannote")}
+              </strong>
+            </div>
+          )}
           {detail.started_at && (
             <div>
               <span className="text-slate-500">Inicio:</span>{" "}

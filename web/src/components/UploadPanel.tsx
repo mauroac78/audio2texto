@@ -65,6 +65,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
     () => systemStatus?.default_whisper_model || ""
   );
   const [enableDiarization, setEnableDiarization] = useState(false);
+  const [diarizationModel, setDiarizationModel] = useState("");
   const [numSpeakers, setNumSpeakers] = useState("");
   const [translateTo, setTranslateTo] = useState("");
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -97,6 +98,26 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
 
   const capabilities = systemStatus?.capabilities;
   const diarizationAvailable = Boolean(capabilities?.diarization);
+  const diarModelsAvailable = capabilities?.diarization_models_available || [
+    "pyannote-community-1",
+    "pyannote-3.1",
+  ];
+  const cachedDiarModels = new Set(capabilities?.diarization_models_cached || []);
+  const isDiarModelUnavailable = (m: string) =>
+    Boolean(capabilities?.offline_mode) && cachedDiarModels.size > 0 && !cachedDiarModels.has(m);
+  const firstCachedDiarModel = diarModelsAvailable.find((m) => cachedDiarModels.has(m));
+  const defaultDiarModel =
+    capabilities?.default_diarization_model || firstCachedDiarModel || diarModelsAvailable[0] || "pyannote-community-1";
+  const effectiveDiarModel =
+    diarizationModel && !isDiarModelUnavailable(diarizationModel)
+      ? diarizationModel
+      : defaultDiarModel;
+
+  useEffect(() => {
+    if (!diarizationModel && defaultDiarModel) {
+      setDiarizationModel(defaultDiarModel);
+    }
+  }, [diarizationModel, defaultDiarModel]);
   const translationPairs = capabilities?.translation_pairs || [];
   const translationAvailable = translationPairs.length > 0;
   const filteredTranslationPairs = language
@@ -136,6 +157,8 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
       language: language || null,
       model_size: modelSize || null,
       enable_diarization: diarizationAvailable ? enableDiarization : false,
+      diarization_model:
+        diarizationAvailable && enableDiarization ? effectiveDiarModel : null,
       num_speakers:
         diarizationAvailable && enableDiarization && numSpeakers
           ? Number(numSpeakers)
@@ -440,15 +463,48 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
             </p>
           ) : (
             enableDiarization && (
-              <input
-                type="number"
-                min={1}
-                max={20}
-                value={numSpeakers}
-                onChange={(e) => setNumSpeakers(e.target.value)}
-                placeholder="Nº hablantes (opcional)"
-                className="mt-2 w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-xs text-slate-900 dark:text-white"
-              />
+              <div className="mt-2 space-y-2">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Modelo de diarización
+                  </label>
+                  <select
+                    value={effectiveDiarModel}
+                    onChange={(e) => setDiarizationModel(e.target.value)}
+                    disabled={busy}
+                    className="mt-1 w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs text-slate-900 dark:text-white"
+                  >
+                    {diarModelsAvailable.map((dm) => {
+                      const baseLabel =
+                        dm === "pyannote-community-1"
+                          ? "pyannote-community-1 (más preciso · CC-BY-4.0)"
+                          : dm === "pyannote-3.1"
+                          ? "pyannote-3.1 (clásico · MIT)"
+                          : dm;
+                      const suffix = cachedDiarModels.has(dm)
+                        ? " (descargado)"
+                        : isDiarModelUnavailable(dm)
+                        ? " (no descargado)"
+                        : "";
+                      return (
+                        <option key={dm} value={dm} disabled={isDiarModelUnavailable(dm)}>
+                          {baseLabel}
+                          {suffix}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+                <input
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={numSpeakers}
+                  onChange={(e) => setNumSpeakers(e.target.value)}
+                  placeholder="Nº hablantes (opcional)"
+                  className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-xs text-slate-900 dark:text-white"
+                />
+              </div>
             )
           )}
         </div>

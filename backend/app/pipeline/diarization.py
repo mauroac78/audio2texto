@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import inspect
+import os
 import wave
 from dataclasses import dataclass
 from pathlib import Path
@@ -59,15 +60,92 @@ def _best_speaker_for_interval(
     return nearest_speaker
 
 
+_SENTENCE_END_PUNCT = (".", "!", "?", "…")
+
+
+def _smooth_raw_word_labels(
+    items: list[tuple[str, WordTiming]],
+) -> list[tuple[str, WordTiming]]:
+    """Reduce Whisper/diarization edge jitter: absorb micro-islands and align sentence endings."""
+    if len(items) < 3:
+        return list(items)
+
+    labels = [spk for spk, _ in items]
+    words = [wt for _, wt in items]
+
+    # Pass 1: absorb 1-2 word mid-sentence micro-islands surrounded by the same speaker
+    runs: list[tuple[str, int, int]] = []
+    r_start = 0
+    for i in range(1, len(labels)):
+        if labels[i] != labels[r_start]:
+            runs.append((labels[r_start], r_start, i))
+            r_start = i
+    runs.append((labels[r_start], r_start, len(labels)))
+
+    for idx in range(1, len(runs) - 1):
+        prev_spk, _ps, prev_end = runs[idx - 1]
+        cur_spk, cur_start, cur_end = runs[idx]
+        next_spk, next_start, _ne = runs[idx + 1]
+        if prev_spk != next_spk or cur_spk == prev_spk:
+            continue
+        if (cur_end - cur_start) > 2:
+            continue
+        cur_dur = words[cur_end - 1].end - words[cur_start].start
+        gap_before = words[cur_start].start - words[prev_end - 1].end
+        gap_after = words[next_start].start - words[cur_end - 1].end
+        prev_text = words[prev_end - 1].word.strip()
+        cur_text = words[cur_end - 1].word.strip()
+        if (
+            cur_dur < 0.45
+            and gap_before < 0.35
+            and gap_after < 0.35
+            and not prev_text.endswith(_SENTENCE_END_PUNCT)
+            and not cur_text.endswith(_SENTENCE_END_PUNCT)
+        ):
+            for k in range(cur_start, cur_end):
+                labels[k] = prev_spk
+
+    # Pass 2: align terminal sentence punctuation bleed (A -> B on a single closing word)
+    for i in range(1, len(labels) - 1):
+        if labels[i] != labels[i - 1] and labels[i + 1] == labels[i]:
+            cur_text = words[i].word.strip()
+            prev_text = words[i - 1].word.strip()
+            gap_prev = words[i].start - words[i - 1].end
+            if (
+                cur_text.endswith(_SENTENCE_END_PUNCT)
+                and not prev_text.endswith(_SENTENCE_END_PUNCT)
+                and gap_prev < 0.25
+            ):
+                labels[i] = labels[i - 1]
+
+    return [(labels[i], words[i]) for i in range(len(items))]
+
+
 def assign_speakers_to_segments(
     segments: list[Segment],
     turns: list[SpeakerTurn],
 ) -> tuple[list[Segment], list[dict[str, Any]]]:
-    """Assign word/segment speakers by turn overlap, normalize IDs, and re-segment (§3.2-3)."""
+    """Assign word/segment speakers by turn overlap, smooth edge jitter, and re-segment (§3.2-3)."""
     if not segments or not turns:
         return list(segments), []
 
     sorted_turns = sorted(turns, key=lambda t: (t.start, t.end))
+    raw_words_by_seg: dict[int, list[tuple[str, WordTiming]]] = {}
+    flat_words: list[tuple[int, str, WordTiming]] = []
+
+    for seg_idx, seg in enumerate(segments):
+        if not seg.words:
+            continue
+        for word in seg.words:
+            raw = _best_speaker_for_interval(word.start, word.end, sorted_turns)
+            flat_words.append((seg_idx, raw, word))
+
+    if flat_words:
+        smoothed = _smooth_raw_word_labels([(raw, wt) for _, raw, wt in flat_words])
+        for idx, (smoothed_spk, wt) in enumerate(smoothed):
+            seg_idx = flat_words[idx][0]
+            raw_words_by_seg.setdefault(seg_idx, []).append((smoothed_spk, wt))
+
     speaker_map: dict[str, str] = {}
 
     def _normalize(raw_label: str) -> str:
@@ -78,7 +156,7 @@ def assign_speakers_to_segments(
     resegmented: list[Segment] = []
     speech_totals: dict[str, float] = {}
 
-    for seg in segments:
+    for seg_idx, seg in enumerate(segments):
         if not seg.words:
             raw = _best_speaker_for_interval(seg.start, seg.end, sorted_turns)
             norm = _normalize(raw)
@@ -101,8 +179,7 @@ def assign_speakers_to_segments(
             continue
 
         labeled_words: list[tuple[str, WordTiming]] = []
-        for word in seg.words:
-            raw = _best_speaker_for_interval(word.start, word.end, sorted_turns)
+        for raw, word in raw_words_by_seg.get(seg_idx, []):
             norm = _normalize(raw)
             labeled_words.append(
                 (
@@ -252,8 +329,53 @@ def _ensure_torchaudio_compat() -> None:
         torchaudio.info = _sf_info  # type: ignore[attr-defined]
 
 
+def _extract_turns_from_output(diarization: Any) -> list[SpeakerTurn]:
+    """Extract contiguous turns from pyannote 3.x Annotation or 4.x DiarizeOutput."""
+    annotation = getattr(diarization, "exclusive_speaker_diarization", None)
+    if annotation is None:
+        annotation = getattr(diarization, "speaker_diarization", None)
+    if annotation is None:
+        annotation = diarization
+
+    turns: list[SpeakerTurn] = []
+    if hasattr(annotation, "itertracks"):
+        for turn, _, speaker in annotation.itertracks(yield_label=True):
+            if float(turn.end) > float(turn.start):
+                turns.append(
+                    SpeakerTurn(
+                        start=float(turn.start),
+                        end=float(turn.end),
+                        speaker=str(speaker),
+                    )
+                )
+        return turns
+
+    for item in annotation:
+        turn, speaker = item[0], item[-1]
+        if float(turn.end) > float(turn.start):
+            turns.append(
+                SpeakerTurn(
+                    start=float(turn.start),
+                    end=float(turn.end),
+                    speaker=str(speaker),
+                )
+            )
+    return turns
+
+
 class PyannoteDiarizationEngine:
-    """Offline-capable pyannote.audio diarization engine with lazy ML imports."""
+    """Offline-capable pyannote.audio diarization engine supporting 3.1 and community-1."""
+
+    MODEL_MAP: dict[str, tuple[str, str]] = {
+        "pyannote-3.1": (
+            "pyannote-speaker-diarization-3.1",
+            "pyannote/speaker-diarization-3.1",
+        ),
+        "pyannote-community-1": (
+            "pyannote-speaker-diarization-community-1",
+            "pyannote/speaker-diarization-community-1",
+        ),
+    }
 
     MODEL_ID = "pyannote-speaker-diarization-3.1"
     REPO_ID = "pyannote/speaker-diarization-3.1"
@@ -263,19 +385,33 @@ class PyannoteDiarizationEngine:
         models_dir: Path,
         offline: bool = True,
         hf_token: str | None = None,
+        model_alias: str = "pyannote-3.1",
     ) -> None:
+        resolved = self.MODEL_MAP.get(model_alias)
+        if resolved is None:
+            for alias, pair in self.MODEL_MAP.items():
+                if model_alias in pair:
+                    model_alias = alias
+                    resolved = pair
+                    break
+        if resolved is None:
+            raise ValueError(f"Unsupported pyannote diarization model '{model_alias}'.")
+
         self.models_dir = models_dir
         self.offline = offline
         self.hf_token = hf_token
+        self.model_alias = model_alias
+        self.model_id, self.repo_id = resolved
 
     def _resolve_model_source(self) -> str:
-        local_dir = self.models_dir / "diarization" / self.MODEL_ID
-        config_file = local_dir / "config.yaml"
-        if config_file.exists():
-            return str(config_file)
+        local_dir = self.models_dir / "diarization" / self.model_id
+        if self.model_alias == "pyannote-3.1":
+            config_file = local_dir / "config.yaml"
+            if config_file.exists():
+                return str(config_file)
         if local_dir.exists() and any(local_dir.iterdir()):
             return str(local_dir)
-        return self.REPO_ID
+        return self.repo_id
 
     def diarize(
         self,
@@ -286,38 +422,60 @@ class PyannoteDiarizationEngine:
         max_speakers: int | None = None,
         device: str = "cpu",
     ) -> list[SpeakerTurn]:
+        if self.offline:
+            os.environ.setdefault("PYANNOTE_METRICS_ENABLED", "0")
+
         import soundfile as sf  # noqa: PLC0415
         import torch  # noqa: PLC0415
 
         _ensure_torchaudio_compat()
         from pyannote.audio import Pipeline  # noqa: PLC0415
-        from pyannote.audio.core.task import Problem, Resolution, Specifications  # noqa: PLC0415
+
+        safe_cls: list[Any] = [torch.torch_version.TorchVersion]
+        try:
+            from pyannote.audio.core.task import Problem, Resolution, Specifications  # noqa: PLC0415
+
+            safe_cls.extend([Problem, Specifications, Resolution])
+        except ImportError:
+            pass
 
         source = self._resolve_model_source()
         load_kwargs: dict[str, Any] = {}
         sig = inspect.signature(Pipeline.from_pretrained)
-        is_local_yaml = Path(source).suffix.lower() in {".yaml", ".yml"} and Path(source).exists()
-        if not is_local_yaml:
+        is_local_path = Path(source).exists()
+        if not is_local_path:
             if "token" in sig.parameters:
                 load_kwargs["token"] = self.hf_token
             elif "use_auth_token" in sig.parameters:
                 load_kwargs["use_auth_token"] = self.hf_token
-        if "local_files_only" in sig.parameters and self.offline and not is_local_yaml:
-            load_kwargs["local_files_only"] = True
+            if "local_files_only" in sig.parameters and self.offline:
+                load_kwargs["local_files_only"] = True
 
-        safe_cls = [
-            torch.torch_version.TorchVersion,
-            Problem,
-            Specifications,
-            Resolution,
-        ]
         safe_ctx = (
             torch.serialization.safe_globals(safe_cls)
             if hasattr(torch.serialization, "safe_globals")
             else contextlib.nullcontext()
         )
+        source_arg: Any = source
+        if is_local_path and Path(source).is_file():
+            import yaml  # noqa: PLC0415
+
+            cfg = yaml.safe_load(Path(source).read_text(encoding="utf-8"))
+            p_params = cfg.get("pipeline", {}).get("params", {}) if isinstance(cfg, dict) else {}
+            if (
+                isinstance(p_params, dict)
+                and p_params.get("clustering") != "VBxClustering"
+                and "plda" not in p_params
+            ):
+                from pyannote.audio.core.plda import PLDA  # noqa: PLC0415
+
+                # pyannote.audio 4.x eagerly fetches HF community-1 PLDA when plda is omitted,
+                # even though AgglomerativeClustering (3.1) never uses self._plda.
+                p_params["plda"] = PLDA.__new__(PLDA)
+            source_arg = cfg
+
         with safe_ctx:
-            pipeline = Pipeline.from_pretrained(source, **load_kwargs)
+            pipeline = Pipeline.from_pretrained(source_arg, **load_kwargs)
         if pipeline is None:
             raise RuntimeError(f"Failed to load pyannote pipeline from '{source}'.")
 
@@ -334,18 +492,10 @@ class PyannoteDiarizationEngine:
 
             data, sample_rate = sf.read(str(audio_path), dtype="float32", always_2d=True)
             waveform = torch.from_numpy(data.T.copy())
-            diarization = pipeline({"waveform": waveform, "sample_rate": int(sample_rate)}, **infer_kwargs)
-            turns: list[SpeakerTurn] = []
-            for turn, _, speaker in diarization.itertracks(yield_label=True):
-                if float(turn.end) > float(turn.start):
-                    turns.append(
-                        SpeakerTurn(
-                            start=float(turn.start),
-                            end=float(turn.end),
-                            speaker=str(speaker),
-                        )
-                    )
-            return turns
+            diarization = pipeline(
+                {"waveform": waveform, "sample_rate": int(sample_rate)}, **infer_kwargs
+            )
+            return _extract_turns_from_output(diarization)
         finally:
             del pipeline
             if device == "cuda" and torch.cuda.is_available():

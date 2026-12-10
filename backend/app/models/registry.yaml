@@ -80,11 +80,23 @@ models:
     attribution: "pyannote.audio"
     obligations: "Verify HuggingFace gated model terms for exact pinned revision before commercial launch."
 
+  - id: pyannote-speaker-diarization-community-1
+    alias: pyannote-community-1
+    category: diarization
+    backend: pyannote
+    repo_id: pyannote/speaker-diarization-community-1
+    revision: main
+    license: CC-BY-4.0 (gated HuggingFace terms)
+    commercial_use: "true"
+    attribution: "pyannoteAI (pyannote/speaker-diarization-community-1)"
+    obligations: "Display CC-BY-4.0 attribution and license link in product documentation / About dialog."
+
   - id: argos-opus
     alias: argos
     category: translation
     backend: argos
     repo_id: argosopentech/argos-translate
+    source_url: https://github.com/argosopentech/argos-translate
     revision: v1
     license: MIT / CC-BY 4.0 (OPUS-MT packages)
     commercial_use: "true"

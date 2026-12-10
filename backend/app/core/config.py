@@ -67,6 +67,7 @@ class Settings(BaseSettings):
     asr_batch_size: int = Field(default=8)
     asr_backend: str = Field(default="faster-whisper")
     diarization_backend: str = Field(default="pyannote")
+    default_diarization_model: str = Field(default="pyannote-community-1")
     default_whisper_model: str = Field(default="small")
     allowed_models: str = Field(default="tiny,base,small")
     allow_noncommercial_models: bool = Field(default=False)

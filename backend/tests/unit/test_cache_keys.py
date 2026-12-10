@@ -50,6 +50,11 @@ def test_cache_keys_are_deterministic_and_sensitive_to_every_component(tmp_path)
     assert "diarization" in k_diar
     assert k_diar["translation"][0] != k_nodi["translation"][0]
 
+    # Different diarization_model yields distinct diarization cache key
+    k_31 = compute_layer_keys(sha, {**diar_opts, "diarization_model": "pyannote-3.1"}, settings)
+    k_comm = compute_layer_keys(sha, {**diar_opts, "diarization_model": "pyannote-community-1"}, settings)
+    assert k_31["diarization"][0] != k_comm["diarization"][0]
+
     # Strict compute flag includes device and compute_type
     strict_settings = Settings(
         data_dir=tmp_path,

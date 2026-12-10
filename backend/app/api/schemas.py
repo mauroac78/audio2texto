@@ -19,6 +19,7 @@ UtcDatetime = Annotated[datetime, AfterValidator(_as_utc)]
 class JobOptions(BaseModel):
     language: str | None = Field(default=None, max_length=16)
     enable_diarization: bool = False
+    diarization_model: str | None = Field(default=None, max_length=64)
     num_speakers: int | None = Field(default=None, ge=1, le=20)
     min_speakers: int | None = Field(default=None, ge=1, le=20)
     max_speakers: int | None = Field(default=None, ge=1, le=20)
@@ -60,6 +61,7 @@ class JobSummary(BaseModel):
     detected_language: str | None = None
     requested_language: str | None = None
     enable_diarization: bool = False
+    diarization_model: str | None = None
     translate_to: str | None = None
     device: str | None = None
     compute_type: str | None = None

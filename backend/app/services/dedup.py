@@ -53,7 +53,7 @@ def compute_layer_keys(
             "num_speakers": options.get("num_speakers"),
             "min_speakers": options.get("min_speakers"),
             "max_speakers": options.get("max_speakers"),
-            "diarization_model": "pyannote-3.1",
+            "diarization_model": options.get("diarization_model") or settings.default_diarization_model,
             "aligner_backend": settings.aligner_backend,
         }
         diar_key = _hash_canonical(diar_components)
