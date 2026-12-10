@@ -181,6 +181,7 @@ def job_to_summary(job: Job, duplicate_of_active: bool = False) -> JobSummary:
         started_at=job.started_at,
         completed_at=job.completed_at,
         duplicate_of_active=duplicate_of_active,
+        is_favorite=bool(job.is_favorite),
         **_extract_summary_config(job),
     )
 
@@ -202,6 +203,7 @@ def job_to_detail(job: Job, queue: JobQueue, session: Session | None = None) -> 
         created_at=job.created_at,
         updated_at=job.updated_at,
         options=dict(job.options or {}),
+        is_favorite=bool(job.is_favorite),
         file_size_bytes=job.file_size_bytes,
         language_probability=job.language_probability,
         queue_position=qpos,
@@ -673,6 +675,7 @@ def list_jobs(
     offset: int = 0,
     status: str | None = None,
     q: str | None = None,
+    favorite: bool | None = None,
 ) -> tuple[list[Job], int]:
     base = select(Job)
     count_q = select(func.count(Job.id))
@@ -683,6 +686,9 @@ def list_jobs(
     if status:
         base = base.where(Job.status == status)
         count_q = count_q.where(Job.status == status)
+    if favorite is not None:
+        base = base.where(Job.is_favorite == favorite)
+        count_q = count_q.where(Job.is_favorite == favorite)
     if q:
         pattern = f"%{q}%"
         base = base.where(Job.original_filename.ilike(pattern))

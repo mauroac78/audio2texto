@@ -19,6 +19,7 @@ from app.api.deps import (
 )
 from app.api.schemas import (
     AudioPeaksResponse,
+    FavoriteUpdateRequest,
     JobDetail,
     JobListResponse,
     JobOptions,
@@ -112,6 +113,7 @@ def list_jobs_endpoint(
     offset: int = Query(default=0, ge=0),
     status: str | None = Query(default=None),
     q: str | None = Query(default=None, max_length=200),
+    favorite: bool | None = Query(default=None),
     owner: ApiKey = Depends(require_api_key),
     session: Session = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
@@ -124,6 +126,7 @@ def list_jobs_endpoint(
         offset=offset,
         status=status,
         q=q,
+        favorite=favorite,
     )
     return JobListResponse(items=[job_to_summary(j) for j in items], total=total)
 
@@ -158,6 +161,21 @@ def get_job_result(
         )
     result = read_result_json(storage.from_relpath(job.result_relpath))
     return result.to_dict(include_words=include_words)
+
+
+@router.patch("/{job_id}/favorite", response_model=JobSummary)
+def update_job_favorite(
+    job_id: str,
+    body: FavoriteUpdateRequest,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+) -> JobSummary:
+    job = get_job_or_404(session, job_id, owner, settings)
+    job.is_favorite = body.is_favorite
+    session.commit()
+    session.refresh(job)
+    return job_to_summary(job)
 
 
 @router.patch("/{job_id}/speakers", response_model=SpeakerNamesUpdateResponse)

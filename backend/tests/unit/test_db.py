@@ -77,3 +77,15 @@ def test_job_layer_cascades_on_job_delete(tmp_path):
         session.commit()
         assert session.query(JobLayer).filter_by(job_id="job-cascade").count() == 0
     engine.dispose()
+
+
+def test_init_db_adds_is_favorite_to_legacy_sqlite_jobs_table(tmp_path):
+    engine = create_db_engine(f"sqlite:///{(tmp_path / 'legacy.db').as_posix()}")
+    init_db(engine)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE jobs DROP COLUMN is_favorite")
+    init_db(engine)  # must re-add it
+    init_db(engine)  # idempotent on restart
+    cols = {c["name"]: c for c in inspect(engine).get_columns("jobs")}
+    assert "is_favorite" in cols
+    assert cols["is_favorite"]["nullable"] is False

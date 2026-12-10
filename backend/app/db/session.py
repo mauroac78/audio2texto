@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from sqlalchemy import Engine, create_engine, event
+from sqlalchemy import Engine, create_engine, event, inspect
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.base import Base
@@ -47,3 +47,19 @@ def create_session_factory(engine: Engine) -> sessionmaker[Session]:
 
 def init_db(engine: Engine) -> None:
     Base.metadata.create_all(bind=engine)
+    _add_missing_sqlite_columns(engine)
+
+
+def _add_missing_sqlite_columns(engine: Engine) -> None:
+    """create_all() never alters existing tables: add columns introduced after a DB was created.
+
+    PostgreSQL deployments use Alembic migrations instead.
+    """
+    if engine.dialect.name != "sqlite":
+        return
+    job_columns = {c["name"] for c in inspect(engine).get_columns("jobs")}
+    if "is_favorite" not in job_columns:
+        with engine.begin() as conn:
+            conn.exec_driver_sql(
+                "ALTER TABLE jobs ADD COLUMN is_favorite BOOLEAN NOT NULL DEFAULT 0"
+            )

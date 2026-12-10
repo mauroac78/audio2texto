@@ -70,6 +70,7 @@ class JobSummary(BaseModel):
     started_at: UtcDatetime | None = None
     completed_at: UtcDatetime | None = None
     duplicate_of_active: bool = False
+    is_favorite: bool = False
     duration_seconds: float | None = None
     has_playback: bool = False
     word_count: int | None = None
@@ -172,6 +173,10 @@ class CreateFromExistingRequest(BaseModel):
     sha256: str = Field(min_length=64, max_length=64)
     filename: str = Field(min_length=1, max_length=512)
     options: JobOptions = Field(default_factory=JobOptions)
+
+
+class FavoriteUpdateRequest(BaseModel):
+    is_favorite: bool
 
 
 class SpeakerNamesUpdateRequest(BaseModel):
