@@ -21,6 +21,7 @@ export function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [editorPlaying, setEditorPlaying] = useState(false);
+  const [playerHeight, setPlayerHeight] = useState<number | null>(null);
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [jobCounts, setJobCounts] = useState({ total: 0, active: 0 });
   const [showLicenses, setShowLicenses] = useState(false);
@@ -162,6 +163,7 @@ export function App() {
         systemStatus={systemStatus}
         onOpenLicenses={() => setShowLicenses(true)}
         onLogout={logout}
+        footerHeight={activeView === "editor" ? playerHeight : null}
       />
 
       <div className="min-w-0 flex-1 overflow-y-auto">
@@ -208,6 +210,7 @@ export function App() {
             onBackToJobs={() => navigate("jobs")}
             onOpenMetrics={setMetricsJobId}
             onPlayingChange={setEditorPlaying}
+            onPlayerHeightChange={setPlayerHeight}
           />
         )}
       </div>

@@ -21,6 +21,43 @@ afterEach(() => {
   host.remove();
 });
 
+function renderSidebar(extra: Partial<React.ComponentProps<typeof Sidebar>> = {}) {
+  act(() => {
+    root.render(
+      <Sidebar
+        activeView="editor"
+        onNavigate={vi.fn()}
+        collapsed={false}
+        onToggleCollapse={vi.fn()}
+        hasSelectedJob
+        activeJobsCount={0}
+        totalJobsCount={1}
+        theme="light"
+        onToggleTheme={vi.fn()}
+        systemStatus={null}
+        onOpenLicenses={vi.fn()}
+        onLogout={vi.fn()}
+        {...extra}
+      />
+    );
+  });
+}
+
+describe("Sidebar footer alignment", () => {
+  it("matches the player height so both top borders line up", () => {
+    renderSidebar({ footerHeight: 187 });
+    const footer = host.querySelector<HTMLElement>("[data-sidebar-footer]")!;
+    expect(footer.style.minHeight).toBe("187px");
+    expect(footer.className).toContain("justify-center");
+  });
+
+  it("keeps its natural height when there is no player", () => {
+    renderSidebar();
+    const footer = host.querySelector<HTMLElement>("[data-sidebar-footer]")!;
+    expect(footer.style.minHeight).toBe("");
+  });
+});
+
 describe("Sidebar playback indicator", () => {
   it("shows green bars while audio is playing", () => {
     act(() => {

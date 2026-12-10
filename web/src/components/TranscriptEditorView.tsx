@@ -40,6 +40,7 @@ interface TranscriptEditorViewProps {
   onBackToJobs: () => void;
   onOpenMetrics: (jobId: string) => void;
   onPlayingChange?: (playing: boolean) => void;
+  onPlayerHeightChange?: (height: number | null) => void;
 }
 
 type LangMode = "original" | "translation" | "both";
@@ -69,6 +70,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   onBackToJobs,
   onOpenMetrics,
   onPlayingChange,
+  onPlayerHeightChange,
 }) => {
   const [detail, setDetail] = useState<JobDetail | null>(null);
   const [result, setResult] = useState<JobResult | null>(null);
@@ -1023,6 +1025,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           onAutoFollowChange={setAutoFollow}
           onTimeUpdate={setCurrentTime}
           onPlayingChange={setIsPlaying}
+          onHeightChange={onPlayerHeightChange}
           seekRequest={seekRequest}
           onRequestRenameSpeaker={speakerCount > 0 ? requestRename : undefined}
           frameMarkerTimes={frameMarkerTimes}

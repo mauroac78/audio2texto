@@ -31,6 +31,8 @@ interface SidebarProps {
   systemStatus: SystemStatus | null;
   onOpenLicenses: () => void;
   onLogout: () => void;
+  /** Height of the editor's player panel: the footer matches it so both top borders line up */
+  footerHeight?: number | null;
 }
 
 const navBase =
@@ -55,6 +57,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   systemStatus,
   onOpenLicenses,
   onLogout,
+  footerHeight = null,
 }) => {
   const badgeCount = activeJobsCount > 0 ? activeJobsCount : totalJobsCount;
   const subtitle = systemStatus ? `${systemStatus.device} · ${systemStatus.compute_type}` : null;
@@ -175,7 +178,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </nav>
 
       {/* Footer utilities */}
-      <div className="space-y-1 border-t border-slate-200 px-3 py-3 dark:border-slate-800">
+      <div
+        data-sidebar-footer
+        style={footerHeight ? { minHeight: footerHeight } : undefined}
+        className={`space-y-1 border-t border-slate-200 px-3 dark:border-slate-800 ${
+          footerHeight ? "flex flex-col justify-center py-2" : "py-3"
+        }`}
+      >
         <button
           type="button"
           onClick={onToggleTheme}
