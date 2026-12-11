@@ -27,11 +27,14 @@ Los contenedores montan `MODELS_HOST_DIR` en `/models:ro` (solo lectura) con `HF
 cd backend
 python scripts/download_models.py --models tiny base small medium large-v3-turbo
 python scripts/download_models.py --models argos --argos-pairs es-en en-es es-pt pt-es
-# Requiere HF_TOKEN en backend/.env tras aceptar pyannote/speaker-diarization-3.1 y segmentation-3.0:
+# Diarización (modelos con acceso restringido): requiere HF_TOKEN en backend/.env tras aceptar sus condiciones en Hugging Face.
+# Por defecto se usa community-1 (pyannote.audio 4, CC-BY-4.0); sus rutas internas son relativas y funcionan en el contenedor sin cambios.
+python scripts/download_models.py --models pyannote-community-1
+# Opcional, modelo anterior (también requiere aceptar segmentation-3.0):
 python scripts/download_models.py --models pyannote-3.1
 ```
 
-> **Nota para diarización en contenedores:** `pyannote-speaker-diarization-3.1/config.yaml` referencia rutas locales a `segmentation/pytorch_model.bin` y `embedding/pytorch_model.bin`. Si descargaste los modelos fuera del contenedor, verificá que `embedding:` y `segmentation:` en `config.yaml` apunten a `/models/diarization/pyannote-speaker-diarization-3.1/embedding/pytorch_model.bin` y `/models/diarization/pyannote-speaker-diarization-3.1/segmentation/pytorch_model.bin`.
+> **Nota para diarización en contenedores (solo pyannote-3.1):** `pyannote-speaker-diarization-3.1/config.yaml` referencia rutas locales a `segmentation/pytorch_model.bin` y `embedding/pytorch_model.bin`. Si descargaste los modelos fuera del contenedor, verificá que `embedding:` y `segmentation:` en `config.yaml` apunten a `/models/diarization/pyannote-speaker-diarization-3.1/embedding/pytorch_model.bin` y `/models/diarization/pyannote-speaker-diarization-3.1/segmentation/pytorch_model.bin`.
 
 ---
 

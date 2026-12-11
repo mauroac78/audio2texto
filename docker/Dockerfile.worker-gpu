@@ -18,10 +18,12 @@ COPY backend/pyproject.toml backend/alembic.ini ./
 COPY backend/app ./app
 COPY backend/scripts ./scripts
 
+# CUDA torch first (pyannote.audio 4 needs torch>=2.8: the cu124 index stops at 2.6; cu126 wheels
+# bundle their own CUDA runtime and run on any CUDA 12 driver), then the extras from pyproject.toml
 RUN python3.11 -m pip install --no-cache-dir --upgrade pip \
-    && python3.11 -m pip install --no-cache-dir ".[api,postgres,worker-gpu]" \
-    && python3.11 -m pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cu124 \
-       "pyannote.audio>=3.3.0,<4.0.0" "sentencepiece>=0.2.0,<1.0.0"
+    && python3.11 -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cu126 \
+       "torch>=2.8,<3" "torchaudio>=2.8,<3" \
+    && python3.11 -m pip install --no-cache-dir ".[api,postgres,worker-gpu,diarization]" "sentencepiece>=0.2.0,<1.0.0"
 
 RUN mkdir -p /data /models && chown -R appuser:appuser /data /models /app
 

@@ -95,3 +95,49 @@ def test_colab_notebook_is_valid_nbformat_and_covers_gpu_benchmarks() -> None:
         "chrF",
     ):
         assert token in joined_source, f"Colab notebook must mention/use {token}"
+
+
+def _worker_dockerfiles() -> dict[str, str]:
+    return {
+        name: (REPO_ROOT / "docker" / f"Dockerfile.{name}").read_text(encoding="utf-8")
+        for name in ("worker-cpu", "worker-gpu")
+    }
+
+
+def test_worker_images_install_diarization_from_pyproject_extra() -> None:
+    """pyproject.toml is the single source of truth: pyannote.audio 4.x (needed by community-1)."""
+    for name, text in _worker_dockerfiles().items():
+        assert "diarization]" in text or ",diarization" in text, f"{name} must install the diarization extra"
+        assert "pyannote.audio>=3" not in text and "<4.0.0" not in text, f"{name} pins an outdated pyannote.audio"
+
+
+def test_worker_images_install_torch_2_8_or_newer_wheels() -> None:
+    """pyannote.audio 4 needs torch>=2.8; the cu124 index stops at torch 2.6."""
+    texts = _worker_dockerfiles()
+    assert "download.pytorch.org/whl/cpu" in texts["worker-cpu"]
+    assert "whl/cu124" not in texts["worker-gpu"]
+    assert any(f"whl/cu12{n}" in texts["worker-gpu"] for n in (6, 8, 9)), "GPU image must use a cu126+ torch index"
+    for name, text in texts.items():
+        assert "torch>=2.8" in text, f"{name} must request torch>=2.8"
+
+
+def test_diarization_extra_declares_soundfile() -> None:
+    """app/pipeline/diarization.py imports soundfile directly; pyannote.audio 4 no longer pulls it in."""
+    import tomllib
+
+    data = tomllib.loads((REPO_ROOT / "backend" / "pyproject.toml").read_text(encoding="utf-8"))
+    extra = " ".join(data["project"]["optional-dependencies"]["diarization"]).lower()
+    assert "pyannote.audio>=4" in extra
+    assert "soundfile" in extra
+
+
+def test_compose_exposes_diarization_model_and_frame_settings() -> None:
+    data = yaml.safe_load((REPO_ROOT / "docker" / "docker-compose.yml").read_text(encoding="utf-8"))
+    env = _env_to_dict(data["x-common-env"])
+    assert "DEFAULT_DIARIZATION_MODEL" in env
+    assert "EXTRACT_VIDEO_FRAMES" in env
+
+
+def test_dockerignore_excludes_local_logo_sources() -> None:
+    lines = (REPO_ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    assert "web/pic" in lines

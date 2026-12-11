@@ -10,6 +10,7 @@ backend/__pycache__
 web/node_modules
 web/dist
 web/tsconfig.tsbuildinfo
+web/pic
 audios_prueba
 *.stackdump
 docs/superpowers

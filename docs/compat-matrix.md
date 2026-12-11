@@ -11,10 +11,12 @@ Versiones fijadas y validadas para los entornos soportados (sin Apple Silicon / 
 ## Perfiles de Hardware
 | Perfil | Driver / CUDA / cuDNN | CTranslate2 | faster-whisper | PyTorch | pyannote.audio |
 |---|---|---|---|---|---|
-| PC solo CPU (`int8`) | N/A | `>=4.5,<5` | `>=1.1,<2` | Solo si se habilita diarización | `>=3.3,<4` (Hito 1C) |
-| PC GPU NVIDIA (`float16` / `int8_float16`) | CUDA 12.x + cuDNN 9 | `>=4.5,<5` | `>=1.1,<2` | `>=2.4` (cu124) | `>=3.3,<4` (Hito 1C) |
-| Google Colab GPU (T4/L4/A100) | CUDA 12.x + cuDNN 9 | `>=4.5,<5` | `>=1.1,<2` | `>=2.4` | `>=3.3,<4` |
-| Servidor Linux Docker GPU | NVIDIA Container Toolkit + CUDA 12.x + cuDNN 9 | `>=4.5,<5` | `>=1.1,<2` | `>=2.4` | `>=3.3,<4` |
+| PC solo CPU (`int8`) | N/A | `>=4.5,<5` | `>=1.1,<2` | `>=2.8` (whl/cpu), solo con diarización | `>=4.0,<5` |
+| PC GPU NVIDIA (`float16` / `int8_float16`) | CUDA 12.x + cuDNN 9 | `>=4.5,<5` | `>=1.1,<2` | `>=2.8` (cu126) | `>=4.0,<5` |
+| Google Colab GPU (T4/L4/A100) | CUDA 12.x + cuDNN 9 | `>=4.5,<5` | `>=1.1,<2` | `>=2.8` | `>=4.0,<5` |
+| Servidor Linux Docker GPU | NVIDIA Container Toolkit + CUDA 12.x + cuDNN 9 | `>=4.5,<5` | `>=1.1,<2` | `>=2.8` | `>=4.0,<5` |
+
+> pyannote.audio 4 (requerido por `pyannote-community-1`) necesita torch y torchaudio `>=2.8` y `torchcodec`, que usa las bibliotecas de FFmpeg 4 a 7 del sistema. El índice `cu124` de PyTorch llega solo hasta torch 2.6: en GPU se usa `cu126`, cuyas ruedas traen su propio runtime CUDA y funcionan con cualquier driver de CUDA 12. Verificado localmente: pyannote.audio 4.2.0 + torch 2.13 (CPU), 10/12/2026.
 
 ## Frontend (Hito 1B+)
 - **Node.js:** ≥ 20 LTS (Vite + React 18 + TypeScript)

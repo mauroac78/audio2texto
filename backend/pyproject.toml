@@ -38,6 +38,8 @@ worker-gpu = [
 ]
 diarization = [
     "pyannote.audio>=4.0.0,<5.0.0",
+    # imported directly by app/pipeline/diarization.py; pyannote.audio 4 no longer depends on it
+    "soundfile>=0.12.1,<1.0.0",
 ]
 translation = [
     "argostranslate>=1.9.6,<2.0.0",
