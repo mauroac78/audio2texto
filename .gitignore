@@ -31,3 +31,20 @@ mobile/.expo/
 Thumbs.db
 .vscode/
 .idea/
+
+# Audios y videos de prueba
+/audios_prueba/
+
+# Archivos de diagnóstico de Bash
+*.stackdump
+
+# Archivos temporales de TypeScript
+*.tsbuildinfo
+
+# Archivos temporales de Python
+__pycache__/
+*.pyc
+
+# Entornos virtuales
+venv/
+.venv/
