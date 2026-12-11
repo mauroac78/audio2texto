@@ -11,7 +11,7 @@ Esta guía describe cómo desplegar **Audio2text** en contenedores Docker con **
 | `db` | `postgres:16-alpine` | Base de datos y cola transaccional (`FOR UPDATE SKIP LOCKED`) | No |
 | `api` | [docker/Dockerfile.api](../docker/Dockerfile.api) | FastAPI + Web SPA compilada (`web/dist`) + `ffprobe`/Alembic | **No** (imagen slim) |
 | `worker-cpu` | [docker/Dockerfile.worker-cpu](../docker/Dockerfile.worker-cpu) | Procesa jobs en CPU (`int8` + diarización + Argos) | Sí (CPU) |
-| `worker-gpu` | [docker/Dockerfile.worker-gpu](../docker/Dockerfile.worker-gpu) | Procesa jobs en GPU NVIDIA (`CUDA 12.4 + cuDNN 9`, `float16`) | Sí (CUDA) |
+| `worker-gpu` | [docker/Dockerfile.worker-gpu](../docker/Dockerfile.worker-gpu) | Procesa jobs en GPU NVIDIA (`CUDA 12.8 + cuDNN 9`, `float16`; driver ≥ 570, incluye RTX 50) | Sí (CUDA) |
 | `caddy` | `caddy:2-alpine` + [docker/Caddyfile](../docker/Caddyfile) | Reverse proxy HTTPS automático (perfil `--profile https`) | No |
 
 > **Importante sobre SQLite WAL (§5):** SQLite en modo WAL requiere un sistema de archivos local. En despliegues multi-contenedor con Docker se recomienda siempre **PostgreSQL 16** (`db`), que ya viene preconfigurado en [docker/docker-compose.yml](../docker/docker-compose.yml).
@@ -44,7 +44,7 @@ python scripts/download_models.py --models pyannote-3.1
    ```bash
    cp docker/.env.docker.example docker/.env
    ```
-   Editá `POSTGRES_PASSWORD` (obligatorio cambiar la clave por defecto) y `MODELS_HOST_DIR`.
+   Editá `POSTGRES_PASSWORD` (obligatorio cambiar la clave por defecto) y `MODELS_HOST_DIR`. Opcional: `DATA_HOST_DIR` guarda los trabajos procesados en una carpeta del host en lugar del volumen `app_data`.
 
 2. **Perfil solo CPU:**
    ```bash

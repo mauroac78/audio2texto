@@ -42,7 +42,7 @@ Es una herramienta personal: no es un instalador para distribuir a terceros.
 ## 3. Restricciones
 
 - Docker Desktop necesita **permisos de administrador, WSL2 y casi siempre un reinicio**. El script se eleva solo (UAC) y, si hace falta reiniciar, se registra para **retomar automáticamente** después del reinicio.
-- **CUDA, cuDNN y PyTorch van dentro de la imagen `worker-gpu`.** En Windows solo hace falta el **driver de NVIDIA** (≥ 551, para CUDA 12) y Docker Desktop con WSL2, que pasa la GPU a los contenedores.
+- **CUDA, cuDNN y PyTorch van dentro de la imagen `worker-gpu`.** En Windows solo hace falta el **driver de NVIDIA** (≥ 570, para CUDA 12.8) y Docker Desktop con WSL2, que pasa la GPU a los contenedores.
 - El repositorio `mauroac78/audio2texto` es **público**: el código se baja como `.zip` de `master`, sin Git ni credenciales. Por eso los arreglos de Docker (commit `2c09912`) tienen que estar subidos antes de usar el instalador.
 - Los modelos de pyannote son **de acceso restringido**: hace falta un token de Hugging Face con las condiciones aceptadas. El instalador lo pide una vez y lo pasa solo al contenedor de descarga, por variable de entorno.
 - Windows PowerShell 5.1, que viene con Windows; no se instala PowerShell 7.
@@ -75,8 +75,8 @@ La detección es una función pura (`Resolve-InstallMode`) que recibe los datos 
 | Lo que encuentra | Resultado |
 |---|---|
 | Ninguna placa NVIDIA (`Win32_VideoController`), por ejemplo AMD, Intel o ninguna | **CPU**, con el motivo: "No se encontró una GPU NVIDIA (encontrada: …)" |
-| Placa NVIDIA y `nvidia-smi` responde con driver ≥ 551 | **GPU** (se confirma después dentro de Docker, §5.1.3) |
-| Placa NVIDIA, pero sin `nvidia-smi` o con driver < 551 | **Falta driver** (§5.1.2) |
+| Placa NVIDIA y `nvidia-smi` responde con driver ≥ 570 | **GPU** (se confirma después dentro de Docker, §5.1.3) |
+| Placa NVIDIA, pero sin `nvidia-smi` o con driver < 570 | **Falta driver** (§5.1.2) |
 | Parámetro `-Mode Gpu` o `-Mode Cpu` | El modo pedido. Con `Gpu` en una PC sin NVIDIA: error claro, no instala |
 
 - Además del modo, se muestra el nombre de la placa y la VRAM (desde `nvidia-smi`).
@@ -84,7 +84,7 @@ La detección es una función pura (`Resolve-InstallMode`) que recibe los datos 
 
 #### 5.1.2 Placa NVIDIA con el driver faltante o viejo
 
-Muestra la placa detectada, la versión del driver (o "no instalado") y la mínima (551). Después ofrece:
+Muestra la placa detectada, la versión del driver (o "no instalado") y la mínima (570). Después ofrece:
 
 1. **Abrir la página oficial de drivers de NVIDIA** (`https://www.nvidia.com/es-la/drivers/`), con el modelo detectado copiado al portapapeles para buscarlo. Al volver, se elige "Ya lo instalé, volver a verificar". Si el driver pide reiniciar, el instalador se registra para retomar.
 2. **Seguir en modo CPU.**
@@ -92,7 +92,7 @@ Muestra la placa detectada, la versión del driver (o "no instalado") y la míni
 
 #### 5.1.3 Confirmación dentro de Docker (solo modo GPU)
 
-- En la etapa 4 se ejecuta `docker run --rm --gpus all nvidia/cuda:12.6.3-base-ubuntu22.04 nvidia-smi`.
+- En la etapa 4 se ejecuta `docker run --rm --gpus all nvidia/cuda:12.8.1-base-ubuntu22.04 nvidia-smi`, con la misma versión de CUDA que `worker-gpu`.
 - Si falla, se muestra el error y se ofrece **reintentar** (por ejemplo, después de reiniciar Docker Desktop), **seguir en modo CPU** o **salir**. Nunca se cambia de modo sin preguntar.
 
 #### 5.1.4 Reinstalaciones
@@ -160,7 +160,7 @@ El modo se guarda en el estado. Al volver a ejecutar el instalador, se detecta d
 ### 5.6 Configuración y modelos por modo
 
 **En los dos modos**, el `app\docker\.env` lleva:
-- `POSTGRES_PASSWORD` aleatoria de 32 caracteres y `MODELS_HOST_DIR=<carpeta>/models`.
+- `POSTGRES_PASSWORD` aleatoria de 32 caracteres, `MODELS_HOST_DIR=<carpeta>/models` y `DATA_HOST_DIR=<carpeta>/data` (salvo en una reinstalación cuyo `.env` no la tenía: sus trabajos siguen en el volumen `app_data`).
 - `DEFAULT_DIARIZATION_MODEL=pyannote-community-1`, `KEEP_PLAYBACK_AUDIO=true`, `EXTRACT_VIDEO_FRAMES=true` y `API_BIND_IP=127.0.0.1`.
 - Si el `.env` ya existe (reinstalación), **se conserva**, en particular la contraseña de la base de datos. Solo se actualizan las claves del modo.
 
@@ -220,7 +220,8 @@ El modo se guarda en el estado. Al volver a ejecutar el instalador, se detecta d
 
 - Carpeta de instalación: la elige el usuario (pedido explícito), con `C:\Audio2text` como sugerencia.
 - Avance en la consola con `Write-Progress`, en vez de una ventana gráfica: es más simple y robusto, y el log queda limpio.
-- Driver mínimo 551: la imagen `worker-gpu` usa CUDA 12.4, y las ruedas de torch `cu126` funcionan con cualquier driver de CUDA 12.
+- Driver mínimo 570: la imagen `worker-gpu` usa CUDA 12.8 (base `12.8.1-cudnn-runtime`) y torch `cu128`, que son los primeros con soporte para las RTX 50 (Blackwell, `sm_120`). Siguen sirviendo para las placas anteriores (Turing a Ada). Cambió el 11/12/2026, al ver que la PC de prueba tiene una RTX 5080 Laptop.
+- Trabajos en `<carpeta>\data`: el compose monta `/data` desde `DATA_HOST_DIR` cuando está definida (si no, sigue el volumen `app_data`). La base de datos queda en el volumen `pg_data`, dentro del disco de WSL, porque Postgres no funciona bien sobre una carpeta de Windows. Leer y escribir en una carpeta de Windows desde el contenedor es algo más lento que en un volumen de Docker.
 - **El driver de NVIDIA no se instala automáticamente** (acordado): el instalador abre la página oficial con el modelo copiado y vuelve a verificar. NVIDIA no ofrece un enlace estable que abra la búsqueda ya filtrada por modelo.
 - Aviso de VRAM con menos de 6 GB, por `large-v3`.
 - Modelos a medir: en GPU, `small`, `medium`, `large-v3-turbo` y `large-v3`; en CPU, `tiny`, `base`, `small` y `large-v3-turbo`, que son los mismos que se usan hoy.

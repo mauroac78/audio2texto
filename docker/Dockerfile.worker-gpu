@@ -1,5 +1,6 @@
-# Worker GPU image (CUDA 12.4 + cuDNN 9 + faster-whisper + pyannote + translation, §9)
-FROM nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04
+# Worker GPU image (CUDA 12.8 + cuDNN 9 + faster-whisper + pyannote + translation, §9)
+# CUDA 12.8 is the first release with Blackwell (RTX 50, sm_120) support; it needs NVIDIA driver R570+.
+FROM nvidia/cuda:12.8.1-cudnn-runtime-ubuntu22.04
 WORKDIR /app/backend
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -18,10 +19,11 @@ COPY backend/pyproject.toml backend/alembic.ini ./
 COPY backend/app ./app
 COPY backend/scripts ./scripts
 
-# CUDA torch first (pyannote.audio 4 needs torch>=2.8: the cu124 index stops at 2.6; cu126 wheels
-# bundle their own CUDA runtime and run on any CUDA 12 driver), then the extras from pyproject.toml
+# CUDA torch first (pyannote.audio 4 needs torch>=2.8: the cu124 index stops at 2.6). cu128 wheels
+# carry sm_120 kernels for RTX 50 (Blackwell) and still cover older GPUs (Turing to Ada); they bundle
+# their own CUDA runtime. Then the extras from pyproject.toml.
 RUN python3.11 -m pip install --no-cache-dir --upgrade pip \
-    && python3.11 -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cu126 \
+    && python3.11 -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cu128 \
        "torch>=2.8,<3" "torchaudio>=2.8,<3" \
     && python3.11 -m pip install --no-cache-dir ".[api,postgres,worker-gpu,diarization]" "sentencepiece>=0.2.0,<1.0.0"
 

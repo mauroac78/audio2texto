@@ -1,3 +1,5 @@
+# DATA_HOST_DIR (opcional): carpeta del host para los trabajos procesados (/data). Sin definir se usa
+# el volumen app_data. El instalador de Windows la apunta a <carpeta>\data.
 x-common-env: &common-env
   DATA_DIR: /data
   MODELS_DIR: /models
@@ -51,7 +53,7 @@ services:
     ports:
       - "${API_BIND_IP:-127.0.0.1}:${API_PORT:-8000}:8000"
     volumes:
-      - app_data:/data
+      - ${DATA_HOST_DIR:-app_data}:/data
       - ${MODELS_HOST_DIR:-../backend/data/models}:/models:ro
 
   worker-cpu:
@@ -69,7 +71,7 @@ services:
       COMPUTE_TYPE: int8
       ASR_MODE: sequential
     volumes:
-      - app_data:/data
+      - ${DATA_HOST_DIR:-app_data}:/data
       - ${MODELS_HOST_DIR:-../backend/data/models}:/models:ro
 
   worker-gpu:
@@ -90,7 +92,7 @@ services:
       GPU_MEMORY_MODE: ${GPU_MEMORY_MODE:-sequential}
       DIARIZATION_CPU_FALLBACK: ${DIARIZATION_CPU_FALLBACK:-true}
     volumes:
-      - app_data:/data
+      - ${DATA_HOST_DIR:-app_data}:/data
       - ${MODELS_HOST_DIR:-../backend/data/models}:/models:ro
     deploy:
       resources:

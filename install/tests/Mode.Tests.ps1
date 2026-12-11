@@ -18,8 +18,13 @@ Describe "Resolve-InstallMode" {
   It "AMD -> Cpu" {
     (Resolve-InstallMode -Gpus @("AMD Radeon RX 6600") -Nvidia $null -NvidiaSmiFound $false).Mode | Should Be "Cpu"
   }
-  It "driver 560 -> Gpu" {
-    (Resolve-InstallMode -Gpus @("NVIDIA GeForce RTX 3060") -Nvidia (New-Nvidia "RTX 3060" "560.94" 12288) -NvidiaSmiFound $true).Mode | Should Be "Gpu"
+  It "driver 575 -> Gpu" {
+    (Resolve-InstallMode -Gpus @("NVIDIA GeForce RTX 3060") -Nvidia (New-Nvidia "RTX 3060" "575.51" 12288) -NvidiaSmiFound $true).Mode | Should Be "Gpu"
+  }
+  It "driver 560 -> DriverNeeded (the GPU image uses CUDA 12.8, which needs 570+)" {
+    $r = Resolve-InstallMode -Gpus @("NVIDIA GeForce RTX 3060") -Nvidia (New-Nvidia "RTX 3060" "560.94" 12288) -NvidiaSmiFound $true
+    $r.Mode | Should Be "DriverNeeded"
+    $r.Reason | Should Match "570"
   }
   It "driver 531 -> DriverNeeded" {
     $r = Resolve-InstallMode -Gpus @("NVIDIA GeForce GTX 1070") -Nvidia (New-Nvidia "GTX 1070" "531.79" 8192) -NvidiaSmiFound $true
@@ -36,15 +41,15 @@ Describe "Resolve-InstallMode" {
     (Resolve-InstallMode -Gpus @("AMD Radeon") -Nvidia $null -NvidiaSmiFound $false -Requested Gpu).Mode | Should Be "Error"
   }
   It "forced Cpu with NVIDIA -> Cpu" {
-    (Resolve-InstallMode -Gpus @("NVIDIA X") -Nvidia (New-Nvidia "X" "560.0" 8192) -NvidiaSmiFound $true -Requested Cpu).Mode | Should Be "Cpu"
+    (Resolve-InstallMode -Gpus @("NVIDIA X") -Nvidia (New-Nvidia "X" "575.0" 8192) -NvidiaSmiFound $true -Requested Cpu).Mode | Should Be "Cpu"
   }
   It "VRAM under 6 GB -> Gpu with a large-v3 warning" {
-    $r = Resolve-InstallMode -Gpus @("NVIDIA GTX 1650") -Nvidia (New-Nvidia "GTX 1650" "560.0" 4096) -NvidiaSmiFound $true
+    $r = Resolve-InstallMode -Gpus @("NVIDIA GTX 1650") -Nvidia (New-Nvidia "GTX 1650" "575.0" 4096) -NvidiaSmiFound $true
     $r.Mode | Should Be "Gpu"
     ($r.Warnings -join " ") | Should Match "large-v3-turbo"
   }
   It "enough VRAM -> no warnings" {
-    $r = Resolve-InstallMode -Gpus @("NVIDIA RTX 3060") -Nvidia (New-Nvidia "RTX 3060" "560.0" 12288) -NvidiaSmiFound $true
+    $r = Resolve-InstallMode -Gpus @("NVIDIA RTX 3060") -Nvidia (New-Nvidia "RTX 3060" "575.0" 12288) -NvidiaSmiFound $true
     @($r.Warnings).Count | Should Be 0
   }
 }
@@ -105,6 +110,15 @@ Describe "Merge-DockerEnv" {
   }
   It "generates a 32-char password on first install" {
     Merge-DockerEnv -ExistingText $null -Mode Gpu -ModelsDir "C:\A\models" | Should Match "(?m)^POSTGRES_PASSWORD=[A-Za-z0-9]{32}$"
+  }
+  It "writes DATA_HOST_DIR with forward slashes when a data folder is given" {
+    $t = Merge-DockerEnv -ExistingText $null -Mode Cpu -ModelsDir "D:\Mis Apps\Martín\models" -DataDir "D:\Mis Apps\Martín\data"
+    $t | Should Match "(?m)^DATA_HOST_DIR=D:/Mis Apps/Martín/data$"
+  }
+  It "leaves DATA_HOST_DIR alone when no data folder is given" {
+    $t = Merge-DockerEnv -ExistingText "POSTGRES_PASSWORD=x`nDATA_HOST_DIR=E:/datos" -Mode Cpu -ModelsDir "C:\A\models"
+    $t | Should Match "(?m)^DATA_HOST_DIR=E:/datos$"
+    (Merge-DockerEnv -ExistingText $null -Mode Cpu -ModelsDir "C:\A\models") | Should Not Match "DATA_HOST_DIR"
   }
   It "does not duplicate keys when merged twice" {
     $once = Merge-DockerEnv -ExistingText $null -Mode Gpu -ModelsDir "C:\A\models"

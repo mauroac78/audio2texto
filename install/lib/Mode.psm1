@@ -3,7 +3,8 @@
 
 Set-StrictMode -Version 2.0
 
-$script:MinDriver = [version]'551.0'
+# La imagen worker-gpu usa CUDA 12.8 (necesario para las RTX 50 / Blackwell): driver R570 o más nuevo.
+$script:MinDriver = [version]'570.0'
 $script:LowVramMiB = 6144
 
 # Tamaños aproximados de descarga, para medir el avance de la etapa de modelos.
@@ -50,7 +51,9 @@ function Resolve-InstallMode {
     $gb = [math]::Round($Nvidia.VramMiB / 1024, 1)
     $warnings += "La GPU tiene $gb GB de VRAM: large-v3 puede quedarse sin memoria; conviene usar large-v3-turbo."
   }
-  $reason = "GPU NVIDIA $($Nvidia.Name), driver $($Nvidia.DriverVersion), $([math]::Round($Nvidia.VramMiB / 1024, 1)) GB de VRAM."
+  # nvidia-smi ya suele incluir la marca en el nombre ("NVIDIA GeForce RTX 3060").
+  $board = if ($Nvidia.Name -match '^NVIDIA\b') { $Nvidia.Name } else { "NVIDIA $($Nvidia.Name)" }
+  $reason = "GPU $board, driver $($Nvidia.DriverVersion), $([math]::Round($Nvidia.VramMiB / 1024, 1)) GB de VRAM."
   if ($Requested -eq 'Gpu') { $reason = "Se pidió el modo GPU. $reason" }
   return @{ Mode = 'Gpu'; Reason = $reason; Warnings = $warnings }
 }
@@ -113,11 +116,16 @@ function Merge-DockerEnv {
     [AllowNull()][AllowEmptyString()][string]$ExistingText,
     [Parameter(Mandatory)][ValidateSet('Gpu', 'Cpu')][string]$Mode,
     [Parameter(Mandatory)][string]$ModelsDir,
+    [string]$DataDir,
     [string]$NewPassword
   )
   $prof = Get-ModeProfile -Mode $Mode
   $managed = [ordered]@{
     MODELS_HOST_DIR           = ($ModelsDir -replace '\\', '/')
+  }
+  # Trabajos procesados en la carpeta elegida (bind mount de /data) en vez del volumen app_data.
+  if ($DataDir) { $managed['DATA_HOST_DIR'] = ($DataDir -replace '\\', '/') }
+  $common = [ordered]@{
     ALLOWED_MODELS            = $prof.AllowedModels
     DEFAULT_WHISPER_MODEL     = $prof.DefaultModel
     DEFAULT_DIARIZATION_MODEL = 'pyannote-community-1'
@@ -125,6 +133,7 @@ function Merge-DockerEnv {
     EXTRACT_VIDEO_FRAMES      = 'true'
     API_BIND_IP               = '127.0.0.1'
   }
+  foreach ($k in $common.Keys) { $managed[$k] = $common[$k] }
   foreach ($k in $prof.ModeEnv.Keys) { $managed[$k] = $prof.ModeEnv[$k] }
   # Claves que pertenecen a un modo: se quitan si el modo actual no las usa.
   $modeOnly = @('GPU_COMPUTE_TYPE')

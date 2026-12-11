@@ -121,6 +121,22 @@ def test_worker_images_install_torch_2_8_or_newer_wheels() -> None:
         assert "torch>=2.8" in text, f"{name} must request torch>=2.8"
 
 
+def test_gpu_image_supports_blackwell() -> None:
+    """RTX 50 (Blackwell, sm_120) needs CUDA 12.8: cu126 torch wheels have no sm_120 kernels."""
+    text = _worker_dockerfiles()["worker-gpu"]
+    assert "nvidia/cuda:12.8" in text, "GPU base image must be CUDA 12.8+"
+    assert "whl/cu128" in text, "GPU image must use the cu128 torch index"
+
+
+def test_compose_data_mount_is_configurable() -> None:
+    """The Windows installer keeps jobs in <install dir>\\data through DATA_HOST_DIR."""
+    data = yaml.safe_load((REPO_ROOT / "docker" / "docker-compose.yml").read_text(encoding="utf-8"))
+    for name in ("api", "worker-cpu", "worker-gpu"):
+        volumes = [str(v) for v in data["services"][name].get("volumes", [])]
+        assert "${DATA_HOST_DIR:-app_data}:/data" in volumes, f"{name} must mount /data from DATA_HOST_DIR"
+    assert "app_data" in data["volumes"]
+
+
 def test_diarization_extra_declares_soundfile() -> None:
     """app/pipeline/diarization.py imports soundfile directly; pyannote.audio 4 no longer pulls it in."""
     import tomllib

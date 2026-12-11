@@ -21,14 +21,14 @@
   - Archivos `.ps1`/`.psm1` en **UTF-8 con BOM** (PS 5.1 lee sin BOM como ANSI y rompe los acentos).
   - `.env` y `.json` que lee Docker o Python: **UTF-8 sin BOM** (`[IO.File]::WriteAllText($p, $s, (New-Object Text.UTF8Encoding $false))`).
 - **Valores del spec:**
-  - Driver NVIDIA mínimo `551`. Aviso de VRAM con menos de `6144` MiB.
+  - Driver NVIDIA mínimo `570` (era `551`; subió con CUDA 12.8 para soportar Blackwell). Aviso de VRAM con menos de `6144` MiB.
   - Espacio: GPU 20 GB en la unidad elegida y 35 GB en C:; CPU 10 GB y 20 GB. Si las dos están en C:, se suman.
   - RAM: GPU 16 GB o más; CPU 8 GB o más, con aviso por debajo de 16.
   - Carpeta sugerida `C:\Audio2text`, con subcarpetas `app\`, `models\`, `data\`, `benchmarks\` y `api-key.txt`.
   - Estado en `%LOCALAPPDATA%\Audio2text\install-state.json`. Logs en `%LOCALAPPDATA%\Audio2text\logs\install-yyyyMMdd-HHmmss.log`.
   - Código: `https://codeload.github.com/mauroac78/audio2texto/zip/refs/heads/master`. Raw: `https://raw.githubusercontent.com/mauroac78/audio2texto/master/install/`.
   - Docker Desktop: `https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe`, instalado con `install --quiet --accept-license --backend=wsl-2`.
-  - Prueba de GPU: `docker run --rm --gpus all nvidia/cuda:12.6.3-base-ubuntu22.04 nvidia-smi`.
+  - Prueba de GPU: `docker run --rm --gpus all nvidia/cuda:12.8.1-base-ubuntu22.04 nvidia-smi`.
   - Página de drivers: `https://www.nvidia.com/es-la/drivers/`.
 - **Seguridad:**
   - El token de Hugging Face nunca se escribe en disco ni en el log: se lee con `Read-Host -AsSecureString` y solo se pasa como `-e HF_TOKEN` al contenedor de descarga.
