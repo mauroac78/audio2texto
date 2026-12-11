@@ -17,3 +17,35 @@ Describe "ConvertFrom-NvidiaSmiCsv" {
     ConvertFrom-NvidiaSmiCsv "" | Should BeNullOrEmpty
   }
 }
+
+Describe "ConvertFrom-WslVersionText" {
+  It "reads the Spanish output of wsl --version" {
+    ConvertFrom-WslVersionText "Versión de WSL: 3.0.5.0`r`nVersión de kernel: 6.18.58.1-1" | Should Be ([version]"3.0.5.0")
+  }
+  It "reads the English output" {
+    ConvertFrom-WslVersionText "WSL version: 2.1.5.0`nKernel version: 5.15.146.1-2" | Should Be ([version]"2.1.5.0")
+  }
+  It "ignores NUL characters from UTF-16 output" {
+    ConvertFrom-WslVersionText ("WSL version: 2.0.14.0" -replace '(.)', "`$1`0") | Should Be ([version]"2.0.14.0")
+  }
+  It "returns null when there is no version (old inbox wsl.exe)" {
+    ConvertFrom-WslVersionText "Invalid command line option: --version" | Should BeNullOrEmpty
+  }
+}
+
+Describe "Find-DockerDesktop" {
+  It "finds a per-user install (LOCALAPPDATA\Programs\DockerDesktop)" {
+    $exists = { param($p) $p -eq 'C:\Users\Martín López\AppData\Local\Programs\DockerDesktop\resources\bin\docker.exe' }
+    $r = Find-DockerDesktop -Candidates @('C:\Program Files\Docker\Docker', 'C:\Users\Martín López\AppData\Local\Programs\DockerDesktop') -PathExists $exists
+    $r.Dir | Should Be 'C:\Users\Martín López\AppData\Local\Programs\DockerDesktop'
+    $r.DesktopExe | Should Be 'C:\Users\Martín López\AppData\Local\Programs\DockerDesktop\Docker Desktop.exe'
+    $r.Resources | Should Be 'C:\Users\Martín López\AppData\Local\Programs\DockerDesktop\resources\bin'
+  }
+  It "prefers the first candidate that has docker.exe" {
+    $r = Find-DockerDesktop -Candidates @('C:\Program Files\Docker\Docker', 'E:\Otro') -PathExists { param($p) $true }
+    $r.Bin | Should Be 'C:\Program Files\Docker\Docker\resources\bin\docker.exe'
+  }
+  It "skips empty candidates and returns null when nothing is installed" {
+    Find-DockerDesktop -Candidates @('', $null, 'C:\Program Files\Docker\Docker') -PathExists { param($p) $false } | Should BeNullOrEmpty
+  }
+}

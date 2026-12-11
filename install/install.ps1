@@ -57,9 +57,12 @@ $script:LogDir = Join-Path $script:AppDataDir 'logs'
 $script:RunOnceKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce'
 $script:RunOnceName = 'Audio2textInstall'
 $script:RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+# Rutas por defecto (instalación para todos los usuarios). Update-DockerPaths las cambia si Docker Desktop
+# ya está instalado en otro lugar, por ejemplo por usuario en %LOCALAPPDATA%\Programs\DockerDesktop.
 $script:DockerResources = Join-Path $env:ProgramFiles 'Docker\Docker\resources\bin'
 $script:DockerBin = Join-Path $script:DockerResources 'docker.exe'
 $script:DockerDesktopExe = Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
+$script:MinWslVersion = [version]'2.1.5'   # Mínimo que pide Docker Desktop
 $script:DockerInstallerUrl = 'https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe'
 # Misma versión de CUDA que worker-gpu: si el driver no la soporta, la prueba falla acá y no al procesar.
 $script:GpuTestImage = 'nvidia/cuda:12.8.1-base-ubuntu22.04'
@@ -568,6 +571,17 @@ function Write-StagePlan {
 # ---------------------------------------------------------------------------------------------
 # Docker
 # ---------------------------------------------------------------------------------------------
+function Update-DockerPaths {
+  # Usa la instalación de Docker Desktop que exista (Program Files o por usuario).
+  $found = Find-DockerDesktop -Candidates (Get-DockerDesktopCandidates)
+  if (-not $found) { return $false }
+  if ($found.Bin -ne $script:DockerBin) { Write-Host "Docker Desktop encontrado en $($found.Dir)." }
+  $script:DockerResources = $found.Resources
+  $script:DockerBin = $found.Bin
+  $script:DockerDesktopExe = $found.DesktopExe
+  return $true
+}
+
 function Add-DockerToPath {
   # docker.exe busca sus credential helpers (docker-credential-desktop) en el PATH.
   if ((Test-Path -LiteralPath $script:DockerResources) -and ($env:PATH -notlike "*$($script:DockerResources)*")) {
@@ -646,11 +660,23 @@ function Invoke-StageWsl {
   Update-StageProgress -Fraction 0.1 -Status 'Revisando WSL…'
   $status = Invoke-Silent -FilePath $script:WslExe -ArgumentList @('--status') -Environment $envVars
   if ($status.ExitCode -eq 0) {
+    $version = Get-WslVersion
+    $versionText = if ($version) { "$version" } else { 'desconocida' }
+    Write-Host "WSL ya está instalado (versión $versionText; Docker Desktop necesita $($script:MinWslVersion) o más nueva)."
     Update-StageProgress -Fraction 0.4 -Status 'Actualizando WSL…'
     $r = Invoke-Logged -FilePath $script:WslExe -ArgumentList @('--update') -Environment $envVars
+    if ($r.ExitCode -ne 0) {
+      # wsl --update consulta un servidor que a veces responde 403 (límite de consultas o proxy).
+      Write-Host 'wsl --update falló; se prueba descargando desde GitHub (--web-download)…' -ForegroundColor Yellow
+      $r = Invoke-Logged -FilePath $script:WslExe -ArgumentList @('--update', '--web-download') -Environment $envVars
+    }
+    if ($r.ExitCode -eq 0) { Write-Ok 'WSL2 instalado y actualizado'; return }
+    if ($version -and $version -ge $script:MinWslVersion) {
+      # La actualización es opcional: la versión instalada ya alcanza.
+      Write-Warn "No se pudo actualizar WSL (código $($r.ExitCode)), pero la versión instalada ($version) alcanza. Se sigue."
+      return
+    }
     Assert-Success -Result $r -Stage $stageName -Command 'wsl --update'
-    Write-Ok 'WSL2 instalado y actualizado'
-    return
   }
   Update-StageProgress -Fraction 0.3 -Status 'Instalando WSL2 (puede tardar unos minutos)…'
   $all = New-Object System.Collections.Generic.List[string]
@@ -665,7 +691,7 @@ function Invoke-StageWsl {
 
 function Invoke-StageDockerDesktop {
   $stageName = 'Docker Desktop'
-  if (Test-Path -LiteralPath $script:DockerBin) { Write-Ok 'Docker Desktop ya está instalado'; return }
+  if (Update-DockerPaths) { Write-Ok "Docker Desktop ya está instalado ($($script:DockerBin))"; return }
   $installer = Join-Path $env:TEMP 'DockerDesktopInstaller.exe'
   Invoke-Download -Url $script:DockerInstallerUrl -OutFile $installer -StageName $stageName -Label 'Docker Desktop' -From 0 -To 0.75
   Update-StageProgress -Fraction 0.78 -Status 'Instalando Docker Desktop (puede tardar varios minutos)…'
@@ -679,12 +705,16 @@ function Invoke-StageDockerDesktop {
     Request-Restart -Why 'para terminar de instalar Docker Desktop.'
   }
   Assert-Success -Result $r -Stage $stageName -Command '"Docker Desktop Installer.exe" install --quiet --accept-license --backend=wsl-2'
+  if (-not (Update-DockerPaths)) {
+    throw (New-StageError -Stage $stageName -Message 'El instalador de Docker Desktop terminó bien, pero no se encontró docker.exe.')
+  }
   Write-Ok 'Docker Desktop instalado'
 }
 
 function Invoke-StageDockerStart {
   param([switch]$SkipGpuTest)
   $stageName = 'Arranque de Docker'
+  [void](Update-DockerPaths)
   Add-DockerToPath
   if (-not (Test-Path -LiteralPath $script:DockerBin)) {
     throw (New-StageError -Stage $stageName -Message "No se encontró $($script:DockerBin). Volvé a ejecutar el instalador para reinstalar Docker Desktop.")
@@ -985,7 +1015,7 @@ function Test-StageStillValid {
   param([int]$Number)
   switch ($Number) {
     2 { return ((Invoke-Silent -FilePath $script:WslExe -ArgumentList @('--status') -Environment @{ WSL_UTF8 = '1' }).ExitCode -eq 0) }
-    3 { return (Test-Path -LiteralPath $script:DockerBin) }
+    3 { return (Update-DockerPaths) }
     5 { return ((Test-Path -LiteralPath $script:ComposeFile) -and (Test-Path -LiteralPath $script:EnvFile)) }
     6 {
       $images = @("$($script:ProjectName)-api", "$($script:ProjectName)-$($script:Prof.WorkerService)")
