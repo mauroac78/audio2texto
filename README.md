@@ -89,12 +89,13 @@ Audio2text/
 │   │   └── benchmark.py          # Batería de rendimiento y calidad
 │   └── tests/                    # unit / contract / integration / slow
 ├── docker/                       # Dockerfile.api, worker-cpu, worker-gpu, docker-compose.yml, Caddyfile, .env.docker.example
+├── install/                      # Instalador de Windows: Instalar-Audio2text.bat, install.ps1, lib/ (módulos) y tests/ (Pester)
 ├── notebooks/
 │   └── benchmark_colab.ipynb     # Benchmark GPU en Google Colab (Whisper large-v3/turbo, diarización y chrF)
 ├── web/                          # Frontend React 18 + TypeScript + Vite + Tailwind (compila en web/dist)
 └── docs/
     ├── compat-matrix.md          # Matriz de versiones fijadas
-    ├── deployment.md             # Guía Docker (CPU/GPU), PostgreSQL, VPN privada y Caddy HTTPS
+    ├── deployment.md             # Guía Docker (CPU/GPU), PostgreSQL, VPN privada, Caddy HTTPS e instalador de Windows
     ├── benchmarks/               # DATASETS.md y reportes CPU generados
     ├── specs/                    # quick-hash-vectors.json
     └── superpowers/              # Especificación de diseño v3 y planes por hito
@@ -310,6 +311,7 @@ docker compose -f docker/docker-compose.yml --profile gpu up -d --build
 docker compose -f docker/docker-compose.yml --profile gpu --profile https up -d --build
 ```
 
+- **Instalador de Windows en un solo archivo:** en una PC nueva alcanza con copiar [install/Instalar-Audio2text.bat](install/Instalar-Audio2text.bat) y ejecutarlo con doble clic. Detecta si hay GPU NVIDIA (o instala para CPU), instala WSL2 y Docker Desktop, construye y levanta la app, descarga los modelos, muestra el avance con tiempo restante y corre una prueba de rendimiento. Detalle en [docs/deployment.md](docs/deployment.md#6-instalador-de-windows-una-pc-nueva-gpu-o-cpu).
 - Detalle completo de variables, migración Alembic inicial, VPN privada recomendada (Tailscale / WireGuard), Caddy HTTPS y *rate limiting*: [docs/deployment.md](docs/deployment.md) y [docker/docker-compose.yml](docker/docker-compose.yml).
 - Benchmark GPU remoto en Google Colab: abrí [notebooks/benchmark_colab.ipynb](notebooks/benchmark_colab.ipynb) para medir `medium`, `large-v3` y `large-v3-turbo` en CUDA (`float16` / `int8_float16`, `sequential` / `batched`) y comparar traducción (`argos`, `madlad`, `m2m100`, `translategemma`) por `chrF`.
 

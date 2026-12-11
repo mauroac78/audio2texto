@@ -96,6 +96,15 @@ foreach ($key in $PSBoundParameters.Keys) {
   else { $script:ForwardArgs += "-$key"; $script:ForwardArgs += [string]$value }
 }
 
+# La rama también puede venir del .bat (variable A2T_REF). La ventana elevada no hereda las
+# variables de entorno, así que se reenvía como argumento.
+$script:RefExplicit = $PSBoundParameters.ContainsKey('Ref')
+if (-not $script:RefExplicit -and $env:A2T_REF) {
+  $Ref = $env:A2T_REF
+  $script:RefExplicit = $true
+  $script:ForwardArgs += @('-Ref', $Ref)
+}
+
 # ---------------------------------------------------------------------------------------------
 # Utilidades generales
 # ---------------------------------------------------------------------------------------------
@@ -1040,7 +1049,9 @@ try {
     $script:Relaunched = $true   # La ventana elevada hace su propia pausa al final.
     try { $child = Start-Process -FilePath 'powershell.exe' -ArgumentList $argLine -Verb RunAs -Wait -PassThru }
     catch { throw (New-ExitError -Code 2 -Message 'No se otorgaron los permisos de administrador. Instalación cancelada.') }
-    throw (New-ExitError -Code $child.ExitCode -Message '')
+    $msg = if ($child.ExitCode -eq 0) { 'La instalación siguió en la ventana de administrador y terminó bien.' }
+    else { "La instalación siguió en la ventana de administrador y terminó con código $($child.ExitCode). Los detalles están en esa ventana y en el log ($($script:LogDir))." }
+    throw (New-ExitError -Code $child.ExitCode -Message $msg)
   }
 
   if ($DryRun) {
@@ -1169,7 +1180,7 @@ try {
     $script:State = New-InstallState -InstallDir $script:Dir -Mode $installMode -ModeReason $modeReason
   }
   $refToUse = $Ref
-  if (-not $PSBoundParameters.ContainsKey('Ref') -and ($script:State.PSObject.Properties.Name -contains 'Ref') -and $script:State.Ref) { $refToUse = $script:State.Ref }
+  if (-not $script:RefExplicit -and ($script:State.PSObject.Properties.Name -contains 'Ref') -and $script:State.Ref) { $refToUse = $script:State.Ref }
   Add-Member -InputObject $script:State -NotePropertyName 'Ref' -NotePropertyValue $refToUse -Force
   Set-InstallContext -InstallMode $script:State.Mode
 
