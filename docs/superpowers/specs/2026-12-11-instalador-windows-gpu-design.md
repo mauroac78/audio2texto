@@ -58,7 +58,7 @@ Es una herramienta personal: no es un instalador para distribuir a terceros.
 
 | # | Etapa | Peso | Cómo se mide el avance |
 |---|---|---|---|
-| 1 | Verificaciones: Windows 10 22H2 / 11 x64, administrador, ≥ 60 GB libres, ≥ 16 GB de RAM, virtualización activa, internet, `nvidia-smi` y driver ≥ 551 | 1 | Pasos |
+| 1 | Carpeta de instalación (§5.2.1) y verificaciones: Windows 10 22H2 / 11 x64, administrador, espacio libre (§5.2.1), ≥ 16 GB de RAM, virtualización activa, internet, `nvidia-smi` y driver ≥ 551 | 1 | Pasos |
 | 2 | WSL2: `wsl --install --no-distribution` / `wsl --update`. Reinicio si hace falta | 4 | Pasos |
 | 3 | Docker Desktop: descarga del instalador oficial (~600 MB) y `install --quiet --accept-license --backend=wsl-2`. Reinicio si hace falta | 10 | Bytes descargados y después pasos |
 | 4 | Arranque de Docker y prueba de GPU en un contenedor: `docker run --rm --gpus all nvidia/cuda:12.6.3-base-ubuntu22.04 nvidia-smi` | 4 | Pasos |
@@ -67,6 +67,23 @@ Es una herramienta personal: no es un instalador para distribuir a terceros.
 | 7 | Modelos: `small`, `medium`, `large-v3`, `large-v3-turbo`, `pyannote-community-1`, Argos (es↔en, es↔pt), en `C:\Audio2text\models` | 35 | Tamaño de la carpeta contra el tamaño esperado de cada modelo |
 | 8 | Levantar la app: `up -d`, esperar `/api/v1/health`, crear la API key y abrir el navegador | 3 | Pasos |
 | 9 | Prueba de rendimiento | 6 | Cantidad de modelos procesados |
+
+#### 5.2.1 Elección de la carpeta de instalación
+
+- Al empezar, el instalador **pregunta dónde instalar** con el selector de carpetas de Windows. Propone `C:\Audio2text` y permite crear una carpeta nueva. Si el selector no se puede abrir, lo pregunta por texto, con el mismo valor por defecto.
+- Debajo de la carpeta elegida van `app\` (código), `models\` (unos 8 GB), `data\` (trabajos procesados), `benchmarks\` y `api-key.txt`.
+- **Validaciones antes de seguir:**
+  - Tiene que ser una unidad local (no de red ni extraíble) y una ruta escribible.
+  - No puede estar dentro de `Program Files` ni de `Windows`.
+  - Tiene que estar vacía, o ser una instalación anterior de Audio2text (si tiene `app\docker\.env`). En ese caso pregunta si reinstalar conservando los datos.
+- **Espacio en disco, en dos lugares:**
+  - **20 GB o más en la unidad elegida**, para modelos y trabajos.
+  - **35 GB o más en C:**, porque Docker Desktop guarda las imágenes en su disco de WSL, que está en C: aunque la app vaya en otra unidad.
+  - Si las dos están en C:, se suman (55 GB).
+  - Si no alcanza, informa cuánto falta en cada unidad y vuelve a preguntar.
+- Se puede saltear la pregunta con `-InstallDir <ruta>`.
+- Al retomar después de un reinicio, usa la carpeta guardada en el estado y no vuelve a preguntar.
+- Las rutas con espacios están soportadas: van entre comillas en los comandos, y `MODELS_HOST_DIR` se escribe con barras `/` en el `.env`.
 
 **Tiempo restante:** en las etapas que se miden por bytes, se calcula con la velocidad promedio de los últimos 30 segundos. En las demás, con una duración de referencia por etapa, que se corrige con el ritmo real de la etapa en curso. El total suma lo que falta de la etapa actual más la referencia de las siguientes. Se muestra con `Write-Progress`, con dos barras: la general y la de la etapa, más una línea de texto sobre lo que está haciendo.
 
@@ -124,7 +141,7 @@ Es una herramienta personal: no es un instalador para distribuir a terceros.
 
 ## 7. Decisiones del constructor (mi criterio, se pueden cambiar)
 
-- Carpeta de instalación por defecto `C:\Audio2text`, con parámetro `-InstallDir` para cambiarla.
+- Carpeta de instalación: la elige el usuario (pedido explícito), con `C:\Audio2text` como sugerencia. En este documento, `C:\Audio2text` representa la carpeta elegida.
 - Avance en la consola con `Write-Progress`, en vez de una ventana gráfica: es más simple y robusto, y el log queda limpio.
 - Driver mínimo 551: la imagen `worker-gpu` usa CUDA 12.4, y las ruedas de torch `cu126` funcionan con cualquier driver de CUDA 12.
 - Modelos a medir: `small`, `medium`, `large-v3-turbo` y `large-v3`. `tiny` y `base` no aportan para medir GPU.
