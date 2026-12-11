@@ -49,3 +49,47 @@ Describe "Find-DockerDesktop" {
     Find-DockerDesktop -Candidates @('', $null, 'C:\Program Files\Docker\Docker') -PathExists { param($p) $false } | Should BeNullOrEmpty
   }
 }
+
+Describe "Test-HfTokenFormat" {
+  $good = 'hf_' + ('aB3' * 11) + 'x'   # 37 caracteres, como un token real
+  It "accepts a well-formed token" {
+    Test-HfTokenFormat -Token $good | Should BeNullOrEmpty
+  }
+  It "explains Ctrl+V when the prompt got the control character instead of the text" {
+    Test-HfTokenFormat -Token ([string][char]0x16) | Should Match 'clic derecho'
+  }
+  It "rejects other control characters too" {
+    Test-HfTokenFormat -Token ($good + [char]0x1B) | Should Match 'clic derecho'
+  }
+  It "rejects a token that does not start with hf_" {
+    Test-HfTokenFormat -Token ('xx_' + ('a' * 34)) | Should Match 'hf_'
+  }
+  It "rejects a token that is too short (only part of it was pasted)" {
+    Test-HfTokenFormat -Token 'hf_abc123' | Should Match 'corto'
+  }
+  It "rejects spaces inside the token" {
+    Test-HfTokenFormat -Token ('hf_' + ('a' * 17) + ' ' + ('b' * 17)) | Should Match 'espacio'
+  }
+  It "never echoes the token in the message" {
+    $partial = 'hf_SECRETpart1'
+    Test-HfTokenFormat -Token $partial | Should Not Match 'SECRET'
+  }
+}
+
+Describe "Get-HfTokenAccess" {
+  It "200 -> Ok" { (Get-HfTokenAccess -StatusCode 200).Result | Should Be 'Ok' }
+  It "302 redirect to the file -> Ok" { (Get-HfTokenAccess -StatusCode 302).Result | Should Be 'Ok' }
+  It "401 -> Invalid" {
+    $r = Get-HfTokenAccess -StatusCode 401
+    $r.Result | Should Be 'Invalid'
+    $r.Message | Should Match 'no es válido'
+  }
+  It "403 -> NotAccepted, with the model page and the fine-grained hint" {
+    $r = Get-HfTokenAccess -StatusCode 403
+    $r.Result | Should Be 'NotAccepted'
+    $r.Message | Should Match 'speaker-diarization-community-1'
+    $r.Message | Should Match 'gated'
+  }
+  It "no answer (0) -> Unknown" { (Get-HfTokenAccess -StatusCode 0).Result | Should Be 'Unknown' }
+  It "500 -> Unknown" { (Get-HfTokenAccess -StatusCode 500).Result | Should Be 'Unknown' }
+}

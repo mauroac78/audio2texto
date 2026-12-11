@@ -63,6 +63,7 @@ $script:DockerResources = Join-Path $env:ProgramFiles 'Docker\Docker\resources\b
 $script:DockerBin = Join-Path $script:DockerResources 'docker.exe'
 $script:DockerDesktopExe = Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
 $script:MinWslVersion = [version]'2.1.5'   # Mínimo que pide Docker Desktop
+$script:PyannoteRepo = 'pyannote/speaker-diarization-community-1'
 $script:DockerInstallerUrl = 'https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe'
 # Misma versión de CUDA que worker-gpu: si el driver no la soporta, la prueba falla acá y no al procesar.
 $script:GpuTestImage = 'nvidia/cuda:12.8.1-base-ubuntu22.04'
@@ -833,12 +834,56 @@ function Read-HfToken {
   Write-Host '  1. Creá un token de lectura en https://huggingface.co/settings/tokens'
   Write-Host '  2. Aceptá las condiciones en https://huggingface.co/pyannote/speaker-diarization-community-1'
   Write-Host '  El token no se guarda en disco ni en el log.'
-  $secure = Read-Host -AsSecureString 'Pegá el token (no se muestra) o presioná Enter para seguir sin identificación de hablantes'
-  $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
-  try { $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
-  finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
-  if ($null -eq $plain) { return '' }
-  return $plain.Trim()
+  while ($true) {
+    $secure = Read-Host -AsSecureString 'Pegá el token con clic derecho (no se muestra) o presioná Enter para seguir sin identificación de hablantes'
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+    try { $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+    if ($null -eq $plain) { $plain = '' }
+    $plain = $plain.Trim()
+    if (-not $plain) { return '' }
+
+    $formatProblem = Test-HfTokenFormat -Token $plain
+    if ($formatProblem) { Write-Bad $formatProblem; continue }
+
+    # Sin switch: dentro de un switch, break y continue actúan sobre el switch y no sobre el bucle.
+    $verify = $true
+    while ($verify) {
+      Write-Host 'Verificando el token con Hugging Face…'
+      $check = Get-HfTokenAccess -StatusCode (Get-HfTokenStatusCode -Token $plain)
+      if ($check.Result -eq 'Ok') { Write-Ok $check.Message; return $plain }
+      if ($check.Result -eq 'Unknown') { Write-Warn "$($check.Message) Se usa igual; si falla, se va a pedir de nuevo."; return $plain }
+      Write-Bad $check.Message
+      $verify = $false
+      if ($check.Result -eq 'NotAccepted') {
+        $choice = Read-Choice -Title '¿Qué querés hacer?' -Options @('Ya acepté las condiciones: verificar de nuevo', 'Ingresar otro token', 'Seguir sin identificación de hablantes')
+        if ($choice -eq 3) { return '' }
+        $verify = ($choice -eq 1)
+      }
+    }
+  }
+}
+
+function Get-HfTokenStatusCode {
+  # Pide (sin descargar) un archivo del modelo de pyannote con el token. Devuelve el código HTTP o 0 si no hubo respuesta.
+  param([string]$Token)
+  $req = [System.Net.HttpWebRequest]::Create("https://huggingface.co/$($script:PyannoteRepo)/resolve/main/config.yaml")
+  $req.Method = 'HEAD'
+  $req.AllowAutoRedirect = $false   # Con acceso, Hugging Face redirige al archivo: alcanza con ver el 302.
+  $req.Timeout = 20000
+  $req.UserAgent = 'Audio2text-instalador'
+  $req.Headers.Add('Authorization', "Bearer $Token")
+  $resp = $null
+  try {
+    $resp = $req.GetResponse()
+    return [int]$resp.StatusCode
+  }
+  catch [System.Net.WebException] {
+    if ($_.Exception.Response) { return [int]$_.Exception.Response.StatusCode }
+    return 0
+  }
+  catch { return 0 }
+  finally { if ($resp) { $resp.Close() } }
 }
 
 function Get-ModelsMarkerPath { return (Join-Path $script:Dir ("models\.instalador-{0}.ok" -f $script:State.Mode.ToLower())) }

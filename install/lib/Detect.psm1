@@ -131,4 +131,42 @@ function Get-DockerDesktopCandidates {
   return @($list | Select-Object -Unique)
 }
 
-Export-ModuleMember -Function ConvertFrom-NvidiaSmiCsv, Get-NvidiaSmiPath, Get-SystemFacts, ConvertFrom-WslVersionText, Get-WslVersion, Find-DockerDesktop, Get-DockerDesktopCandidates
+$script:HfModelPage = 'https://huggingface.co/pyannote/speaker-diarization-community-1'
+
+function Test-HfTokenFormat {
+  # Devuelve $null si el texto parece un token de Hugging Face, o el motivo si no.
+  # El mensaje nunca incluye el token.
+  [CmdletBinding()]
+  param([AllowEmptyString()][string]$Token)
+  if ($Token -match '[\x00-\x1F\x7F]') {
+    # En la consola de Windows PowerShell, Ctrl+V en un pedido oculto llega como el carácter 0x16.
+    return 'Llegó un carácter de control en lugar del token: en esta ventana Ctrl+V no pega. Pegá el token con clic derecho.'
+  }
+  if ($Token -match '\s') { return 'El token tiene un espacio en el medio: copialo de nuevo, sin espacios.' }
+  if (-not $Token.StartsWith('hf_')) { return 'Los tokens de Hugging Face empiezan con hf_. Revisá que hayas copiado el token completo.' }
+  if ($Token.Length -lt 30) {
+    return "El token es demasiado corto ($($Token.Length) caracteres; suelen tener 37). Puede que se haya pegado solo una parte."
+  }
+  if ($Token -notmatch '^hf_[A-Za-z0-9]+$') { return 'El token tiene caracteres que un token de Hugging Face no lleva. Copialo de nuevo.' }
+  return $null
+}
+
+function Get-HfTokenAccess {
+  # Interpreta la respuesta de Hugging Face al pedir un archivo del modelo de pyannote con el token.
+  # 0 = no hubo respuesta (sin conexión, proxy, tiempo agotado).
+  [CmdletBinding()]
+  param([int]$StatusCode)
+  if ($StatusCode -ge 200 -and $StatusCode -lt 400) {
+    return @{ Result = 'Ok'; Message = 'Token válido y con acceso al modelo de pyannote.' }
+  }
+  if ($StatusCode -eq 401) {
+    return @{ Result = 'Invalid'; Message = 'Hugging Face dice que el token no es válido. Revisá que esté completo o creá uno nuevo en https://huggingface.co/settings/tokens' }
+  }
+  if ($StatusCode -eq 403) {
+    return @{ Result = 'NotAccepted'; Message = ("El token es válido, pero no tiene acceso al modelo. Aceptá las condiciones en {0} (con la misma cuenta del token). Si el token es de tipo 'Fine-grained', activale 'Read access to contents of all public gated repos you can access'." -f $script:HfModelPage) }
+  }
+  $what = if ($StatusCode -eq 0) { 'no hubo respuesta' } else { "respondió con código $StatusCode" }
+  return @{ Result = 'Unknown'; Message = "No se pudo verificar el token con Hugging Face ($what)." }
+}
+
+Export-ModuleMember -Function ConvertFrom-NvidiaSmiCsv, Get-NvidiaSmiPath, Get-SystemFacts, ConvertFrom-WslVersionText, Get-WslVersion, Find-DockerDesktop, Get-DockerDesktopCandidates, Test-HfTokenFormat, Get-HfTokenAccess
