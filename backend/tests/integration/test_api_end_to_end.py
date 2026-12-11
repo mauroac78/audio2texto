@@ -32,6 +32,56 @@ def _make_wav_bytes(tmp_path) -> bytes:
     return wav.read_bytes()
 
 
+def _status_with_worker_info(tmp_path, *, embedded: bool, info: dict | None) -> dict:
+    if info is not None:
+        (tmp_path / "worker-info.json").write_text(json.dumps(info), encoding="utf-8")
+    settings = Settings(
+        data_dir=tmp_path,
+        bootstrap_api_key="a2t_test_key_abcdefghijklmnopqrstuvwxyz1234",
+        embedded_worker=embedded,
+        asr_backend="fake",
+        default_whisper_model="tiny",
+        allowed_models="tiny,base,small",
+    )
+    with TestClient(create_app(settings)) as client:
+        st = client.get("/api/v1/system/status", headers={"X-API-Key": settings.bootstrap_api_key})
+        assert st.status_code == 200
+        return st.json()
+
+
+GPU_WORKER = {
+    "device": "cuda",
+    "compute_type": "float16",
+    "asr_mode": "batched",
+    "gpu_name": "NVIDIA GeForce RTX 5080 Laptop GPU",
+    "started_at": "2026-12-11T22:14:49+00:00",
+}
+
+
+def test_system_status_reports_the_separate_worker_settings(tmp_path):
+    """In Docker the API container has no DEVICE/COMPUTE_TYPE: it showed "cpu · int8" while the GPU
+    worker transcribed with cuda/float16."""
+    body = _status_with_worker_info(tmp_path, embedded=False, info=GPU_WORKER)
+    assert body["device"] == "cuda"
+    assert body["compute_type"] == "float16"
+    assert body["asr_mode"] == "batched"
+    assert body["gpu_name"] == "NVIDIA GeForce RTX 5080 Laptop GPU"
+    assert body["worker_started_at"] == "2026-12-11T22:14:49+00:00"
+
+
+def test_system_status_without_worker_info_uses_the_api_settings(tmp_path):
+    body = _status_with_worker_info(tmp_path, embedded=False, info=None)
+    assert body["device"] == "cpu"
+    assert body["gpu_name"] is None
+
+
+def test_system_status_with_embedded_worker_ignores_a_stale_file(tmp_path):
+    """With the embedded worker the API process is the worker: its own settings are the real ones."""
+    body = _status_with_worker_info(tmp_path, embedded=True, info=GPU_WORKER)
+    assert body["device"] == "cpu"
+    assert body["gpu_name"] is None
+
+
 def test_api_health_auth_system_status_and_ml_isolation(tmp_path):
     settings = Settings(
         data_dir=tmp_path,

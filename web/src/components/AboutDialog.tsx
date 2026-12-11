@@ -240,7 +240,8 @@ export function AboutDialog({ open, systemStatus, onClose }: AboutDialogProps) {
             (systemStatus ? (
               <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
                 {[
-                  ["Hardware", `${systemStatus.device} · ${systemStatus.compute_type}`],
+                  ...(systemStatus.gpu_name ? [["Placa de video", systemStatus.gpu_name]] : []),
+                  ["Hardware", `${formatDevice(systemStatus.device)} · ${systemStatus.compute_type}`],
                   ["Modelo por defecto", systemStatus.default_whisper_model],
                   ["Modo ASR", systemStatus.asr_mode],
                   ["Python", systemStatus.python_version],
@@ -252,7 +253,9 @@ export function AboutDialog({ open, systemStatus, onClose }: AboutDialogProps) {
                 ].map(([k, v]) => (
                   <div
                     key={k}
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-950/60"
+                    className={`rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-950/60 ${
+                      k === "Placa de video" ? "col-span-full" : ""
+                    }`}
                   >
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">{k}</p>
                     <p className="truncate font-medium text-slate-800 dark:text-slate-100" title={v}>
@@ -268,4 +271,12 @@ export function AboutDialog({ open, systemStatus, onClose }: AboutDialogProps) {
       </div>
     </div>
   );
+}
+
+/** "cuda" -> "GPU (CUDA)", "cpu" -> "CPU"; anything else as reported. */
+function formatDevice(device: string): string {
+  const d = device.toLowerCase();
+  if (d.startsWith("cuda")) return "GPU (CUDA)";
+  if (d === "cpu") return "CPU";
+  return device;
 }

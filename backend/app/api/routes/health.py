@@ -14,6 +14,7 @@ from app.api.deps import (
 )
 from app.api.schemas import HealthResponse
 from app.core.config import Settings
+from app.core.worker_info import read_worker_info
 from app.db.models import ApiKey
 from app.models.manager import ModelManager
 from app.pipeline.media import get_ffmpeg_version
@@ -36,10 +37,16 @@ def system_status(
     storage: StorageService = Depends(get_storage),
     queue: JobQueue = Depends(get_job_queue),
 ) -> dict[str, Any]:
+    # A separate worker (Docker) records the settings it really uses; the API's own DEVICE and
+    # COMPUTE_TYPE are only right when the worker runs inside the API process.
+    worker = None if settings.embedded_worker else read_worker_info(settings.resolved_data_dir)
+    worker = worker or {}
     return {
-        "device": settings.device,
-        "compute_type": settings.compute_type,
-        "asr_mode": settings.asr_mode,
+        "device": worker.get("device") or settings.device,
+        "compute_type": worker.get("compute_type") or settings.compute_type,
+        "asr_mode": worker.get("asr_mode") or settings.asr_mode,
+        "gpu_name": worker.get("gpu_name"),
+        "worker_started_at": worker.get("started_at"),
         "default_whisper_model": settings.default_whisper_model,
         "allowed_models": settings.allowed_models_list,
         "python_version": sys.version.split()[0],

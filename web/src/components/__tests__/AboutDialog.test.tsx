@@ -87,6 +87,27 @@ describe("AboutDialog", () => {
     expect(host.textContent).toContain("GPL");
   });
 
+  it("shows the worker's device, precision and GPU on the Server tab", () => {
+    act(() => {
+      root.render(
+        <AboutDialog
+          open
+          systemStatus={{ ...status, device: "cuda", compute_type: "float16", gpu_name: "NVIDIA GeForce RTX 5080 Laptop GPU" }}
+          onClose={vi.fn()}
+        />,
+      );
+    });
+    act(() => tab("Servidor").click());
+    expect(host.textContent).toContain("GPU (CUDA) · float16");
+    expect(host.textContent).toContain("NVIDIA GeForce RTX 5080 Laptop GPU");
+  });
+
+  it("names the CPU plainly when there is no GPU", () => {
+    render();
+    act(() => tab("Servidor").click());
+    expect(host.textContent).toContain("CPU · int8");
+  });
+
   it("shows the legal notice and closes with Escape", () => {
     const onClose = render();
     act(() => tab("Aviso legal").click());
