@@ -157,3 +157,13 @@ def test_compose_exposes_diarization_model_and_frame_settings() -> None:
 def test_dockerignore_excludes_local_logo_sources() -> None:
     lines = (REPO_ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
     assert "web/pic" in lines
+
+
+def test_workers_start_after_the_api_has_migrated_the_database() -> None:
+    """The API runs alembic upgrade head before it is healthy. A worker that started earlier used to create
+    the tables itself, and then the migration failed on every API restart (relation already exists)."""
+    data = yaml.safe_load((REPO_ROOT / "docker" / "docker-compose.yml").read_text(encoding="utf-8"))
+    for name in ("worker-cpu", "worker-gpu"):
+        deps = data["services"][name].get("depends_on", {})
+        assert deps.get("api", {}).get("condition") == "service_healthy", f"{name} must wait for a healthy api"
+        assert deps.get("db", {}).get("condition") == "service_healthy"

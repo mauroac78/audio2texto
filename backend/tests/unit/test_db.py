@@ -98,3 +98,14 @@ def test_jobs_is_favorite_default_compiles_for_postgresql():
     ddl = str(CreateTable(Job.__table__).compile(dialect=postgresql.dialect()))
     line = next(l for l in ddl.splitlines() if "is_favorite" in l)
     assert "DEFAULT false" in line
+
+
+def test_init_db_leaves_the_postgresql_schema_to_alembic():
+    """On PostgreSQL the schema belongs to Alembic. create_all() there created the tables without an
+    alembic_version row, and the API's "alembic upgrade head" then failed on every start."""
+    from sqlalchemy import create_engine
+
+    # Nothing listens on port 1: any attempt to connect (create_all included) raises.
+    engine = create_engine("postgresql+psycopg://u:p@127.0.0.1:1/nada", connect_args={"connect_timeout": 2})
+    init_db(engine)
+    engine.dispose()
