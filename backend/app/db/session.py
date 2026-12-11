@@ -46,6 +46,11 @@ def create_session_factory(engine: Engine) -> sessionmaker[Session]:
 
 
 def init_db(engine: Engine) -> None:
+    if engine.dialect.name == "postgresql":
+        # The schema belongs to Alembic: the API runs "alembic upgrade head" before it starts.
+        # create_all() here would create the tables without an alembic_version row, and the next
+        # migration would then fail with "relation already exists" on every start.
+        return
     Base.metadata.create_all(bind=engine)
     _add_missing_sqlite_columns(engine)
 

@@ -1,0 +1,1354 @@
+﻿<#
+.SYNOPSIS
+  Instalador de Audio2text para Windows con Docker, en modo GPU (NVIDIA) o CPU.
+
+.DESCRIPTION
+  Detecta si hay una GPU NVIDIA utilizable, instala WSL2 y Docker Desktop si faltan, baja el código,
+  construye las imágenes del modo elegido, descarga los modelos, levanta la app en http://127.0.0.1:8000
+  y corre una prueba de rendimiento. Guarda el estado para retomar después de un reinicio o una falla.
+  Spec: docs/superpowers/specs/2026-12-11-instalador-windows-docker-design.md
+
+  Códigos de salida: 0 OK, 1 falla de etapa (con log), 2 cancelado por el usuario,
+  3 verificación previa no superada.
+
+.PARAMETER InstallDir
+  Carpeta de instalación. Si no se indica, se pregunta (o se usa la del estado al retomar).
+.PARAMETER Mode
+  Auto (por defecto) detecta la GPU; Gpu o Cpu fuerzan el modo.
+.PARAMETER Resume
+  Lo usa el reinicio automático: retoma con el modo y la carpeta guardados, sin volver a preguntar.
+.PARAMETER DryRun
+  Solo detecta el modo, corre las verificaciones y muestra el plan. No instala ni escribe nada. Exige -InstallDir.
+.PARAMETER Benchmark
+  Vuelve a correr solo la prueba de rendimiento sobre la instalación existente.
+.PARAMETER Ref
+  Rama del repositorio a descargar (por defecto master).
+.PARAMETER Launcher
+  Ruta del .bat que lanzó el instalador; se usa para retomar después de un reinicio.
+.PARAMETER NoPause
+  No espera una tecla al terminar.
+#>
+[CmdletBinding()]
+param(
+  [string]$InstallDir,
+  [ValidateSet('Auto', 'Gpu', 'Cpu')][string]$Mode = 'Auto',
+  [switch]$Resume,
+  [switch]$DryRun,
+  [switch]$Benchmark,
+  [string]$Ref = 'master',
+  [string]$Launcher,
+  [switch]$NoPause
+)
+
+Set-StrictMode -Version 2.0
+$ErrorActionPreference = 'Stop'
+
+foreach ($moduleName in 'Progress', 'Mode', 'Detect', 'State', 'Runner', 'Bench') {
+  Import-Module (Join-Path $PSScriptRoot "lib\$moduleName.psm1") -Force -DisableNameChecking
+}
+
+# ---------------------------------------------------------------------------------------------
+# Constantes
+# ---------------------------------------------------------------------------------------------
+$script:Repo = 'mauroac78/audio2texto'
+$script:AppDataDir = Join-Path $env:LOCALAPPDATA 'Audio2text'
+$script:StatePath = Join-Path $script:AppDataDir 'install-state.json'
+$script:LogDir = Join-Path $script:AppDataDir 'logs'
+$script:RunOnceKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce'
+$script:RunOnceName = 'Audio2textInstall'
+$script:RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+# Rutas por defecto (instalación para todos los usuarios). Update-DockerPaths las cambia si Docker Desktop
+# ya está instalado en otro lugar, por ejemplo por usuario en %LOCALAPPDATA%\Programs\DockerDesktop.
+$script:DockerResources = Join-Path $env:ProgramFiles 'Docker\Docker\resources\bin'
+$script:DockerBin = Join-Path $script:DockerResources 'docker.exe'
+$script:DockerDesktopExe = Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
+$script:MinWslVersion = [version]'2.1.5'   # Mínimo que pide Docker Desktop
+$script:PyannoteRepo = 'pyannote/speaker-diarization-community-1'
+$script:DockerInstallerUrl = 'https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe'
+# Misma versión de CUDA que worker-gpu: si el driver no la soporta, la prueba falla acá y no al procesar.
+$script:GpuTestImage = 'nvidia/cuda:12.8.1-base-ubuntu22.04'
+$script:DriversUrl = 'https://www.nvidia.com/es-la/drivers/'
+$script:AppUrl = 'http://127.0.0.1:8000'
+$script:HealthUrl = 'http://127.0.0.1:8000/api/v1/health'
+$script:ProjectName = 'audio2text'
+$script:ArgosPairs = @('es-en', 'en-es', 'es-pt', 'pt-es')
+$script:MinWindowsBuild = 19045   # Windows 10 22H2
+$script:WslExe = Join-Path $env:windir 'System32\wsl.exe'
+
+# Contexto de la instalación en curso (lo completan Set-InstallContext y las etapas).
+$script:State = $null
+$script:Dir = $null
+$script:Prof = $null
+$script:Plan = $null
+$script:Title = 'Instalando Audio2text'
+$script:GpuName = ''
+$script:Stage = 0
+$script:StageStart = Get-Date
+$script:ComposeFile = $null
+$script:EnvFile = $null
+$script:BenchSummary = @()
+$script:HfTokenGiven = $false
+$script:Warnings = New-Object System.Collections.Generic.List[string]
+
+# Argumentos con que se llamó, para relanzar elevado.
+$script:ForwardArgs = @()
+foreach ($key in $PSBoundParameters.Keys) {
+  $value = $PSBoundParameters[$key]
+  if ($value -is [System.Management.Automation.SwitchParameter]) {
+    if ($value.IsPresent) { $script:ForwardArgs += "-$key" }
+  }
+  else { $script:ForwardArgs += "-$key"; $script:ForwardArgs += [string]$value }
+}
+
+# La rama también puede venir del .bat (variable A2T_REF). La ventana elevada no hereda las
+# variables de entorno, así que se reenvía como argumento.
+$script:RefExplicit = $PSBoundParameters.ContainsKey('Ref')
+if (-not $script:RefExplicit -and $env:A2T_REF) {
+  $Ref = $env:A2T_REF
+  $script:RefExplicit = $true
+  $script:ForwardArgs += @('-Ref', $Ref)
+}
+
+# ---------------------------------------------------------------------------------------------
+# Utilidades generales
+# ---------------------------------------------------------------------------------------------
+function New-ExitError {
+  # Termina el instalador con un código de salida y un mensaje, sin tratarlo como falla de etapa.
+  param([int]$Code, [string]$Message)
+  $e = New-Object System.Exception $Message
+  $e.Data['A2TExitCode'] = $Code
+  return $e
+}
+
+function Write-Ok([string]$Text) { Write-Host "  [OK] $Text" -ForegroundColor Green }
+function Write-Warn([string]$Text) { Write-Host "  [!]  $Text" -ForegroundColor Yellow; $script:Warnings.Add($Text) }
+function Write-Bad([string]$Text) { Write-Host "  [X]  $Text" -ForegroundColor Red }
+
+function Write-Utf8NoBom {
+  param([string]$Path, [string]$Text)
+  $parent = Split-Path -Parent $Path
+  if ($parent -and -not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
+  [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding $false))
+}
+
+function Read-Choice {
+  param([string]$Title, [string[]]$Options)
+  Write-Host ''
+  Write-Host $Title -ForegroundColor Cyan
+  for ($i = 0; $i -lt $Options.Count; $i++) { Write-Host ('  {0}) {1}' -f ($i + 1), $Options[$i]) }
+  while ($true) {
+    $answer = Read-Host 'Elegí una opción'
+    $n = 0
+    if ([int]::TryParse($answer, [ref]$n) -and $n -ge 1 -and $n -le $Options.Count) {
+      Write-Host "Elegido: $($Options[$n - 1])"
+      return $n
+    }
+  }
+}
+
+function Read-YesNo {
+  param([string]$Question, [bool]$Default = $true)
+  $suffix = if ($Default) { '[S/n]' } else { '[s/N]' }
+  while ($true) {
+    $answer = ([string](Read-Host "$Question $suffix")).Trim().ToLower()
+    if ($answer -eq '') { return $Default }
+    if (@('s', 'si', 'sí', 'y', 'yes') -contains $answer) { return $true }
+    if (@('n', 'no') -contains $answer) { return $false }
+  }
+}
+
+function Test-IsAdmin {
+  $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+  return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Invoke-Silent {
+  # Ejecuta un programa sin escribir su salida en la consola ni en el log.
+  param([string]$FilePath, [string[]]$ArgumentList, [hashtable]$Environment)
+  try {
+    return (Invoke-Logged -FilePath $FilePath -ArgumentList $ArgumentList -Environment $Environment -LogWriter { param($l) })
+  }
+  catch { return @{ ExitCode = -1; Tail = @($_.Exception.Message) } }
+}
+
+function Get-FolderBytes {
+  param([string]$Path)
+  if (-not (Test-Path -LiteralPath $Path)) { return [long]0 }
+  # Suma a mano: con la carpeta vacía, Measure-Object no devuelve nada en PS 5.1 y leer .Sum
+  # falla en modo estricto.
+  $total = [long]0
+  foreach ($f in @(Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue)) { $total += $f.Length }
+  return $total
+}
+
+function Test-Internet {
+  try {
+    $req = [Net.HttpWebRequest]::Create('https://github.com/')
+    $req.Method = 'HEAD'
+    $req.Timeout = 10000
+    $req.UserAgent = 'Audio2text-instalador'
+    $resp = $req.GetResponse()
+    $resp.Close()
+    return $true
+  }
+  catch [Net.WebException] {
+    if ($_.Exception.Response) { $_.Exception.Response.Close(); return $true }
+    return $false
+  }
+  catch { return $false }
+}
+
+# ---------------------------------------------------------------------------------------------
+# Avance
+# ---------------------------------------------------------------------------------------------
+function Set-InstallContext {
+  param([string]$InstallMode)
+  $script:Prof = Get-ModeProfile -Mode $InstallMode
+  $script:Plan = Get-StagePlan -Mode $InstallMode
+  $script:Title = if ($InstallMode -eq 'Gpu') { "Instalando Audio2text (GPU: $($script:GpuName))" } else { 'Instalando Audio2text (CPU)' }
+  if ($script:Dir) {
+    $script:ComposeFile = Join-Path $script:Dir 'app\docker\docker-compose.yml'
+    $script:EnvFile = Join-Path $script:Dir 'app\docker\.env'
+  }
+}
+
+function Start-Stage {
+  param([int]$Number)
+  $script:Stage = $Number
+  $script:StageStart = Get-Date
+  Write-Host ''
+  Write-Host ('=== Etapa {0}/9: {1} ===' -f $Number, $script:Plan[$Number - 1].Name) -ForegroundColor Cyan
+  Update-StageProgress -Fraction 0 -Status 'Empezando…'
+}
+
+function Update-StageProgress {
+  param([double]$Fraction, [string]$Status, [double]$BytesPerSecond = 0, [long]$BytesRemaining = -1)
+  if (-not $script:Plan -or $script:Stage -lt 1) { return }
+  $f = [math]::Min([double]1.0, [math]::Max([double]0.0, $Fraction))
+  $elapsed = ((Get-Date) - $script:StageStart).TotalSeconds
+  $overall = Get-OverallPercent -Plan $script:Plan -CurrentStage $script:Stage -StageFraction $f
+  $eta = Get-EtaSeconds -Plan $script:Plan -CurrentStage $script:Stage -StageFraction $f -StageElapsedSeconds $elapsed -BytesPerSecond $BytesPerSecond -BytesRemaining $BytesRemaining
+  if (-not $Status) { $Status = 'Trabajando…' }
+  Write-Progress -Id 1 -Activity $script:Title -Status ('Total {0:0}% · tiempo restante {1}' -f $overall, (Format-Eta $eta)) -PercentComplete ([int][math]::Floor($overall))
+  Write-Progress -Id 2 -ParentId 1 -Activity ('Etapa {0}/9: {1}' -f $script:Stage, $script:Plan[$script:Stage - 1].Name) -Status $Status -PercentComplete ([int][math]::Floor($f * 100))
+}
+
+# ---------------------------------------------------------------------------------------------
+# Descargas
+# ---------------------------------------------------------------------------------------------
+function Save-UrlToFile {
+  param([string]$Url, [string]$OutFile, [double]$From, [double]$To, [string]$Label)
+  $req = [Net.HttpWebRequest]::Create($Url)
+  $req.UserAgent = 'Audio2text-instalador'
+  $req.Timeout = 30000
+  $req.ReadWriteTimeout = 120000
+  $req.AllowAutoRedirect = $true
+  $resp = $req.GetResponse()
+  try {
+    $total = [long]$resp.ContentLength
+    $inStream = $resp.GetResponseStream()
+    $outStream = [IO.File]::Create($OutFile)
+    $done = [long]0
+    try {
+      $buffer = New-Object byte[] (1MB)
+      $clock = [Diagnostics.Stopwatch]::StartNew()
+      $samples = New-Object System.Collections.ArrayList
+      $lastUi = -1.0
+      while (($read = $inStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+        $outStream.Write($buffer, 0, $read)
+        $done += $read
+        $t = $clock.Elapsed.TotalSeconds
+        if ($t - $lastUi -ge 1) {
+          $lastUi = $t
+          [void]$samples.Add(@{ T = $t; Bytes = $done })
+          while ($samples.Count -gt 120) { $samples.RemoveAt(0) }
+          $rate = [double](Get-RollingRate -Samples $samples.ToArray())
+          if ($total -gt 0) {
+            $f = $From + ($To - $From) * ($done / $total)
+            $status = '{0}: {1:0} de {2:0} MB · {3:0.0} MB/s' -f $Label, ($done / 1MB), ($total / 1MB), ($rate / 1MB)
+            Update-StageProgress -Fraction $f -Status $status -BytesPerSecond $rate -BytesRemaining ($total - $done)
+          }
+          else {
+            $status = '{0}: {1:0} MB · {2:0.0} MB/s' -f $Label, ($done / 1MB), ($rate / 1MB)
+            Update-StageProgress -Fraction ($From + ($To - $From) * 0.5) -Status $status
+          }
+        }
+      }
+    }
+    finally {
+      $outStream.Dispose()
+      $inStream.Dispose()
+    }
+    if ($total -gt 0 -and $done -ne $total) { throw "descarga incompleta ($done de $total bytes)" }
+    Write-Host ('Descargado {0}: {1:0.0} MB' -f $Label, ($done / 1MB))
+  }
+  finally { $resp.Close() }
+}
+
+function Invoke-Download {
+  param([string]$Url, [string]$OutFile, [string]$StageName, [string]$Label, [double]$From = 0, [double]$To = 1)
+  Write-Host "Descargando $Label desde $Url"
+  for ($attempt = 1; $attempt -le 3; $attempt++) {
+    try {
+      Save-UrlToFile -Url $Url -OutFile $OutFile -From $From -To $To -Label $Label
+      return
+    }
+    catch {
+      $why = $_.Exception.Message
+      if ($attempt -ge 3) {
+        throw (New-StageError -Stage $StageName -Message "No se pudo descargar $Label ($Url): $why. Revisá la conexión a internet y volvé a ejecutar el instalador.")
+      }
+      Write-Host "La descarga falló ($why). Reintento $($attempt + 1) de 3 en 5 s…" -ForegroundColor Yellow
+      Start-Sleep -Seconds 5
+    }
+  }
+}
+
+# ---------------------------------------------------------------------------------------------
+# Reinicio y reanudación
+# ---------------------------------------------------------------------------------------------
+function Get-ResumeCommand {
+  param([string[]]$ExtraArgs = @())
+  $tail = ConvertTo-CommandLine (@('-Resume') + $ExtraArgs)
+  $bat = $null
+  if ($Launcher -and (Test-Path -LiteralPath $Launcher)) { $bat = $Launcher }
+  elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Instalar-Audio2text.bat')) { $bat = Join-Path $PSScriptRoot 'Instalar-Audio2text.bat' }
+  if ($bat) { return ('"{0}" {1}' -f $bat, $tail) }
+  # Sin .bat: el .ps1 se eleva solo al arrancar.
+  return ('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" {1}' -f $PSCommandPath, $tail)
+}
+
+function Register-Resume {
+  param([string[]]$ExtraArgs = @())
+  if (-not (Test-Path -Path $script:RunOnceKey)) { New-Item -Path $script:RunOnceKey | Out-Null }
+  $cmd = Get-ResumeCommand -ExtraArgs $ExtraArgs
+  Set-ItemProperty -Path $script:RunOnceKey -Name $script:RunOnceName -Value $cmd
+  Write-Host "Se registró la reanudación automática: $cmd"
+}
+
+function Unregister-Resume {
+  if (Get-ItemProperty -Path $script:RunOnceKey -Name $script:RunOnceName -ErrorAction SilentlyContinue) {
+    Remove-ItemProperty -Path $script:RunOnceKey -Name $script:RunOnceName -ErrorAction SilentlyContinue
+  }
+}
+
+function Request-Restart {
+  param([string]$Why, [string[]]$ExtraArgs = @())
+  if ($script:State) { Save-InstallState -Path $script:StatePath -State $script:State }
+  Register-Resume -ExtraArgs $ExtraArgs
+  Write-Host ''
+  Write-Host "Hace falta reiniciar Windows $Why" -ForegroundColor Yellow
+  Write-Host 'Después del reinicio, al iniciar sesión, el instalador sigue solo (va a pedir permiso de administrador).' -ForegroundColor Yellow
+  Write-Host 'Si preferís reiniciar más tarde, cerrá esta ventana: el instalador va a seguir en el próximo inicio de sesión.' -ForegroundColor Yellow
+  [void](Read-Host 'Guardá tu trabajo y presioná Enter para reiniciar ahora')
+  Write-Host 'Reiniciando…'
+  Restart-Computer -Force
+  throw (New-ExitError -Code 0 -Message 'Windows se está reiniciando; la instalación sigue después.')
+}
+
+# ---------------------------------------------------------------------------------------------
+# Etapa 1: detección, carpeta y verificaciones
+# ---------------------------------------------------------------------------------------------
+function Write-DetectionLog {
+  param([hashtable]$Facts)
+  Write-Host 'Datos del equipo:'
+  Write-Host ('  Windows: {0} (build {1}), 64 bits: {2}' -f $Facts.WindowsCaption, $Facts.WindowsBuild, $(if ($Facts.Is64Bit) { 'sí' } else { 'no' }))
+  Write-Host ('  RAM: {0} GB' -f $Facts.RamGB)
+  $gpus = if (@($Facts.Gpus).Count -gt 0) { ($Facts.Gpus -join '; ') } else { 'ninguna' }
+  Write-Host "  Placas de video: $gpus"
+  if ($Facts.NvidiaSmiFound) {
+    $smi = if ($Facts.NvidiaSmiText) { $Facts.NvidiaSmiText } else { '(sin salida)' }
+    Write-Host "  nvidia-smi: $smi"
+  }
+  else { Write-Host '  nvidia-smi: no encontrado' }
+  if ($Facts.Nvidia) {
+    Write-Host ('  Driver NVIDIA: {0} · VRAM: {1} MiB' -f $Facts.Nvidia.DriverVersion, $Facts.Nvidia.VramMiB)
+  }
+}
+
+function Get-InstallDirInfo {
+  param([string]$Path, [hashtable]$Facts)
+  $full = $Path.Trim().Trim('"')
+  if ($full -match '^[A-Za-z]:\\') {
+    try { $full = [IO.Path]::GetFullPath($full) } catch { }
+  }
+  if ($full.Length -gt 3) { $full = $full.TrimEnd('\') }
+  $letter = ''
+  if ($full -match '^([A-Za-z]):') { $letter = $Matches[1].ToUpper() }
+  $driveType = 0
+  if ($letter -and $Facts.DriveTypes.ContainsKey($letter)) { $driveType = [int]$Facts.DriveTypes[$letter] }
+  $exists = Test-Path -LiteralPath $full -PathType Container
+  $isEmpty = $true
+  if ($exists) { $isEmpty = (@(Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue).Count -eq 0) }
+  $previous = $false
+  if ($exists) { $previous = Test-Path -LiteralPath (Join-Path $full 'app\docker\.env') }
+  $check = Test-InstallDirCandidate -Path $full -DriveType $driveType -IsEmpty $isEmpty -HasPreviousInstall $previous
+  return @{ Path = $full; Drive = $letter; Check = $check }
+}
+
+function Test-FolderWritable {
+  param([string]$Path)
+  try {
+    if (-not (Test-Path -LiteralPath $Path)) { New-Item -ItemType Directory -Path $Path -Force | Out-Null }
+    $probe = Join-Path $Path ('.a2t-prueba-{0}.tmp' -f [guid]::NewGuid().ToString('N'))
+    [IO.File]::WriteAllText($probe, 'ok')
+    Remove-Item -LiteralPath $probe -Force
+    return $true
+  }
+  catch { return $false }
+}
+
+function Select-InstallDirInteractive {
+  $default = 'C:\Audio2text'
+  try {
+    Add-Type -AssemblyName System.Windows.Forms
+    $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+    $dialog.Description = "¿Dónde instalar Audio2text? Elegí o creá una carpeta vacía (sugerida: $default)."
+    $dialog.ShowNewFolderButton = $true
+    $dialog.SelectedPath = if (Test-Path -LiteralPath $default) { $default } else { 'C:\' }
+    $owner = New-Object System.Windows.Forms.Form
+    $owner.TopMost = $true
+    $result = $dialog.ShowDialog($owner)
+    $owner.Dispose()
+    if ($result -eq [System.Windows.Forms.DialogResult]::OK -and $dialog.SelectedPath) { return $dialog.SelectedPath }
+  }
+  catch {
+    Write-Host 'No se pudo abrir el selector de carpetas; la carpeta se pide por texto.' -ForegroundColor Yellow
+  }
+  $answer = [string](Read-Host "Carpeta de instalación (Enter = $default, 'salir' para cancelar)")
+  if ($answer.Trim() -ieq 'salir') { throw (New-ExitError -Code 2 -Message 'Instalación cancelada.') }
+  if (-not $answer.Trim()) { return $default }
+  return $answer
+}
+
+function Resolve-InstallFolder {
+  # Devuelve la info de la carpeta elegida y validada. Sin interacción si se pasó -InstallDir o es DryRun.
+  param([hashtable]$Facts, [string]$Given, [object]$PreviousState)
+  $interactive = -not $Given
+  while ($true) {
+    $candidate = if ($Given) { $Given } else { Select-InstallDirInteractive }
+    $info = Get-InstallDirInfo -Path $candidate -Facts $Facts
+    $resuming = $PreviousState -and ($PreviousState.InstallDir -ieq $info.Path)
+    if ($resuming) {
+      $info.Check = @{ Ok = $true; Reason = 'Instalación en curso.'; IsReinstall = $true }
+    }
+    if (-not $info.Check.Ok -and $interactive -and $info.Check.Reason -match 'vacía|raíz') {
+      # Error común: elegir una carpeta con cosas o la raíz del disco. Se ofrece una subcarpeta.
+      $sub = Get-InstallDirInfo -Path (Join-Path $info.Path 'Audio2text') -Facts $Facts
+      if ($sub.Check.Ok -and (Read-YesNo "La carpeta $($info.Path) no sirve ($($info.Check.Reason)). ¿Instalar en $($sub.Path)?")) {
+        $info = $sub
+      }
+    }
+    if ($info.Check.Ok) {
+      if (-not $DryRun -and -not (Test-FolderWritable -Path $info.Path)) {
+        $info.Check = @{ Ok = $false; Reason = 'No se puede escribir en esa carpeta.'; IsReinstall = $false }
+      }
+    }
+    if ($info.Check.Ok) { return $info }
+    Write-Bad "Carpeta no válida: $($info.Path). $($info.Check.Reason)"
+    if (-not $interactive) { throw (New-ExitError -Code 3 -Message "La carpeta de instalación no es válida: $($info.Check.Reason)") }
+  }
+}
+
+function Resolve-ModeInteractive {
+  # Devuelve @{ Result = <resultado de Resolve-InstallMode>; Facts = <datos actualizados> }.
+  param([hashtable]$Facts, [bool]$Interactive, [string]$InstallPath)
+  while ($true) {
+    $r = Resolve-InstallMode -Gpus $Facts.Gpus -Nvidia $Facts.Nvidia -NvidiaSmiFound $Facts.NvidiaSmiFound -Requested $Mode
+    if ($r.Mode -ne 'DriverNeeded' -or -not $Interactive) { return @{ Result = $r; Facts = $Facts } }
+
+    $board = @($Facts.Gpus | Where-Object { $_ -match 'NVIDIA' } | Select-Object -First 1)
+    $boardName = if ($board.Count -gt 0) { $board[0] } else { 'NVIDIA' }
+    $driver = if ($Facts.Nvidia) { [string]$Facts.Nvidia.DriverVersion } else { 'no instalado o no responde' }
+    Write-Host ''
+    Write-Host 'Hay una placa NVIDIA, pero el driver no sirve para usarla con Docker.' -ForegroundColor Yellow
+    Write-Host "  Placa:          $boardName"
+    Write-Host "  Driver actual:  $driver"
+    Write-Host '  Driver mínimo:  570 (CUDA 12.8)'
+    Write-Host "  Motivo:         $($r.Reason)"
+    $choice = Read-Choice -Title '¿Qué querés hacer?' -Options @(
+      'Abrir la página oficial de drivers de NVIDIA (el modelo de la placa queda copiado)',
+      'Seguir en modo CPU',
+      'Salir')
+    if ($choice -eq 3) { throw (New-ExitError -Code 2 -Message 'Instalación cancelada.') }
+    if ($choice -eq 2) {
+      Write-Host 'Cambio de modo: se sigue en modo CPU por elección del usuario (falta el driver de NVIDIA).'
+      return @{ Result = @{ Mode = 'Cpu'; Reason = "Se eligió seguir en modo CPU: $($r.Reason)"; Warnings = @() }; Facts = $Facts }
+    }
+    try { Set-Clipboard -Value ($boardName -replace '^NVIDIA\s+', '') } catch { }
+    Start-Process $script:DriversUrl
+    Write-Host "Se abrió $($script:DriversUrl). El modelo de la placa quedó copiado: pegalo en la búsqueda."
+    $next = Read-Choice -Title 'Cuando termines de instalar el driver:' -Options @(
+      'Ya lo instalé, volver a verificar',
+      'El driver pidió reiniciar: reiniciar ahora y retomar',
+      'Seguir en modo CPU',
+      'Salir')
+    switch ($next) {
+      1 { $Facts = Get-SystemFacts; Write-DetectionLog -Facts $Facts }
+      2 { Request-Restart -Why 'para terminar de instalar el driver de NVIDIA.' -ExtraArgs @('-InstallDir', $InstallPath) }
+      3 {
+        Write-Host 'Cambio de modo: se sigue en modo CPU por elección del usuario (falta el driver de NVIDIA).'
+        return @{ Result = @{ Mode = 'Cpu'; Reason = "Se eligió seguir en modo CPU: $($r.Reason)"; Warnings = @() }; Facts = $Facts }
+      }
+      4 { throw (New-ExitError -Code 2 -Message 'Instalación cancelada.') }
+    }
+  }
+}
+
+function Test-Prerequisites {
+  # Verificaciones de la etapa 1. Devuelve la lista de problemas que impiden instalar.
+  param([hashtable]$Facts, [string]$InstallMode, [hashtable]$Folder, [bool]$CheckSpace)
+  $problems = @()
+  $prof = Get-ModeProfile -Mode $InstallMode
+  Write-Host ''
+  Write-Host 'Verificaciones:'
+
+  if ($Facts.Is64Bit -and $Facts.WindowsBuild -ge $script:MinWindowsBuild) {
+    Write-Ok "Windows de 64 bits, build $($Facts.WindowsBuild)"
+  }
+  else {
+    $msg = "Se necesita Windows 10 22H2 (build $($script:MinWindowsBuild)) o Windows 11, de 64 bits. Este equipo: build $($Facts.WindowsBuild)."
+    Write-Bad $msg; $problems += $msg
+  }
+
+  if (Test-IsAdmin) { Write-Ok 'Permisos de administrador' }
+  elseif ($DryRun) { Write-Warn 'Sin permisos de administrador: al instalar de verdad se van a pedir (UAC).' }
+  else { $msg = 'El instalador necesita permisos de administrador.'; Write-Bad $msg; $problems += $msg }
+
+  # TotalPhysicalMemory descuenta la memoria reservada: una PC de 16 GB informa ~15,8 GB.
+  $ram = [double]$Facts.RamGB
+  if ($ram + 1 -lt $prof.MinRamGB) {
+    $msg = 'RAM insuficiente: hay {0} GB y el modo {1} necesita {2} GB.' -f $ram, $InstallMode, $prof.MinRamGB
+    Write-Bad $msg; $problems += $msg
+  }
+  elseif ($InstallMode -eq 'Cpu' -and $ram + 1 -lt 16) {
+    Write-Warn ('RAM: {0} GB. Alcanza para el modo CPU, pero con menos de 16 GB los modelos grandes van a ir lentos.' -f $ram)
+  }
+  else { Write-Ok ('RAM: {0} GB' -f $ram) }
+
+  $virtOk = $false
+  try {
+    $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+    $cpu = Get-CimInstance Win32_Processor -ErrorAction Stop | Select-Object -First 1
+    $virtOk = [bool]$cs.HypervisorPresent -or [bool]$cpu.VirtualizationFirmwareEnabled
+  }
+  catch { $virtOk = $true }  # Si no se puede consultar, no se bloquea: WSL va a avisar.
+  if ($virtOk) { Write-Ok 'Virtualización activa' }
+  else {
+    $msg = 'La virtualización está desactivada. Activá "Intel VT-x" o "AMD-V/SVM" en la BIOS/UEFI y volvé a ejecutar el instalador.'
+    Write-Bad $msg; $problems += $msg
+  }
+
+  if ($CheckSpace) {
+    $short = @(Get-SpaceShortfall -Mode $InstallMode -InstallDrive $Folder.Drive -FreeGB $Facts.FreeGB)
+    if ($short.Count -eq 0) {
+      $need = if ($Folder.Drive -eq 'C') { "C: {0} GB" -f ($prof.MinFreeGBInstall + $prof.MinFreeGBSystem) } else { "{0}: {1} GB y C: {2} GB" -f $Folder.Drive, $prof.MinFreeGBInstall, $prof.MinFreeGBSystem }
+      Write-Ok "Espacio en disco suficiente (necesita $need)"
+    }
+    foreach ($s in $short) {
+      $msg = "Falta espacio en {0}: hay {1} GB libres y se necesitan {2} GB (faltan {3} GB)." -f $s.Drive, $s.FreeGB, $s.NeededGB, ($s.NeededGB - $s.FreeGB)
+      Write-Bad $msg; $problems += $msg
+    }
+  }
+  else { Write-Ok 'Espacio en disco: no se verifica (reinstalación o instalación avanzada)' }
+
+  if (Test-Internet) { Write-Ok 'Conexión a internet' }
+  else { $msg = 'No hay conexión a internet (no responde github.com).'; Write-Bad $msg; $problems += $msg }
+
+  return , $problems
+}
+
+function Write-StagePlan {
+  param([string]$InstallMode)
+  $plan = Get-StagePlan -Mode $InstallMode
+  Write-Host ''
+  Write-Host ("Plan de etapas (modo {0}):" -f $InstallMode.ToUpper())
+  $total = 0
+  foreach ($s in $plan) {
+    Write-Host ('  {0}. {1,-28} peso {2,2}%   referencia {3}' -f $s.Number, $s.Name, $s.Weight, (Format-Eta $s.ReferenceSeconds))
+    $total += $s.ReferenceSeconds
+  }
+  Write-Host ("Tiempo total estimado: {0}" -f (Format-Eta $total))
+}
+
+# ---------------------------------------------------------------------------------------------
+# Docker
+# ---------------------------------------------------------------------------------------------
+function Update-DockerPaths {
+  # Usa la instalación de Docker Desktop que exista (Program Files o por usuario).
+  $found = Find-DockerDesktop -Candidates (Get-DockerDesktopCandidates)
+  if (-not $found) { return $false }
+  if ($found.Bin -ne $script:DockerBin) { Write-Host "Docker Desktop encontrado en $($found.Dir)." }
+  $script:DockerResources = $found.Resources
+  $script:DockerBin = $found.Bin
+  $script:DockerDesktopExe = $found.DesktopExe
+  return $true
+}
+
+function Add-DockerToPath {
+  # docker.exe busca sus credential helpers (docker-credential-desktop) en el PATH.
+  if ((Test-Path -LiteralPath $script:DockerResources) -and ($env:PATH -notlike "*$($script:DockerResources)*")) {
+    $env:PATH = "$($script:DockerResources);$env:PATH"
+  }
+}
+
+function Get-ComposeArgs {
+  return @(Get-ComposeBaseArgs -ComposeFile $script:ComposeFile -EnvFile $script:EnvFile -ComposeProfile $script:Prof.ComposeProfile)
+}
+
+function Invoke-Docker {
+  param(
+    [string[]]$Arguments,
+    [string]$StageName,
+    [scriptblock]$OnLine,
+    [scriptblock]$OnTick,
+    [int]$TickSeconds = 2,
+    [hashtable]$Environment,
+    [string[]]$Redact = @(),
+    [scriptblock]$LogWriter,
+    [switch]$NoThrow,
+    [switch]$Quiet
+  )
+  $envVars = @{ COMPOSE_PROJECT_NAME = $script:ProjectName; BUILDKIT_PROGRESS = 'plain' }
+  if ($Environment) { foreach ($k in $Environment.Keys) { $envVars[$k] = $Environment[$k] } }
+  $params = @{ FilePath = $script:DockerBin; ArgumentList = $Arguments; Environment = $envVars; Redact = $Redact; TickSeconds = $TickSeconds }
+  if ($OnLine) { $params.OnLine = $OnLine }
+  if ($OnTick) { $params.OnTick = $OnTick }
+  if ($Quiet) { $params.LogWriter = { param($l) } }
+  elseif ($LogWriter) { $params.LogWriter = $LogWriter }
+  $r = Invoke-Logged @params
+  if (-not $NoThrow) {
+    $shown = Protect-Text ('docker ' + (ConvertTo-CommandLine $Arguments)) $Redact
+    Assert-Success -Result $r -Stage $StageName -Command $shown
+  }
+  return $r
+}
+
+function Test-DockerReady {
+  if (-not (Test-Path -LiteralPath $script:DockerBin)) { return $false }
+  $r = Invoke-Silent -FilePath $script:DockerBin -ArgumentList @('info', '--format', '{{.ServerVersion}}')
+  return ($r.ExitCode -eq 0)
+}
+
+function Set-DockerAutoStart {
+  # Docker Desktop arranca con Windows con la misma entrada que crea su opción "Start when you sign in".
+  try {
+    $current = Get-ItemProperty -Path $script:RunKey -Name 'Docker Desktop' -ErrorAction SilentlyContinue
+    if ($current) { Write-Host 'Docker Desktop ya arranca con Windows.'; return }
+    Set-ItemProperty -Path $script:RunKey -Name 'Docker Desktop' -Value ('"{0}"' -f $script:DockerDesktopExe)
+    Write-Host 'Docker Desktop va a arrancar con Windows.'
+  }
+  catch { Write-Warn "No se pudo configurar el arranque de Docker Desktop con Windows: $($_.Exception.Message)" }
+}
+
+function Switch-ToCpuMode {
+  param([string]$Reason)
+  Write-Host "Cambio de modo: GPU -> CPU. Motivo: $Reason" -ForegroundColor Yellow
+  $script:State.Mode = 'Cpu'
+  $script:State.ModeReason = $Reason
+  Reset-StagesFrom -State $script:State -Number 5
+  Save-InstallState -Path $script:StatePath -State $script:State
+  Set-InstallContext -InstallMode 'Cpu'
+}
+
+# ---------------------------------------------------------------------------------------------
+# Etapas 2 a 9
+# ---------------------------------------------------------------------------------------------
+function Invoke-StageWsl {
+  $stageName = 'WSL2'
+  $envVars = @{ WSL_UTF8 = '1' }
+  if (-not (Test-Path -LiteralPath $script:WslExe)) {
+    throw (New-StageError -Stage $stageName -Message "No se encontró $($script:WslExe). Actualizá Windows (Windows Update) y volvé a ejecutar el instalador.")
+  }
+  Update-StageProgress -Fraction 0.1 -Status 'Revisando WSL…'
+  $status = Invoke-Silent -FilePath $script:WslExe -ArgumentList @('--status') -Environment $envVars
+  if ($status.ExitCode -eq 0) {
+    $version = Get-WslVersion
+    $versionText = if ($version) { "$version" } else { 'desconocida' }
+    Write-Host "WSL ya está instalado (versión $versionText; Docker Desktop necesita $($script:MinWslVersion) o más nueva)."
+    Update-StageProgress -Fraction 0.4 -Status 'Actualizando WSL…'
+    $r = Invoke-Logged -FilePath $script:WslExe -ArgumentList @('--update') -Environment $envVars
+    if ($r.ExitCode -ne 0) {
+      # wsl --update consulta un servidor que a veces responde 403 (límite de consultas o proxy).
+      Write-Host 'wsl --update falló; se prueba descargando desde GitHub (--web-download)…' -ForegroundColor Yellow
+      $r = Invoke-Logged -FilePath $script:WslExe -ArgumentList @('--update', '--web-download') -Environment $envVars
+    }
+    if ($r.ExitCode -eq 0) { Write-Ok 'WSL2 instalado y actualizado'; return }
+    if ($version -and $version -ge $script:MinWslVersion) {
+      # La actualización es opcional: la versión instalada ya alcanza.
+      Write-Warn "No se pudo actualizar WSL (código $($r.ExitCode)), pero la versión instalada ($version) alcanza. Se sigue."
+      return
+    }
+    Assert-Success -Result $r -Stage $stageName -Command 'wsl --update'
+  }
+  Update-StageProgress -Fraction 0.3 -Status 'Instalando WSL2 (puede tardar unos minutos)…'
+  $all = New-Object System.Collections.Generic.List[string]
+  $r = Invoke-Logged -FilePath $script:WslExe -ArgumentList @('--install', '--no-distribution') -Environment $envVars -OnLine { param($l) $all.Add(($l -replace "`0", '')) }
+  Assert-Success -Result $r -Stage $stageName -Command 'wsl --install --no-distribution'
+  $after = Invoke-Silent -FilePath $script:WslExe -ArgumentList @('--status') -Environment $envVars
+  if ($after.ExitCode -ne 0 -or (($all -join ' ') -match 'reinici|restart|reboot')) {
+    Request-Restart -Why 'para terminar de activar WSL2.'
+  }
+  Write-Ok 'WSL2 instalado'
+}
+
+function Invoke-StageDockerDesktop {
+  $stageName = 'Docker Desktop'
+  if (Update-DockerPaths) { Write-Ok "Docker Desktop ya está instalado ($($script:DockerBin))"; return }
+  $installer = Join-Path $env:TEMP 'DockerDesktopInstaller.exe'
+  Invoke-Download -Url $script:DockerInstallerUrl -OutFile $installer -StageName $stageName -Label 'Docker Desktop' -From 0 -To 0.75
+  Update-StageProgress -Fraction 0.78 -Status 'Instalando Docker Desktop (puede tardar varios minutos)…'
+  $t0 = Get-Date
+  # Literales double: [math]::Min(1, 0.3) en PS 5.1 elige la sobrecarga int y devuelve 0.
+  $tick = { $s = ((Get-Date) - $t0).TotalSeconds; Update-StageProgress -Fraction (0.78 + 0.2 * [math]::Min([double]1.0, $s / 400.0)) -Status ('Instalando Docker Desktop… {0:0} s' -f $s) }
+  $r = Invoke-Logged -FilePath $installer -ArgumentList @('install', '--quiet', '--accept-license', '--backend=wsl-2') -OnTick $tick -TickSeconds 2
+  Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue
+  if ($r.ExitCode -eq 3010) {
+    Complete-Stage -State $script:State -Number 3
+    Request-Restart -Why 'para terminar de instalar Docker Desktop.'
+  }
+  Assert-Success -Result $r -Stage $stageName -Command '"Docker Desktop Installer.exe" install --quiet --accept-license --backend=wsl-2'
+  if (-not (Update-DockerPaths)) {
+    throw (New-StageError -Stage $stageName -Message 'El instalador de Docker Desktop terminó bien, pero no se encontró docker.exe.')
+  }
+  Write-Ok 'Docker Desktop instalado'
+}
+
+function Invoke-StageDockerStart {
+  param([switch]$SkipGpuTest)
+  $stageName = 'Arranque de Docker'
+  [void](Update-DockerPaths)
+  Add-DockerToPath
+  if (-not (Test-Path -LiteralPath $script:DockerBin)) {
+    throw (New-StageError -Stage $stageName -Message "No se encontró $($script:DockerBin). Volvé a ejecutar el instalador para reinstalar Docker Desktop.")
+  }
+  Update-StageProgress -Fraction 0.1 -Status 'Comprobando Docker…'
+  if (-not (Test-DockerReady)) {
+    if (Test-Path -LiteralPath $script:DockerDesktopExe) {
+      # Se abre a través del Explorador para que Docker Desktop no quede corriendo como administrador.
+      Start-Process -FilePath 'explorer.exe' -ArgumentList ('"{0}"' -f $script:DockerDesktopExe)
+    }
+    $ok = Wait-Until -Condition { Test-DockerReady } -TimeoutSeconds 300 -IntervalSeconds 5 -Message 'Esperando a Docker…'
+    if (-not $ok) {
+      throw (New-StageError -Stage $stageName -Message 'Docker no respondió en 5 minutos. Abrí Docker Desktop, esperá a que indique "Engine running" y volvé a ejecutar el instalador.')
+    }
+  }
+  Write-Ok 'Docker responde'
+  Set-DockerAutoStart
+  if ($SkipGpuTest -or $script:State.Mode -ne 'Gpu') { return }
+
+  while ($true) {
+    Update-StageProgress -Fraction 0.5 -Status 'Probando la GPU dentro de Docker…'
+    $r = Invoke-Docker -Arguments @('run', '--rm', '--gpus', 'all', $script:GpuTestImage, 'nvidia-smi') -StageName $stageName -NoThrow
+    if ($r.ExitCode -eq 0) { Write-Ok 'La GPU funciona dentro de Docker'; return }
+    Write-Bad "La prueba de GPU dentro de Docker falló (código $($r.ExitCode))."
+    foreach ($l in $r.Tail) { Write-Host "    $l" -ForegroundColor Yellow }
+    $choice = Read-Choice -Title '¿Qué querés hacer?' -Options @(
+      'Reintentar (por ejemplo, después de reiniciar Docker Desktop)',
+      'Seguir en modo CPU',
+      'Salir')
+    if ($choice -eq 2) { Switch-ToCpuMode -Reason 'La prueba de GPU dentro de Docker falló y se eligió seguir en modo CPU.'; return }
+    if ($choice -eq 3) { throw (New-ExitError -Code 2 -Message 'Instalación cancelada.') }
+  }
+}
+
+function Invoke-StageCode {
+  $stageName = 'Código'
+  $ref = $script:State.Ref
+  $url = "https://codeload.github.com/$($script:Repo)/zip/refs/heads/$ref"
+  $zip = Join-Path $env:TEMP 'audio2texto-codigo.zip'
+  Invoke-Download -Url $url -OutFile $zip -StageName $stageName -Label "código ($ref)" -From 0 -To 0.6
+
+  Update-StageProgress -Fraction 0.65 -Status 'Descomprimiendo…'
+  # Se descomprime en la misma unidad que la carpeta final, para poder moverla sin copiar.
+  $staging = Join-Path $script:Dir '.app-nueva'
+  if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
+  $oldPref = $ProgressPreference
+  $ProgressPreference = 'SilentlyContinue'
+  try { Expand-Archive -LiteralPath $zip -DestinationPath $staging -Force }
+  finally { $ProgressPreference = $oldPref }
+  Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+  $top = @(Get-ChildItem -LiteralPath $staging -Directory)
+  if ($top.Count -ne 1 -or -not (Test-Path -LiteralPath (Join-Path $top[0].FullName 'docker\docker-compose.yml'))) {
+    throw (New-StageError -Stage $stageName -Message 'El .zip descargado no tiene la estructura esperada (falta docker\docker-compose.yml).')
+  }
+
+  Update-StageProgress -Fraction 0.8 -Status 'Reemplazando el código y conservando la configuración…'
+  $appDir = Join-Path $script:Dir 'app'
+  $oldEnv = $null
+  if (Test-Path -LiteralPath $script:EnvFile) {
+    $oldEnv = [IO.File]::ReadAllText($script:EnvFile)
+    # Copia de seguridad: el .env tiene la contraseña de la base de datos.
+    Write-Utf8NoBom -Path (Join-Path $script:Dir 'env-respaldo.txt') -Text $oldEnv
+  }
+  if (Test-Path -LiteralPath $appDir) { Remove-Item -LiteralPath $appDir -Recurse -Force }
+  Move-Item -LiteralPath $top[0].FullName -Destination $appDir
+  Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
+
+  # Trabajos en <carpeta>\data. Una instalación anterior sin DATA_HOST_DIR los tiene en el volumen
+  # app_data: se respeta, para no dejar a la base de datos apuntando a archivos que ya no ve.
+  $mergeArgs = @{ ExistingText = $oldEnv; Mode = $script:State.Mode; ModelsDir = (Join-Path $script:Dir 'models') }
+  if (-not $oldEnv -or $oldEnv -match '(?m)^DATA_HOST_DIR=') { $mergeArgs.DataDir = (Join-Path $script:Dir 'data') }
+  else { Write-Warn 'La instalación anterior guarda los trabajos en el volumen de Docker app_data; se dejan ahí.' }
+  $text = Merge-DockerEnv @mergeArgs
+  if ($text -notmatch '(?m)^COMPOSE_PROJECT_NAME=') { $text += "COMPOSE_PROJECT_NAME=$($script:ProjectName)`n" }
+  Write-Utf8NoBom -Path $script:EnvFile -Text $text
+  foreach ($sub in 'models', 'data', 'benchmarks') {
+    $p = Join-Path $script:Dir $sub
+    if (-not (Test-Path -LiteralPath $p)) { New-Item -ItemType Directory -Path $p -Force | Out-Null }
+  }
+  Write-Ok "Código en $appDir y configuración del modo $($script:State.Mode) en app\docker\.env"
+}
+
+function Invoke-StageBuild {
+  $stageName = 'Construcción de imágenes'
+  $progress = @{ Fraction = 0.0; Status = 'Preparando la construcción…'; Seen = @{} }
+  $onLine = {
+    param($line)
+    $m = [regex]::Match($line, '^#\d+ \[([^\]]*?)\s*(\d+)/(\d+)\]')
+    if (-not $m.Success) { return }
+    $key = $m.Groups[1].Value.Trim()
+    $ratio = [double]$m.Groups[2].Value / [double]$m.Groups[3].Value
+    if (-not $progress.Seen.ContainsKey($key) -or $ratio -gt $progress.Seen[$key]) { $progress.Seen[$key] = $ratio }
+    $sum = 0.0
+    foreach ($v in $progress.Seen.Values) { $sum += $v }
+    # Se construyen 3 etapas de Dockerfile: web-builder y api (imagen api) y el worker.
+    $progress.Fraction = $sum / [math]::Max(3, $progress.Seen.Count)
+    $text = $line.Trim()
+    if ($text.Length -gt 90) { $text = $text.Substring(0, 90) + '…' }
+    $progress.Status = $text
+  }
+  $onTick = { Update-StageProgress -Fraction ([math]::Min(0.99, $progress.Fraction)) -Status $progress.Status }
+  $buildArgs = (Get-ComposeArgs) + @('build')
+  for ($attempt = 1; $attempt -le 2; $attempt++) {
+    $r = Invoke-Docker -Arguments $buildArgs -StageName $stageName -OnLine $onLine -OnTick $onTick -NoThrow
+    if ($r.ExitCode -eq 0) { Write-Ok "Imágenes del modo $($script:State.Mode) construidas"; return }
+    if ($attempt -eq 1) { Write-Host 'La construcción falló; se reintenta una vez (puede ser un corte de red)…' -ForegroundColor Yellow }
+  }
+  Assert-Success -Result $r -Stage $stageName -Command ('docker ' + (ConvertTo-CommandLine $buildArgs))
+}
+
+function Read-HfToken {
+  Write-Host ''
+  Write-Host 'Identificación de hablantes (pyannote): hace falta un token de Hugging Face.' -ForegroundColor Cyan
+  Write-Host '  1. Creá un token de lectura en https://huggingface.co/settings/tokens'
+  Write-Host '  2. Aceptá las condiciones en https://huggingface.co/pyannote/speaker-diarization-community-1'
+  Write-Host '  El token no se guarda en disco ni en el log.'
+  while ($true) {
+    $secure = Read-Host -AsSecureString 'Pegá el token con clic derecho (no se muestra) o presioná Enter para seguir sin identificación de hablantes'
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+    try { $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+    if ($null -eq $plain) { $plain = '' }
+    $plain = $plain.Trim()
+    if (-not $plain) { return '' }
+
+    $formatProblem = Test-HfTokenFormat -Token $plain
+    if ($formatProblem) { Write-Bad $formatProblem; continue }
+
+    # Sin switch: dentro de un switch, break y continue actúan sobre el switch y no sobre el bucle.
+    $verify = $true
+    while ($verify) {
+      Write-Host 'Verificando el token con Hugging Face…'
+      $check = Get-HfTokenAccess -StatusCode (Get-HfTokenStatusCode -Token $plain)
+      if ($check.Result -eq 'Ok') { Write-Ok $check.Message; return $plain }
+      if ($check.Result -eq 'Unknown') { Write-Warn "$($check.Message) Se usa igual; si falla, se va a pedir de nuevo."; return $plain }
+      Write-Bad $check.Message
+      $verify = $false
+      if ($check.Result -eq 'NotAccepted') {
+        $choice = Read-Choice -Title '¿Qué querés hacer?' -Options @('Ya acepté las condiciones: verificar de nuevo', 'Ingresar otro token', 'Seguir sin identificación de hablantes')
+        if ($choice -eq 3) { return '' }
+        $verify = ($choice -eq 1)
+      }
+    }
+  }
+}
+
+function Get-HfTokenStatusCode {
+  # Pide (sin descargar) un archivo del modelo de pyannote con el token. Devuelve el código HTTP o 0 si no hubo respuesta.
+  param([string]$Token)
+  $req = [System.Net.HttpWebRequest]::Create("https://huggingface.co/$($script:PyannoteRepo)/resolve/main/config.yaml")
+  $req.Method = 'HEAD'
+  $req.AllowAutoRedirect = $false   # Con acceso, Hugging Face redirige al archivo: alcanza con ver el 302.
+  $req.Timeout = 20000
+  $req.UserAgent = 'Audio2text-instalador'
+  $req.Headers.Add('Authorization', "Bearer $Token")
+  $resp = $null
+  try {
+    $resp = $req.GetResponse()
+    return [int]$resp.StatusCode
+  }
+  catch [System.Net.WebException] {
+    if ($_.Exception.Response) { return [int]$_.Exception.Response.StatusCode }
+    return 0
+  }
+  catch { return 0 }
+  finally { if ($resp) { $resp.Close() } }
+}
+
+function Get-ModelsMarkerPath { return (Join-Path $script:Dir ("models\.instalador-{0}.ok" -f $script:State.Mode.ToLower())) }
+
+function Invoke-StageModels {
+  $stageName = 'Modelos'
+  $modelsDir = Join-Path $script:Dir 'models'
+  if (-not (Test-Path -LiteralPath $modelsDir)) { New-Item -ItemType Directory -Path $modelsDir -Force | Out-Null }
+  $token = Read-HfToken
+  $script:HfTokenGiven = [bool]$token
+  $expected = [long]$script:Prof.ExpectedModelBytes
+  if (-not $token) {
+    $expected -= [long]$script:Prof.ModelSizeBytes['pyannote-community-1']
+    Write-Warn 'Sin token de Hugging Face: la identificación de hablantes no va a estar disponible.'
+  }
+  $startBytes = Get-FolderBytes -Path $modelsDir
+  $samples = New-Object System.Collections.ArrayList
+  $t0 = Get-Date
+  $tick = {
+    $now = Get-FolderBytes -Path $modelsDir
+    $t = ((Get-Date) - $t0).TotalSeconds
+    [void]$samples.Add(@{ T = $t; Bytes = $now })
+    while ($samples.Count -gt 60) { $samples.RemoveAt(0) }
+    $rate = [double](Get-RollingRate -Samples $samples.ToArray())
+    $remaining = [math]::Max([long]0, $expected - $now)
+    $status = 'Modelos: {0:0} de ~{1:0} MB · {2:0.0} MB/s' -f ($now / 1MB), ($expected / 1MB), ($rate / 1MB)
+    $f = if ($expected -gt 0) { [double]$now / $expected } else { 0 }
+    Update-StageProgress -Fraction ([math]::Min(0.99, $f)) -Status $status -BytesPerSecond $rate -BytesRemaining $remaining
+  }
+  # Contenedor temporal del worker: la carpeta de modelos se monta con escritura en /models-rw
+  # (en la operación normal /models es de solo lectura).
+  $runBase = (Get-ComposeArgs) + @('run', '--rm', '--no-deps',
+    '-e', 'HF_HUB_OFFLINE=0',
+    '-e', 'MODELS_DIR=/models-rw',
+    '-e', 'ARGOS_PACKAGES_DIR=/models-rw/translation/argos-opus',
+    '-v', "$($modelsDir):/models-rw")
+  $worker = $script:Prof.WorkerService
+
+  Write-Host "Descargando los modelos de Whisper: $($script:Prof.DownloadModels -join ', ')"
+  $whisperArgs = $runBase + @($worker, 'python', 'scripts/download_models.py', '--models') + $script:Prof.DownloadModels
+  [void](Invoke-Docker -Arguments $whisperArgs -StageName $stageName -OnTick $tick)
+
+  while ($token) {
+    Write-Host 'Descargando pyannote-community-1 (identificación de hablantes)…'
+    $pyArgs = $runBase + @('-e', 'HF_TOKEN', $worker, 'python', 'scripts/download_models.py', '--models', 'pyannote-community-1')
+    $r = Invoke-Docker -Arguments $pyArgs -StageName $stageName -OnTick $tick -Environment @{ HF_TOKEN = $token } -Redact @($token) -NoThrow
+    if ($r.ExitCode -eq 0) { break }
+    Write-Bad 'No se pudo descargar pyannote. Suele pasar si el token no es válido o no se aceptaron las condiciones del modelo.'
+    $choice = Read-Choice -Title '¿Qué querés hacer?' -Options @('Probar con otro token', 'Seguir sin identificación de hablantes')
+    if ($choice -eq 2) {
+      $token = ''
+      $script:HfTokenGiven = $false
+      Write-Warn 'Se sigue sin identificación de hablantes.'
+      break
+    }
+    $token = Read-HfToken
+  }
+  $token = $null
+
+  Write-Host "Descargando los paquetes de traducción Argos ($($script:ArgosPairs -join ', '))…"
+  $argosArgs = $runBase + @($worker, 'python', 'scripts/download_models.py', '--models', 'argos', '--argos-pairs') + $script:ArgosPairs
+  [void](Invoke-Docker -Arguments $argosArgs -StageName $stageName -OnTick $tick)
+
+  Write-Utf8NoBom -Path (Get-ModelsMarkerPath) -Text (($script:Prof.DownloadModels + @('argos')) -join ',')
+  Write-Ok ('Modelos descargados ({0:0.0} GB en {1})' -f ((Get-FolderBytes -Path $modelsDir) / 1GB), $modelsDir)
+  if ($startBytes -gt 0) { Write-Host 'Los modelos que ya estaban no se volvieron a descargar.' }
+}
+
+function Test-AppHealthy {
+  $old = $ProgressPreference
+  $ProgressPreference = 'SilentlyContinue'
+  try {
+    $r = Invoke-WebRequest -Uri $script:HealthUrl -UseBasicParsing -TimeoutSec 5
+    return ($r.StatusCode -eq 200)
+  }
+  catch { return $false }
+  finally { $ProgressPreference = $old }
+}
+
+function Invoke-StageStartApp {
+  $stageName = 'Levantar la app'
+  Update-StageProgress -Fraction 0.1 -Status 'Levantando los contenedores…'
+  [void](Invoke-Docker -Arguments ((Get-ComposeArgs) + @('up', '-d')) -StageName $stageName)
+  Update-StageProgress -Fraction 0.4 -Status 'Esperando que la app responda…'
+  $ok = Wait-Until -Condition { Test-AppHealthy } -TimeoutSeconds 180 -IntervalSeconds 3 -Message 'Esperando a que la app responda en http://127.0.0.1:8000 …'
+  if (-not $ok) {
+    $logs = Invoke-Docker -Arguments ((Get-ComposeArgs) + @('logs', '--tail', '30', 'api')) -StageName $stageName -NoThrow
+    throw (New-StageError -Stage $stageName -Message "La app no respondió en $($script:HealthUrl) después de 3 minutos." -Tail $logs.Tail)
+  }
+  Write-Ok "La app responde en $($script:AppUrl)"
+
+  $keyFile = Join-Path $script:Dir 'api-key.txt'
+  if (Test-Path -LiteralPath $keyFile) {
+    Write-Host "La API key ya existe en $keyFile."
+  }
+  else {
+    Update-StageProgress -Fraction 0.7 -Status 'Creando la API key…'
+    $captured = @{ Key = $null }
+    $keyPattern = 'API Key \(shown once\):\s*(\S+)'
+    $onLine = { param($l) $m = [regex]::Match($l, $keyPattern); if ($m.Success) { $captured.Key = $m.Groups[1].Value } }
+    $writer = { param($l) Write-Host ($l -replace '(API Key \(shown once\):\s*)\S+', '$1***') -ForegroundColor DarkGray }
+    [void](Invoke-Docker -Arguments ((Get-ComposeArgs) + @('exec', '-T', 'api', 'python', '-m', 'app.cli', 'keys', 'create', '--label', 'instalador')) -StageName $stageName -OnLine $onLine -LogWriter $writer)
+    if (-not $captured.Key) { throw (New-StageError -Stage $stageName -Message 'No se pudo leer la API key creada.') }
+    Write-Utf8NoBom -Path $keyFile -Text ($captured.Key + "`r`n")
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $acl = Invoke-Logged -FilePath 'icacls.exe' -ArgumentList @($keyFile, '/inheritance:r', '/grant:r', "$($me):(F)")
+    if ($acl.ExitCode -ne 0) { Write-Warn "No se pudieron restringir los permisos de $keyFile." }
+    $captured.Key = $null
+    Write-Ok "API key creada y guardada en $keyFile (solo la puede leer $me)"
+  }
+
+  try {
+    $desktop = [Environment]::GetFolderPath('Desktop')
+    Write-Utf8NoBom -Path (Join-Path $desktop 'Audio2text.url') -Text ("[InternetShortcut]`r`nURL=$($script:AppUrl)/`r`n")
+    Write-Ok 'Acceso directo "Audio2text" en el escritorio'
+  }
+  catch { Write-Warn "No se pudo crear el acceso directo en el escritorio: $($_.Exception.Message)" }
+  Start-Process $script:AppUrl
+}
+
+function Test-HasDiarization {
+  $dir = Join-Path $script:Dir 'models\diarization'
+  if (-not (Test-Path -LiteralPath $dir)) { return $false }
+  $found = @(Get-ChildItem -LiteralPath $dir -Directory | Where-Object {
+      $_.Name -like '*pyannote*' -and @(Get-ChildItem -LiteralPath $_.FullName -File -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.Extension -ne '.incomplete' }).Count -gt 0
+    })
+  return ($found.Count -gt 0)
+}
+
+function Invoke-StageBenchmark {
+  $stageName = 'Prueba de rendimiento'
+  $mode = $script:State.Mode
+  $benchDir = Join-Path $script:Dir 'benchmarks'
+  $samplesDir = Join-Path $benchDir 'samples'
+  if (-not (Test-Path -LiteralPath $samplesDir)) { New-Item -ItemType Directory -Path $samplesDir -Force | Out-Null }
+
+  Update-StageProgress -Fraction 0.02 -Status 'Grabando la muestra con la voz del sistema…'
+  $textPath = Join-Path $PSScriptRoot 'assets\benchmark-es.txt'
+  try { $voice = New-SpeechSample -TextPath $textPath -OutWav (Join-Path $samplesDir 'sample_es.wav') }
+  catch { throw (New-StageError -Stage $stageName -Message "No se pudo grabar la muestra de audio: $($_.Exception.Message)") }
+  $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
+  try { $hasSpanish = @($synth.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name -like 'es-*' }).Count -gt 0 }
+  finally { $synth.Dispose() }
+  if (-not $hasSpanish) {
+    Write-Warn "No hay una voz en español: la muestra se grabó con '$voice'. La comparación de texto (WER) no va a ser representativa."
+  }
+  else { Write-Host "Muestra grabada con la voz '$voice'." }
+  Copy-Item -LiteralPath $textPath -Destination (Join-Path $samplesDir 'sample_es.ref.txt') -Force
+  Write-Utf8NoBom -Path (Join-Path $benchDir 'manifest.json') -Text (New-BenchmarkManifest -Mode $mode)
+
+  $hasDiar = Test-HasDiarization
+  $report = '{0}-{1}' -f $mode.ToLower(), (Get-Date -Format 'yyyyMMdd-HHmm')
+  $cmd = Get-BenchmarkCommand -Mode $mode -HasDiarization $hasDiar -ComposeFile $script:ComposeFile -EnvFile $script:EnvFile -BenchDir $benchDir -ReportName $report
+  $models = $script:Prof.BenchmarkModels -join ', '
+  Write-Host "Midiendo: $models$(if ($hasDiar) { ' (con identificación de hablantes)' })"
+  $t0 = Get-Date
+  $reference = [double]$script:Plan[8].ReferenceSeconds
+  $tick = { $s = ((Get-Date) - $t0).TotalSeconds; Update-StageProgress -Fraction (0.05 + 0.9 * [math]::Min([double]1.0, $s / $reference)) -Status ('Midiendo {0}… {1:0} s' -f $models, $s) }
+  [void](Invoke-Docker -Arguments $cmd -StageName $stageName -OnTick $tick -TickSeconds 3)
+
+  $csv = Join-Path $benchDir "$report.csv"
+  if (-not (Test-Path -LiteralPath $csv)) {
+    throw (New-StageError -Stage $stageName -Message "La prueba terminó, pero no se encontró el informe $csv.")
+  }
+  $rows = @(ConvertFrom-BenchmarkCsv -Path $csv)
+  $script:BenchSummary = @(Format-BenchmarkSummary -Rows $rows -Mode $mode)
+  $summaryPath = Join-Path $benchDir "$report-resumen.txt"
+  Write-Utf8NoBom -Path $summaryPath -Text (($script:BenchSummary -join "`r`n") + "`r`n")
+  Write-Host ''
+  foreach ($l in $script:BenchSummary) { Write-Host $l }
+  Write-Host ''
+  Write-Ok "Informe completo en $benchDir ($report.md, $report.csv)"
+}
+
+function Test-StageStillValid {
+  param([int]$Number)
+  switch ($Number) {
+    2 { return ((Invoke-Silent -FilePath $script:WslExe -ArgumentList @('--status') -Environment @{ WSL_UTF8 = '1' }).ExitCode -eq 0) }
+    3 { return (Update-DockerPaths) }
+    5 { return ((Test-Path -LiteralPath $script:ComposeFile) -and (Test-Path -LiteralPath $script:EnvFile)) }
+    6 {
+      $images = @("$($script:ProjectName)-api", "$($script:ProjectName)-$($script:Prof.WorkerService)")
+      return ((Invoke-Docker -Arguments (@('image', 'inspect') + $images) -StageName 'verificación' -NoThrow -Quiet).ExitCode -eq 0)
+    }
+    7 { return (Test-Path -LiteralPath (Get-ModelsMarkerPath)) }
+    default { return $true }
+  }
+}
+
+function Write-FinalSummary {
+  $p = $script:Prof.ComposeProfile
+  $compose = 'docker compose -p {0} -f "{1}" --env-file "{2}" --profile {3}' -f $script:ProjectName, $script:ComposeFile, $script:EnvFile, $p
+  $modeText = if ($script:State.Mode -eq 'Gpu') { "GPU ($($script:GpuName))" } else { 'CPU' }
+  $keyFile = Join-Path $script:Dir 'api-key.txt'
+  Write-Host ''
+  Write-Host '==================== Audio2text quedó instalado ====================' -ForegroundColor Green
+  Write-Host "Modo:      $modeText"
+  Write-Host "Motivo:    $($script:State.ModeReason)"
+  Write-Host "Dirección: $($script:AppUrl)  (acceso directo ""Audio2text"" en el escritorio)"
+  Write-Host "Carpeta:   $($script:Dir)  (trabajos en data\, modelos en models\)"
+  Write-Host "API key:   guardada en $keyFile"
+  if (Test-Path -LiteralPath $keyFile) {
+    # Directo a la consola: no pasa por el log (Start-Transcript).
+    [Console]::WriteLine('           ' + ([IO.File]::ReadAllText($keyFile).Trim()))
+  }
+  if ($script:BenchSummary.Count -gt 0) {
+    Write-Host ''
+    foreach ($l in $script:BenchSummary) { Write-Host $l }
+  }
+  Write-Host ''
+  Write-Host 'Cómo usarlo:'
+  Write-Host '  Docker Desktop arranca con Windows y la app se levanta sola.'
+  Write-Host "  Detener:     $compose stop"
+  Write-Host "  Iniciar:     $compose up -d"
+  Write-Host "  Desinstalar: $compose down -v   y después borrar la carpeta $($script:Dir)"
+  Write-Host '               (down -v borra la base de datos; los archivos de los trabajos están en data\ y se van con la carpeta)'
+  Write-Host '  Repetir la prueba de rendimiento: ejecutar el instalador con -Benchmark'
+  Write-Host ''
+  Write-Host 'Para usar el comando docker sin permisos de administrador, cerrá la sesión de Windows y volvé a entrar' -ForegroundColor Yellow
+  Write-Host '(Docker Desktop te agregó al grupo docker-users).' -ForegroundColor Yellow
+  if ($script:Warnings.Count -gt 0) {
+    Write-Host ''
+    Write-Host 'Avisos durante la instalación:' -ForegroundColor Yellow
+    foreach ($w in $script:Warnings) { Write-Host "  - $w" -ForegroundColor Yellow }
+  }
+}
+
+# ---------------------------------------------------------------------------------------------
+# Programa principal
+# ---------------------------------------------------------------------------------------------
+$script:ExitCode = 0
+$script:Relaunched = $false
+$logPath = $null
+try {
+  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+  if (-not $DryRun -and -not (Test-IsAdmin)) {
+    Write-Host 'El instalador necesita permisos de administrador; Windows te los va a pedir.'
+    $argLine = ConvertTo-CommandLine (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath) + $script:ForwardArgs)
+    $script:Relaunched = $true   # La ventana elevada hace su propia pausa al final.
+    try { $child = Start-Process -FilePath 'powershell.exe' -ArgumentList $argLine -Verb RunAs -Wait -PassThru }
+    catch { throw (New-ExitError -Code 2 -Message 'No se otorgaron los permisos de administrador. Instalación cancelada.') }
+    $msg = if ($child.ExitCode -eq 0) { 'La instalación siguió en la ventana de administrador y terminó bien.' }
+    else { "La instalación siguió en la ventana de administrador y terminó con código $($child.ExitCode). Los detalles están en esa ventana y en el log ($($script:LogDir))." }
+    throw (New-ExitError -Code $child.ExitCode -Message $msg)
+  }
+
+  if ($DryRun) {
+    Write-Host 'Audio2text: simulación del instalador (no se instala ni se guarda nada).' -ForegroundColor Cyan
+  }
+  else {
+    $logPath = Start-InstallLog -LogDir $script:LogDir
+    Unregister-Resume
+    Write-Host "Audio2text: instalador · $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') · log: $logPath" -ForegroundColor Cyan
+  }
+
+  $previous = $null
+  if (-not $DryRun) { $previous = Read-InstallState -Path $script:StatePath }
+
+  # --- Solo la prueba de rendimiento -------------------------------------------------------
+  if ($Benchmark) {
+    if (-not $previous -or -not (Test-StageDone -State $previous -Number 8)) {
+      throw (New-ExitError -Code 3 -Message 'No hay una instalación terminada para medir. Ejecutá primero el instalador completo.')
+    }
+    $script:State = $previous
+    $script:Dir = $previous.InstallDir
+    $facts = Get-SystemFacts
+    if ($facts.Nvidia) { $script:GpuName = $facts.Nvidia.Name }
+    Set-InstallContext -InstallMode $script:State.Mode
+    Start-Stage 4
+    Invoke-StageDockerStart -SkipGpuTest
+    Start-Stage 9
+    Invoke-StageBenchmark
+    Complete-Stage -State $script:State -Number 9
+    Save-InstallState -Path $script:StatePath -State $script:State
+    throw (New-ExitError -Code 0 -Message '')
+  }
+
+  # --- Etapa 1: detección, carpeta y verificaciones ---------------------------------------
+  Write-Host ''
+  Write-Host '=== Etapa 1/9: Detección y verificaciones ===' -ForegroundColor Cyan
+  $facts = Get-SystemFacts
+  Write-DetectionLog -Facts $facts
+
+  $givenDir = $InstallDir
+  if (-not $givenDir -and $previous) {
+    $givenDir = $previous.InstallDir
+    Write-Host "Se retoma la instalación en $givenDir."
+  }
+  if (-not $givenDir -and $DryRun) {
+    Write-Bad 'Con -DryRun hay que indicar la carpeta con -InstallDir <ruta>.'
+    throw (New-ExitError -Code 3 -Message '')
+  }
+  if ($previous -and $InstallDir -and ($previous.InstallDir -ine (Get-InstallDirInfo -Path $InstallDir -Facts $facts).Path)) {
+    Write-Warn "Había una instalación en curso en $($previous.InstallDir); se empieza una nueva en $InstallDir."
+    $previous = $null
+  }
+  $folder = Resolve-InstallFolder -Facts $facts -Given $givenDir -PreviousState $previous
+  $script:Dir = $folder.Path
+  Write-Host "Carpeta: $($script:Dir)"
+  if ($folder.Check.IsReinstall -and -not $previous -and -not $DryRun) {
+    if (-not $InstallDir -and -not (Read-YesNo 'Hay una instalación anterior de Audio2text en esa carpeta. ¿Reinstalar conservando los datos y la configuración?')) {
+      throw (New-ExitError -Code 2 -Message 'Instalación cancelada.')
+    }
+  }
+
+  # Modo
+  $resumeWithState = $Resume -and $previous
+  if ($resumeWithState) {
+    $installMode = $previous.Mode
+    $modeReason = $previous.ModeReason
+    Write-Host "Se conserva el modo guardado: $installMode."
+  }
+  else {
+    $resolved = Resolve-ModeInteractive -Facts $facts -Interactive (-not $DryRun) -InstallPath $script:Dir
+    $facts = $resolved.Facts
+    $installMode = $resolved.Result.Mode
+    $modeReason = $resolved.Result.Reason
+    foreach ($w in $resolved.Result.Warnings) { Write-Warn $w }
+  }
+  if ($facts.Nvidia) { $script:GpuName = $facts.Nvidia.Name }
+
+  switch ($installMode) {
+    'Gpu' { Write-Host 'Modo: GPU' -ForegroundColor Green }
+    'Cpu' { Write-Host 'Modo: CPU' -ForegroundColor Green }
+    'DriverNeeded' { Write-Host 'Modo: falta el driver de NVIDIA' -ForegroundColor Yellow }
+    default { Write-Host 'Modo: no se puede instalar' -ForegroundColor Red }
+  }
+  Write-Host "Motivo: $modeReason"
+  if ($installMode -eq 'Error') { throw (New-ExitError -Code 3 -Message $modeReason) }
+
+  if ($DryRun) {
+    $planMode = if ($installMode -eq 'DriverNeeded') { 'Gpu' } else { $installMode }
+    if ($installMode -eq 'DriverNeeded') {
+      Write-Host 'Al instalar se va a ofrecer abrir la página de drivers de NVIDIA o seguir en modo CPU.'
+    }
+    $problems = Test-Prerequisites -Facts $facts -InstallMode $planMode -Folder $folder -CheckSpace (-not $folder.Check.IsReinstall)
+    Write-StagePlan -InstallMode $planMode
+    if ($problems.Count -gt 0) {
+      Write-Host ''
+      Write-Host 'La instalación no podría seguir:' -ForegroundColor Red
+      foreach ($p in $problems) { Write-Host "  - $p" -ForegroundColor Red }
+      throw (New-ExitError -Code 3 -Message '')
+    }
+    Write-Host ''
+    Write-Host 'Simulación terminada: no se instaló ni se guardó nada.' -ForegroundColor Cyan
+    throw (New-ExitError -Code 0 -Message '')
+  }
+
+  # Estado: nuevo, retomado o con cambio de modo (§5.1.4).
+  if ($previous) {
+    $script:State = $previous
+    if ($script:State.Mode -ne $installMode) {
+      $change = $true
+      if ($Mode -eq 'Auto') {
+        $change = Read-YesNo ("La instalación anterior es para {0}; ahora se detecta {1} ({2}). ¿Cambiar a {1}? Se conservan los trabajos." -f $script:State.Mode.ToUpper(), $installMode.ToUpper(), $modeReason)
+      }
+      if ($change) {
+        Write-Host "Cambio de modo: $($script:State.Mode) -> $installMode. Motivo: $modeReason" -ForegroundColor Yellow
+        $script:State.Mode = $installMode
+        $script:State.ModeReason = $modeReason
+        Reset-StagesFrom -State $script:State -Number 4
+      }
+      else {
+        Write-Host "Se conserva el modo $($script:State.Mode) de la instalación anterior."
+        $installMode = $script:State.Mode
+      }
+    }
+  }
+  else {
+    $script:State = New-InstallState -InstallDir $script:Dir -Mode $installMode -ModeReason $modeReason
+  }
+  $refToUse = $Ref
+  if (-not $script:RefExplicit -and ($script:State.PSObject.Properties.Name -contains 'Ref') -and $script:State.Ref) { $refToUse = $script:State.Ref }
+  Add-Member -InputObject $script:State -NotePropertyName 'Ref' -NotePropertyValue $refToUse -Force
+  Set-InstallContext -InstallMode $script:State.Mode
+
+  $checkSpace = -not $folder.Check.IsReinstall -and -not (Test-StageDone -State $script:State -Number 6)
+  while ($true) {
+    $problems = Test-Prerequisites -Facts $facts -InstallMode $script:State.Mode -Folder $folder -CheckSpace $checkSpace
+    if ($problems.Count -eq 0) { break }
+    $onlySpace = @($problems | Where-Object { $_ -notmatch '^Falta espacio' }).Count -eq 0
+    if ($onlySpace -and -not $InstallDir -and -not $previous) {
+      Write-Host 'Elegí otra carpeta, en una unidad con más espacio libre.' -ForegroundColor Yellow
+      $folder = Resolve-InstallFolder -Facts $facts -Given $null -PreviousState $null
+      $script:Dir = $folder.Path
+      $script:State.InstallDir = $script:Dir
+      Set-InstallContext -InstallMode $script:State.Mode
+      continue
+    }
+    throw (New-ExitError -Code 3 -Message ("No se puede instalar:`n  - " + ($problems -join "`n  - ")))
+  }
+
+  # Si ya estaba todo hecho, se ofrece actualizar.
+  if ((Get-NextStage -State $script:State) -gt 9 -and -not $Resume) {
+    if (Read-YesNo 'Audio2text ya está instalado. ¿Actualizarlo (bajar el código de nuevo, reconstruir y volver a medir)?' $false) {
+      Reset-StagesFrom -State $script:State -Number 5
+    }
+  }
+
+  Complete-Stage -State $script:State -Number 1
+  Save-InstallState -Path $script:StatePath -State $script:State
+
+  # --- Etapas 2 a 9 --------------------------------------------------------------------------
+  $handlers = @{
+    2 = { Invoke-StageWsl }
+    3 = { Invoke-StageDockerDesktop }
+    4 = { Invoke-StageDockerStart }
+    5 = { Invoke-StageCode }
+    6 = { Invoke-StageBuild }
+    7 = { Invoke-StageModels }
+    8 = { Invoke-StageStartApp }
+    9 = { Invoke-StageBenchmark }
+  }
+  $alwaysRun = @(4, 8)   # Docker y la app tienen que estar corriendo en cada ejecución.
+  for ($n = 2; $n -le 9; $n++) {
+    $name = $script:Plan[$n - 1].Name
+    if ((Test-StageDone -State $script:State -Number $n) -and ($alwaysRun -notcontains $n)) {
+      if (Test-StageStillValid -Number $n) {
+        Write-Host ("Etapa {0}/9 ({1}): ya estaba hecha." -f $n, $name) -ForegroundColor DarkCyan
+        continue
+      }
+      Write-Host ("Etapa {0}/9 ({1}): estaba hecha, pero la verificación falló; se repite." -f $n, $name) -ForegroundColor Yellow
+    }
+    Start-Stage $n
+    & $handlers[$n]
+    Complete-Stage -State $script:State -Number $n
+    if ($n -eq 5) {
+      # Código nuevo: hay que reconstruir las imágenes.
+      $script:State.CompletedStages = @($script:State.CompletedStages | Where-Object { $_ -ne 6 })
+    }
+    Save-InstallState -Path $script:StatePath -State $script:State
+    Update-StageProgress -Fraction 1 -Status 'Listo'
+  }
+
+  Write-Progress -Id 2 -Activity 'Listo' -Completed
+  Write-Progress -Id 1 -Activity 'Listo' -Completed
+  Write-FinalSummary
+}
+catch {
+  $ex = $_.Exception
+  if ($ex.Data.Contains('A2TExitCode')) {
+    $script:ExitCode = [int]$ex.Data['A2TExitCode']
+    if ($ex.Message) {
+      $color = if ($script:ExitCode -eq 0) { 'Cyan' } elseif ($script:ExitCode -eq 2) { 'Yellow' } else { 'Red' }
+      Write-Host ''
+      Write-Host $ex.Message -ForegroundColor $color
+    }
+  }
+  else {
+    $script:ExitCode = 1
+    if ($script:State -and -not $DryRun) {
+      try { Save-InstallState -Path $script:StatePath -State $script:State } catch { }
+    }
+    if ($logPath) { Show-StageFailure -ErrorObject $_ -LogPath $logPath }
+    else { Show-StageFailure -ErrorObject $_ -LogPath '(sin log en la simulación)' -NoExplorer }
+  }
+}
+finally {
+  Write-Progress -Id 2 -Activity 'Listo' -Completed
+  Write-Progress -Id 1 -Activity 'Listo' -Completed
+  if ($logPath) { Stop-InstallLog }
+}
+
+if (-not $DryRun -and -not $NoPause -and -not $script:Relaunched -and $Host.Name -eq 'ConsoleHost' -and [Environment]::UserInteractive) {
+  [void](Read-Host 'Presioná Enter para cerrar')
+}
+exit $script:ExitCode

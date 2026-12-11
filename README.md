@@ -57,7 +57,7 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 ### Etapa 2 — PostgreSQL, hardening de red, Docker y Google Colab
 - **Cola PostgreSQL (`PostgresJobQueue`)**: implementación portable sobre `BaseSQLJobQueue` y factory `create_job_queue` con `FOR UPDATE SKIP LOCKED`, `UPDATE ... RETURNING`, extra opcional `postgres` (`psycopg`) y verificación de DDL Alembic para PostgreSQL 16 (conservando `SQLiteJobQueue` por defecto en local).
 - **Rate limiting deslizante por IP**: middleware configurable (`RATE_LIMIT_ENABLED`, `TRUST_PROXY_HEADERS`, límites separados para `auth`, `write` y `chunk`) que responde HTTP `429 RATE_LIMITED` con cabecera `Retry-After` al exponer la API fuera de `localhost`.
-- **Stack Docker multi-servicio**: imagen liviana `docker/Dockerfile.api` (sin librerías ML, con `web/dist` y `ffprobe`), `docker/Dockerfile.worker-cpu`, `docker/Dockerfile.worker-gpu` (CUDA 12.4 + cuDNN 9 runtime), `docker/docker-compose.yml` (perfiles `cpu`, `gpu`, `https`), `docker/Caddyfile`, `docker/.env.docker.example` y guía operativa en [docs/deployment.md](docs/deployment.md).
+- **Stack Docker multi-servicio**: imagen liviana `docker/Dockerfile.api` (sin librerías ML, con `web/dist` y `ffprobe`), `docker/Dockerfile.worker-cpu`, `docker/Dockerfile.worker-gpu` (CUDA 12.8 + cuDNN 9 runtime), `docker/docker-compose.yml` (perfiles `cpu`, `gpu`, `https`), `docker/Caddyfile`, `docker/.env.docker.example` y guía operativa en [docs/deployment.md](docs/deployment.md).
 - **Notebook GPU en Google Colab ([notebooks/benchmark_colab.ipynb](notebooks/benchmark_colab.ipynb))**: automatiza la evaluación en GPU (T4 / L4 / A100) de Whisper `medium`, `large-v3` y `large-v3-turbo` (`float16` / `int8_float16`, `sequential` / `batched`), diarización (`pyannote-3.1`) y comparación de traducción offline por `chrF` (`argos`, `madlad`, `m2m100`, `translategemma`).
 
 ---
@@ -89,12 +89,13 @@ Audio2text/
 │   │   └── benchmark.py          # Batería de rendimiento y calidad
 │   └── tests/                    # unit / contract / integration / slow
 ├── docker/                       # Dockerfile.api, worker-cpu, worker-gpu, docker-compose.yml, Caddyfile, .env.docker.example
+├── install/                      # Instalador de Windows: Instalar-Audio2text.bat, install.ps1, lib/ (módulos) y tests/ (Pester)
 ├── notebooks/
 │   └── benchmark_colab.ipynb     # Benchmark GPU en Google Colab (Whisper large-v3/turbo, diarización y chrF)
 ├── web/                          # Frontend React 18 + TypeScript + Vite + Tailwind (compila en web/dist)
 └── docs/
     ├── compat-matrix.md          # Matriz de versiones fijadas
-    ├── deployment.md             # Guía Docker (CPU/GPU), PostgreSQL, VPN privada y Caddy HTTPS
+    ├── deployment.md             # Guía Docker (CPU/GPU), PostgreSQL, VPN privada, Caddy HTTPS e instalador de Windows
     ├── benchmarks/               # DATASETS.md y reportes CPU generados
     ├── specs/                    # quick-hash-vectors.json
     └── superpowers/              # Especificación de diseño v3 y planes por hito
@@ -303,13 +304,14 @@ cp docker/.env.docker.example docker/.env
 # 2A. Levantar stack en CPU (sin GPU NVIDIA)
 docker compose -f docker/docker-compose.yml --profile cpu up -d --build
 
-# 2B. O levantar stack con GPU NVIDIA (CUDA 12.4 + cuDNN 9 runtime)
+# 2B. O levantar stack con GPU NVIDIA (CUDA 12.8 + cuDNN 9 runtime)
 docker compose -f docker/docker-compose.yml --profile gpu up -d --build
 
 # 2C. Opcional: exponer con HTTPS automático vía Caddy (--profile https)
 docker compose -f docker/docker-compose.yml --profile gpu --profile https up -d --build
 ```
 
+- **Instalador de Windows en un solo archivo:** en una PC nueva alcanza con copiar [install/Instalar-Audio2text.bat](install/Instalar-Audio2text.bat) y ejecutarlo con doble clic. Detecta si hay GPU NVIDIA (o instala para CPU), instala WSL2 y Docker Desktop, construye y levanta la app, descarga los modelos, muestra el avance con tiempo restante y corre una prueba de rendimiento. Detalle en [docs/deployment.md](docs/deployment.md#6-instalador-de-windows-una-pc-nueva-gpu-o-cpu).
 - Detalle completo de variables, migración Alembic inicial, VPN privada recomendada (Tailscale / WireGuard), Caddy HTTPS y *rate limiting*: [docs/deployment.md](docs/deployment.md) y [docker/docker-compose.yml](docker/docker-compose.yml).
 - Benchmark GPU remoto en Google Colab: abrí [notebooks/benchmark_colab.ipynb](notebooks/benchmark_colab.ipynb) para medir `medium`, `large-v3` y `large-v3-turbo` en CUDA (`float16` / `int8_float16`, `sequential` / `batched`) y comparar traducción (`argos`, `madlad`, `m2m100`, `translategemma`) por `chrF`.
 
@@ -386,8 +388,8 @@ Todo modelo descargable se declara en [backend/app/models/registry.yaml](backend
 - [x] **Hardening de red**: *rate limiting* deslizante por IP (`RATE_LIMIT_ENABLED`, `TRUST_PROXY_HEADERS`) en `/api/v1/auth/verify` y endpoints de escritura cuando la API se exponga fuera de `localhost`.
 - [x] **Contenedores Docker (`docker/`)**:
   - `Dockerfile.api` (imagen liviana con `web/dist` + `ffprobe`, sin librerías ML).
-  - `Dockerfile.worker-cpu` y `Dockerfile.worker-gpu` (base CUDA 12.4 + cuDNN 9 runtime).
-  - `docker-compose.yml` con volúmenes `models` (`:ro` offline) y `app_data`.
+  - `Dockerfile.worker-cpu` y `Dockerfile.worker-gpu` (base CUDA 12.8 + cuDNN 9 runtime).
+  - `docker-compose.yml` con volúmenes `models` (`:ro` offline) y `app_data` (o la carpeta `DATA_HOST_DIR`, si está definida).
   - Acceso remoto seguro: guía VPN privada (Tailscale/WireGuard, recomendado en [docs/deployment.md](docs/deployment.md)) y `Caddyfile` con HTTPS automático.
 - [x] **Google Colab (`notebooks/benchmark_colab.ipynb`)**: batería de benchmarks GPU (T4 / L4 / A100) con `medium`, `large-v3`, `large-v3-turbo` (`float16` / `int8_float16`, `sequential` / `batched`), diarización (DER) y comparación de traductores GPU (`argos`, `madlad`, `m2m100`, `translategemma` por `chrF`) para fijar la configuración de producción.
 

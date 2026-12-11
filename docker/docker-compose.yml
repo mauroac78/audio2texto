@@ -1,3 +1,5 @@
+# DATA_HOST_DIR (opcional): carpeta del host para los trabajos procesados (/data). Sin definir se usa
+# el volumen app_data. El instalador de Windows la apunta a <carpeta>\data.
 x-common-env: &common-env
   DATA_DIR: /data
   MODELS_DIR: /models
@@ -9,6 +11,8 @@ x-common-env: &common-env
   ALLOWED_MODELS: ${ALLOWED_MODELS:-tiny,base,small}
   DEFAULT_WHISPER_MODEL: ${DEFAULT_WHISPER_MODEL:-small}
   TRANSLATOR_BACKEND: ${TRANSLATOR_BACKEND:-argos}
+  DEFAULT_DIARIZATION_MODEL: ${DEFAULT_DIARIZATION_MODEL:-pyannote-community-1}
+  EXTRACT_VIDEO_FRAMES: ${EXTRACT_VIDEO_FRAMES:-true}
   KEEP_ORIGINAL_MEDIA: ${KEEP_ORIGINAL_MEDIA:-false}
   KEEP_PLAYBACK_AUDIO: ${KEEP_PLAYBACK_AUDIO:-true}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -49,7 +53,7 @@ services:
     ports:
       - "${API_BIND_IP:-127.0.0.1}:${API_PORT:-8000}:8000"
     volumes:
-      - app_data:/data
+      - ${DATA_HOST_DIR:-app_data}:/data
       - ${MODELS_HOST_DIR:-../backend/data/models}:/models:ro
 
   worker-cpu:
@@ -61,13 +65,16 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      # The API migrates the database (alembic upgrade head) before it reports healthy.
+      api:
+        condition: service_healthy
     environment:
       <<: *common-env
       DEVICE: cpu
       COMPUTE_TYPE: int8
       ASR_MODE: sequential
     volumes:
-      - app_data:/data
+      - ${DATA_HOST_DIR:-app_data}:/data
       - ${MODELS_HOST_DIR:-../backend/data/models}:/models:ro
 
   worker-gpu:
@@ -79,6 +86,9 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      # The API migrates the database (alembic upgrade head) before it reports healthy.
+      api:
+        condition: service_healthy
     environment:
       <<: *common-env
       DEVICE: cuda
@@ -88,7 +98,7 @@ services:
       GPU_MEMORY_MODE: ${GPU_MEMORY_MODE:-sequential}
       DIARIZATION_CPU_FALLBACK: ${DIARIZATION_CPU_FALLBACK:-true}
     volumes:
-      - app_data:/data
+      - ${DATA_HOST_DIR:-app_data}:/data
       - ${MODELS_HOST_DIR:-../backend/data/models}:/models:ro
     deploy:
       resources:

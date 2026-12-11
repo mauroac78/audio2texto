@@ -11,7 +11,7 @@ Esta guía describe cómo desplegar **Audio2text** en contenedores Docker con **
 | `db` | `postgres:16-alpine` | Base de datos y cola transaccional (`FOR UPDATE SKIP LOCKED`) | No |
 | `api` | [docker/Dockerfile.api](../docker/Dockerfile.api) | FastAPI + Web SPA compilada (`web/dist`) + `ffprobe`/Alembic | **No** (imagen slim) |
 | `worker-cpu` | [docker/Dockerfile.worker-cpu](../docker/Dockerfile.worker-cpu) | Procesa jobs en CPU (`int8` + diarización + Argos) | Sí (CPU) |
-| `worker-gpu` | [docker/Dockerfile.worker-gpu](../docker/Dockerfile.worker-gpu) | Procesa jobs en GPU NVIDIA (`CUDA 12.4 + cuDNN 9`, `float16`) | Sí (CUDA) |
+| `worker-gpu` | [docker/Dockerfile.worker-gpu](../docker/Dockerfile.worker-gpu) | Procesa jobs en GPU NVIDIA (`CUDA 12.8 + cuDNN 9`, `float16`; driver ≥ 570, incluye RTX 50) | Sí (CUDA) |
 | `caddy` | `caddy:2-alpine` + [docker/Caddyfile](../docker/Caddyfile) | Reverse proxy HTTPS automático (perfil `--profile https`) | No |
 
 > **Importante sobre SQLite WAL (§5):** SQLite en modo WAL requiere un sistema de archivos local. En despliegues multi-contenedor con Docker se recomienda siempre **PostgreSQL 16** (`db`), que ya viene preconfigurado en [docker/docker-compose.yml](../docker/docker-compose.yml).
@@ -27,11 +27,14 @@ Los contenedores montan `MODELS_HOST_DIR` en `/models:ro` (solo lectura) con `HF
 cd backend
 python scripts/download_models.py --models tiny base small medium large-v3-turbo
 python scripts/download_models.py --models argos --argos-pairs es-en en-es es-pt pt-es
-# Requiere HF_TOKEN en backend/.env tras aceptar pyannote/speaker-diarization-3.1 y segmentation-3.0:
+# Diarización (modelos con acceso restringido): requiere HF_TOKEN en backend/.env tras aceptar sus condiciones en Hugging Face.
+# Por defecto se usa community-1 (pyannote.audio 4, CC-BY-4.0); sus rutas internas son relativas y funcionan en el contenedor sin cambios.
+python scripts/download_models.py --models pyannote-community-1
+# Opcional, modelo anterior (también requiere aceptar segmentation-3.0):
 python scripts/download_models.py --models pyannote-3.1
 ```
 
-> **Nota para diarización en contenedores:** `pyannote-speaker-diarization-3.1/config.yaml` referencia rutas locales a `segmentation/pytorch_model.bin` y `embedding/pytorch_model.bin`. Si descargaste los modelos fuera del contenedor, verificá que `embedding:` y `segmentation:` en `config.yaml` apunten a `/models/diarization/pyannote-speaker-diarization-3.1/embedding/pytorch_model.bin` y `/models/diarization/pyannote-speaker-diarization-3.1/segmentation/pytorch_model.bin`.
+> **Nota para diarización en contenedores (solo pyannote-3.1):** `pyannote-speaker-diarization-3.1/config.yaml` referencia rutas locales a `segmentation/pytorch_model.bin` y `embedding/pytorch_model.bin`. Si descargaste los modelos fuera del contenedor, verificá que `embedding:` y `segmentation:` en `config.yaml` apunten a `/models/diarization/pyannote-speaker-diarization-3.1/embedding/pytorch_model.bin` y `/models/diarization/pyannote-speaker-diarization-3.1/segmentation/pytorch_model.bin`.
 
 ---
 
@@ -41,7 +44,7 @@ python scripts/download_models.py --models pyannote-3.1
    ```bash
    cp docker/.env.docker.example docker/.env
    ```
-   Editá `POSTGRES_PASSWORD` (obligatorio cambiar la clave por defecto) y `MODELS_HOST_DIR`.
+   Editá `POSTGRES_PASSWORD` (obligatorio cambiar la clave por defecto) y `MODELS_HOST_DIR`. Opcional: `DATA_HOST_DIR` guarda los trabajos procesados en una carpeta del host en lugar del volumen `app_data`.
 
 2. **Perfil solo CPU:**
    ```bash
@@ -95,3 +98,56 @@ curl -fsS http://127.0.0.1:8000/api/v1/health
 # Inventario de licencias vigentes (§10.4)
 docker compose -f docker/docker-compose.yml exec api python -m app.cli licenses report
 ```
+
+---
+
+## 6. Instalador de Windows (una PC nueva, GPU o CPU)
+
+Para instalar Audio2text en otra PC con Windows 10 22H2 o Windows 11 (x64) sin hacer los pasos anteriores a mano. Es una herramienta personal: no está firmada ni se distribuye a terceros. Diseño completo: [spec del instalador](superpowers/specs/2026-12-11-instalador-windows-docker-design.md).
+
+**Uso:** copiá [install/Instalar-Audio2text.bat](../install/Instalar-Audio2text.bat) a la PC y ejecutalo con doble clic. Si `install.ps1` no está al lado, el `.bat` lo descarga de `master` en GitHub, junto con sus módulos, en `%LOCALAPPDATA%\Audio2text\installer`. El instalador pide permisos de administrador (UAC) y:
+
+1. Detecta si hay una GPU NVIDIA utilizable (driver ≥ 570) y elige el modo **GPU** o **CPU**, explicando por qué. Si falta el driver, abre la página oficial de NVIDIA u ofrece seguir en CPU.
+2. Pregunta la carpeta de instalación (sugerida `C:\Audio2text`) y verifica espacio, RAM, virtualización e internet.
+3. Instala WSL2 y Docker Desktop si faltan. Si hace falta reiniciar, sigue solo al volver a iniciar sesión.
+4. Baja el código, construye las imágenes del modo, descarga los modelos, levanta la app en `http://127.0.0.1:8000`, crea la API key y corre una prueba de rendimiento.
+
+Pide una sola cosa en el medio: el token de Hugging Face para la identificación de hablantes (pyannote). Se puede dejar vacío. El token no se guarda en disco ni en el log.
+
+| En la carpeta elegida | Contenido |
+|---|---|
+| `app\` | Código, con `app\docker\.env` (configuración del modo; se conserva al reinstalar) |
+| `models\` | Modelos de Whisper, pyannote y Argos |
+| `data\` | Trabajos procesados (`DATA_HOST_DIR`). La base de datos queda en el volumen `pg_data` de Docker |
+| `benchmarks\` | Informes de la prueba de rendimiento (`.md`, `.csv` y resumen) |
+| `api-key.txt` | API key creada por el instalador, legible solo por el usuario |
+
+Estado en `%LOCALAPPDATA%\Audio2text\install-state.json` y logs en `%LOCALAPPDATA%\Audio2text\logs\`. Si una etapa falla, el instalador muestra el comando, las últimas líneas de su salida y la ruta del log. Al volver a ejecutarlo, retoma desde esa etapa.
+
+**Opciones** (se pasan al `.bat` o a `install\install.ps1`):
+
+```powershell
+# Simulación: detecta el modo, corre las verificaciones y muestra el plan, sin instalar nada
+.\Instalar-Audio2text.bat -DryRun -InstallDir C:\Audio2text
+
+# Forzar el modo o la carpeta
+.\Instalar-Audio2text.bat -Mode Cpu -InstallDir D:\Audio2text
+
+# Repetir solo la prueba de rendimiento sobre una instalación existente
+.\Instalar-Audio2text.bat -Benchmark
+
+# Instalar desde otra rama (instalador y código): variable A2T_REF o -Ref
+$env:A2T_REF = 'feat/instalador-windows'; .\Instalar-Audio2text.bat
+```
+
+Códigos de salida: `0` bien, `1` falló una etapa (ver el log), `2` cancelado, `3` no pasó las verificaciones previas.
+
+**Detener, iniciar y desinstalar** (desde la carpeta de instalación):
+
+```powershell
+docker compose -p audio2text -f app\docker\docker-compose.yml --env-file app\docker\.env --profile gpu stop    # o --profile cpu
+docker compose -p audio2text -f app\docker\docker-compose.yml --env-file app\docker\.env --profile gpu up -d
+docker compose -p audio2text -f app\docker\docker-compose.yml --env-file app\docker\.env --profile gpu down -v # y después borrar la carpeta
+```
+
+> El instalador descarga el código de `master` (o de la rama indicada): los cambios de Docker que necesita tienen que estar en esa rama.

@@ -1,0 +1,3 @@
+# El lanzador del instalador se guarda tal cual, con CRLF: cmd.exe interpreta mal las etiquetas
+# y los goto con fin de linea LF, y el .bat se descarga crudo desde raw.githubusercontent.com.
+install/*.bat -text

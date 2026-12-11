@@ -143,9 +143,12 @@ export interface JobResult {
 }
 
 export interface SystemStatus {
+  /** Device, precision and ASR mode of the worker that transcribes (reported by the worker when it runs apart). */
   device: string;
   compute_type: string;
   asr_mode: string;
+  gpu_name?: string | null;
+  worker_started_at?: string | null;
   default_whisper_model: string;
   allowed_models: string[];
   python_version: string;

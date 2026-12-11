@@ -12,10 +12,11 @@ COPY backend/pyproject.toml backend/alembic.ini ./
 COPY backend/app ./app
 COPY backend/scripts ./scripts
 
+# CPU-only torch first (pyannote.audio 4 needs torch>=2.8), then the extras from pyproject.toml
 RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir ".[api,postgres,worker-cpu]" \
-    && pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu \
-       "pyannote.audio>=3.3.0,<4.0.0" "sentencepiece>=0.2.0,<1.0.0"
+    && pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu \
+       "torch>=2.8,<3" "torchaudio>=2.8,<3" \
+    && pip install --no-cache-dir ".[api,postgres,worker-cpu,diarization]" "sentencepiece>=0.2.0,<1.0.0"
 
 RUN mkdir -p /data /models && chown -R appuser:appuser /data /models /app
 

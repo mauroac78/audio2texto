@@ -259,6 +259,7 @@ def run_benchmark(
     translate_to: str | None,
     models_dir: Path,
     offline: bool,
+    diarization_model: str = "pyannote-community-1",
 ) -> tuple[dict[str, Any], list[BenchmarkRow]]:
     from faster_whisper import WhisperModel  # noqa: PLC0415
 
@@ -326,7 +327,7 @@ def run_benchmark(
                     if diarize:
                         t_d = time.perf_counter()
                         turns = PyannoteDiarizationEngine(
-                            models_dir=models_dir, offline=offline
+                            models_dir=models_dir, offline=offline, model_alias=diarization_model
                         ).diarize(work_wav, device=device)
                         segments, _ = assign_speakers_to_segments(segments, turns)
                         diar_s = round(time.perf_counter() - t_d, 3)
@@ -465,6 +466,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--compute-type", default="int8", help="int8, float16, int8_float16, float32")
     parser.add_argument("--asr-mode", default="sequential", choices=["sequential", "batched"])
     parser.add_argument("--diarize", action="store_true", help="Enable diarization benchmark.")
+    parser.add_argument(
+        "--diarization-model",
+        default=None,
+        help="pyannote model alias (default: DEFAULT_DIARIZATION_MODEL, the same one the app uses).",
+    )
     parser.add_argument("--translate-to", default=None, help="Enable translation target language.")
     parser.add_argument("--out-dir", type=Path, default=_REPO_ROOT / "docs" / "benchmarks")
     parser.add_argument(
@@ -493,6 +499,7 @@ def main(argv: list[str] | None = None) -> int:
         translate_to=args.translate_to,
         models_dir=settings.resolved_models_dir,
         offline=settings.hf_hub_offline,
+        diarization_model=args.diarization_model or settings.default_diarization_model,
     )
     md_path, csv_path = write_reports(hw, rows, args.out_dir, args.report_name)
     print(f"Benchmark complete:\n  Markdown: {md_path}\n  CSV:      {csv_path}")
