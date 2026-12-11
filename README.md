@@ -2,7 +2,7 @@
 
 Plataforma privada y **100 % operativa offline** (una vez descargados los modelos) para transcribir audio y video local (desde minutos hasta grabaciones de varias horas), detectar automáticamente el idioma, identificar hablantes (diarización), traducir por bloques con contexto y exportar en `.txt`, `.srt`, `.vtt` y `.json`.
 
-> **Estado actual:** **Etapa 1 + Etapa 2 completas (Docker, PostgreSQL, Rate Limiting y Google Colab)** — Web + API REST `/api/v1` + Worker local o en contenedores (`SQLite` / `PostgreSQL`) con ASR (`faster-whisper`), diarización (`pyannote-3.1`), traducción (`Argos OPUS-MT` / `CTranslate2`), suite de benchmarks local y notebook GPU en Colab.
+> **Estado actual:** **Etapa 1 + Etapa 2 completas (Docker, PostgreSQL, Rate Limiting, Google Colab e instalador de Windows)** — Web + API REST `/api/v1` + Worker local o en contenedores (`SQLite` / `PostgreSQL`) con ASR (`faster-whisper`), diarización (`pyannote-community-1` por defecto, `pyannote-3.1` opcional), traducción (`Argos OPUS-MT` / `CTranslate2`), suite de benchmarks local, notebook GPU en Colab e instalador de un solo archivo para Windows (Docker, GPU NVIDIA o CPU), probado en una RTX 5080.
 
 ---
 
@@ -46,7 +46,7 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 - Interfaz web SPA en React 18 + TypeScript + Vite + Tailwind servida por FastAPI en el mismo origen con CSP estricta, lista virtualizada (`@tanstack/react-virtual`), buscador interno, badges de configuración usada, historial y descargas seguras mediante `Blob`.
 
 ### Hito 1C — Diarización, traducción y benchmarks
-- **Diarización (`pyannote/speaker-diarization-3.1`)**: asignación de hablante por palabra según máximo solapamiento temporal (con fallback al turno más cercano), normalización `SPEAKER_00`, `SPEAKER_01`, ..., re-segmentación preservando `source_segment_id`, resumen de tiempo hablado por hablante, reintento automático GPU→CPU ante OOM y tolerancia a fallos parciales (`DIARIZATION_FAILED` sin perder el ASR base). Incluye adaptador opcional `WhisperXAlignmentEngine` (apagado por defecto).
+- **Diarización (`pyannote.audio` 4: `pyannote/speaker-diarization-community-1` por defecto, `pyannote/speaker-diarization-3.1` opcional, elegible con `DEFAULT_DIARIZATION_MODEL`)**: asignación de hablante por palabra según máximo solapamiento temporal (con fallback al turno más cercano), normalización `SPEAKER_00`, `SPEAKER_01`, ..., re-segmentación preservando `source_segment_id`, resumen de tiempo hablado por hablante, reintento automático GPU→CPU ante OOM y tolerancia a fallos parciales (`DIARIZATION_FAILED` sin perder el ASR base). Incluye adaptador opcional `WhisperXAlignmentEngine` (apagado por defecto).
 - **Traducción offline por bloques con contexto**:
   - Agrupa segmentos respetando puntuación, pausas (`>= 0,7 s`), `TRANSLATION_MAX_TOKENS` y **sin cruzar cambios de hablante**, y reparte la traducción por límites de oración o de forma proporcional por caracteres.
   - Motor por defecto en CPU: `ArgosTranslationEngine` ejecutado directamente sobre paquetes `CTranslate2` (`sentencepiece.model` y SubwordNMT `bpe.model`, incluyendo pivote por inglés y decodificación de entidades/contracciones).
@@ -59,6 +59,7 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 - **Rate limiting deslizante por IP**: middleware configurable (`RATE_LIMIT_ENABLED`, `TRUST_PROXY_HEADERS`, límites separados para `auth`, `write` y `chunk`) que responde HTTP `429 RATE_LIMITED` con cabecera `Retry-After` al exponer la API fuera de `localhost`.
 - **Stack Docker multi-servicio**: imagen liviana `docker/Dockerfile.api` (sin librerías ML, con `web/dist` y `ffprobe`), `docker/Dockerfile.worker-cpu`, `docker/Dockerfile.worker-gpu` (CUDA 12.8 + cuDNN 9 runtime), `docker/docker-compose.yml` (perfiles `cpu`, `gpu`, `https`), `docker/Caddyfile`, `docker/.env.docker.example` y guía operativa en [docs/deployment.md](docs/deployment.md).
 - **Notebook GPU en Google Colab ([notebooks/benchmark_colab.ipynb](notebooks/benchmark_colab.ipynb))**: automatiza la evaluación en GPU (T4 / L4 / A100) de Whisper `medium`, `large-v3` y `large-v3-turbo` (`float16` / `int8_float16`, `sequential` / `batched`), diarización (`pyannote-3.1`) y comparación de traducción offline por `chrF` (`argos`, `madlad`, `m2m100`, `translategemma`).
+- **Instalador de Windows ([install/Instalar-Audio2text.bat](install/Instalar-Audio2text.bat))**: un solo archivo deja la app funcionando en Docker en una PC nueva. Elige GPU NVIDIA (driver ≥ 570) o CPU, instala WSL2 y Docker Desktop, descarga el código, construye las imágenes, descarga los modelos (revisando el token de Hugging Face al pegarlo), crea la API key y un acceso directo, y corre una prueba de rendimiento. Muestra avance con tiempo estimado, guarda un log por ejecución y retoma sola tras un reinicio. Detalle en [docs/deployment.md](docs/deployment.md#6-instalador-de-windows-una-pc-nueva-gpu-o-cpu).
 
 ---
 
@@ -114,7 +115,7 @@ Audio2text/
 - **Node.js >= 20 LTS** para compilar la interfaz web (`web/`).
   - *(Alternativa si la PC tiene Node viejo y no querés tocarlo globalmente: instalar `nodejs-wheel-binaries` dentro del `.venv` de Python como se explica abajo).*
 - **Git**.
-- **Opcional (solo para perfil GPU):** GPU NVIDIA con driver actualizado, **CUDA 12.x** y **cuDNN 9** (requerido por CTranslate2 >= 4.5).
+- **Opcional (solo para perfil GPU):** GPU NVIDIA con **driver ≥ 570**, **CUDA 12.8** y **cuDNN 9** (CTranslate2 >= 4.5 y PyTorch `cu128`; CUDA 12.8 es la primera con soporte para las RTX 50).
 - **Opcional (para benchmarks o instalación rápida):** [`uv`](https://docs.astral.sh/uv/) (o usar `pip` estándar).
 
 ---
@@ -148,16 +149,17 @@ python -m venv .venv
   # Si querés benchmarks (WER/chrF):
   .\.venv\Scripts\pip.exe install "jiwer>=3.0.4,<4.0.0" "sacrebleu>=2.4.0,<3.0.0"
 
-  # Si querés habilitar diarización y traducción offline en CPU:
-  .\.venv\Scripts\pip.exe install --extra-index-url https://download.pytorch.org/whl/cpu "pyannote.audio>=3.3.0,<4.0.0" "sentencepiece>=0.2.0,<1.0.0"
+  # Si querés habilitar diarización y traducción offline en CPU (pyannote.audio 4 necesita torch >= 2.8):
+  .\.venv\Scripts\pip.exe install --index-url https://download.pytorch.org/whl/cpu "torch>=2.8,<3" "torchaudio>=2.8,<3"
+  .\.venv\Scripts\pip.exe install -e ".[api,worker-cpu,diarization,dev]" "sentencepiece>=0.2.0,<1.0.0"
   # (Opcional: para usar la librería argostranslate además del ejecutor directo CTranslate2)
   # .\.venv\Scripts\pip.exe install "argostranslate>=1.9.6,<2.0.0"
   ```
 
-- **Perfil con GPU NVIDIA (CUDA 12 + cuDNN 9):**
+- **Perfil con GPU NVIDIA (driver ≥ 570, CUDA 12.8 + cuDNN 9):**
   ```powershell
-  .\.venv\Scripts\pip.exe install -e ".[api,worker-gpu,dev]"
-  .\.venv\Scripts\pip.exe install --extra-index-url https://download.pytorch.org/whl/cu124 "pyannote.audio>=3.3.0,<4.0.0" "sentencepiece>=0.2.0,<1.0.0"
+  .\.venv\Scripts\pip.exe install --index-url https://download.pytorch.org/whl/cu128 "torch>=2.8,<3" "torchaudio>=2.8,<3"
+  .\.venv\Scripts\pip.exe install -e ".[api,worker-gpu,diarization,dev]" "sentencepiece>=0.2.0,<1.0.0"
   ```
 
 #### En Linux (bash)
@@ -169,13 +171,15 @@ source .venv/bin/activate
 pip install --upgrade pip
 
 # Perfil CPU:
-pip install -e ".[api,worker-cpu,bench,dev]"
-pip install --extra-index-url https://download.pytorch.org/whl/cpu "pyannote.audio>=3.3.0,<4.0.0" "sentencepiece>=0.2.0,<1.0.0"
+pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.8,<3" "torchaudio>=2.8,<3"
+pip install -e ".[api,worker-cpu,diarization,bench,dev]" "sentencepiece>=0.2.0,<1.0.0"
 
-# Perfil GPU NVIDIA (CUDA 12 + cuDNN 9):
-# pip install -e ".[api,worker-gpu,bench,dev]"
-# pip install --extra-index-url https://download.pytorch.org/whl/cu124 "pyannote.audio>=3.3.0,<4.0.0" "sentencepiece>=0.2.0,<1.0.0"
+# Perfil GPU NVIDIA (driver >= 570, CUDA 12.8 + cuDNN 9):
+# pip install --index-url https://download.pytorch.org/whl/cu128 "torch>=2.8,<3" "torchaudio>=2.8,<3"
+# pip install -e ".[api,worker-gpu,diarization,bench,dev]" "sentencepiece>=0.2.0,<1.0.0"
 ```
+
+> `pyannote.audio` 4 (extra `diarization`) usa `torchcodec`, que carga las bibliotecas de FFmpeg 4 a 7 del sistema. Ver [docs/compat-matrix.md](docs/compat-matrix.md).
 
 ---
 
@@ -196,7 +200,8 @@ Ajustá según la PC destino:
 | `ALLOWED_MODELS` | `tiny,base,small` | `tiny,base,small,medium,large-v3,large-v3-turbo` | Modelos habilitados en API/Web |
 | `DEFAULT_WHISPER_MODEL` | `small` | `large-v3-turbo` o `medium` | Modelo por defecto |
 | `HF_HUB_OFFLINE` | `1` | `1` | `1` impide conexiones de red en ejecución |
-| `HF_TOKEN` | `hf_...` | `hf_...` | Solo requerido para descargar `pyannote-3.1` |
+| `HF_TOKEN` | `hf_...` | `hf_...` | Solo para descargar los modelos de `pyannote` (no se usa en ejecución) |
+| `DEFAULT_DIARIZATION_MODEL` | `pyannote-community-1` | `pyannote-community-1` | O `pyannote-3.1` |
 | `TRANSLATOR_BACKEND` | `argos` | `argos` (o `madlad` cuando se configure) | Motor de traducción |
 | `KEEP_PLAYBACK_AUDIO` | `false` (o `true` para reproductor web) | `false` / `true` | Guarda copia Opus 32 kbps |
 
@@ -221,22 +226,20 @@ Ejecutá estos comandos dentro de `backend/` con conexión a internet (una únic
    ```
    Se guardan en `backend/data/models/translation/argos-opus/`.
 
-3. **Diarización (`pyannote/speaker-diarization-3.1`, requiere aceptación previa en Hugging Face):**
-   - Aceptá los términos con tu cuenta en Hugging Face en ambos repositorios:
-     - `https://huggingface.co/pyannote/speaker-diarization-3.1`
-     - `https://huggingface.co/pyannote/segmentation-3.0`
-   - Creá un token **Read** en `https://huggingface.co/settings/tokens` y ponelo en `HF_TOKEN=hf_...` dentro de `backend/.env`.
-   - Descargá el pipeline completo y sus dos submodelos para uso 100 % offline:
+3. **Diarización (requiere aceptar las condiciones en Hugging Face):**
+   - Creá un token **Read** en `https://huggingface.co/settings/tokens` y ponelo en `HF_TOKEN=hf_...` dentro de `backend/.env`. Si el token es *Fine-grained*, activale "Read access to contents of all public gated repos you can access".
+   - **`pyannote-community-1` (por defecto, licencia CC-BY-4.0):** aceptá las condiciones en `https://huggingface.co/pyannote/speaker-diarization-community-1` y descargalo:
      ```powershell
-     .\.venv\Scripts\python.exe scripts\download_models.py --models pyannote-3.1
+     .\.venv\Scripts\python.exe scripts\download_models.py --models pyannote-community-1
      ```
-   Esto descarga el pipeline + `segmentation-3.0` + `wespeaker-voxceleb-resnet34-LM` en `backend/data/models/diarization/pyannote-speaker-diarization-3.1/` y reescribe su `config.yaml` apuntando a los checkpoints locales.
+     Queda en `backend/data/models/diarization/pyannote-speaker-diarization-community-1/` con sus submodelos incluidos.
+   - **`pyannote-3.1` (opcional):** aceptá las condiciones en `https://huggingface.co/pyannote/speaker-diarization-3.1` y en `https://huggingface.co/pyannote/segmentation-3.0`, descargalo con `--models pyannote-3.1` y definí `DEFAULT_DIARIZATION_MODEL=pyannote-3.1`. Descarga el pipeline + `segmentation-3.0` + `wespeaker-voxceleb-resnet34-LM` en `backend/data/models/diarization/pyannote-speaker-diarization-3.1/` y reescribe su `config.yaml` apuntando a los checkpoints locales.
 
 #### Alternativa: reproducir sin volver a descargar modelos (transferencia USB / carpeta compartida)
 
 Podés copiar toda la carpeta `backend/data/models/` desde tu computadora actual a la otra PC en la misma ubicación (`backend/data/models/`).
 
-> **Importante al mover de PC o de ruta:** el archivo `backend/data/models/diarization/pyannote-speaker-diarization-3.1/config.yaml` guarda las rutas absolutas a `segmentation/pytorch_model.bin` y `embedding/pytorch_model.bin`. Si en la PC nueva el proyecto queda en otra carpeta distinta, actualizá esas dos rutas (`embedding:` y `segmentation:`) en `config.yaml` para que apunten a la carpeta nueva.
+> **Importante al mover de PC o de ruta (solo `pyannote-3.1`):** el archivo `backend/data/models/diarization/pyannote-speaker-diarization-3.1/config.yaml` guarda las rutas absolutas a `segmentation/pytorch_model.bin` y `embedding/pytorch_model.bin`. Si en la PC nueva el proyecto queda en otra carpeta distinta, actualizá esas dos rutas (`embedding:` y `segmentation:`) en `config.yaml` para que apunten a la carpeta nueva.
 
 ---
 
@@ -304,7 +307,7 @@ cp docker/.env.docker.example docker/.env
 # 2A. Levantar stack en CPU (sin GPU NVIDIA)
 docker compose -f docker/docker-compose.yml --profile cpu up -d --build
 
-# 2B. O levantar stack con GPU NVIDIA (CUDA 12.8 + cuDNN 9 runtime)
+# 2B. O levantar stack con GPU NVIDIA (CUDA 12.8 + cuDNN 9 runtime; driver >= 570)
 docker compose -f docker/docker-compose.yml --profile gpu up -d --build
 
 # 2C. Opcional: exponer con HTTPS automático vía Caddy (--profile https)
@@ -344,7 +347,7 @@ Todos los comandos Python se ejecutan dentro de `backend/` usando el intérprete
 
 ```powershell
 # Desde la raíz del repo:
-# Suite rápida de backend (unit + contract + integration): 80 tests pasando en CPU
+# Suite rápida de backend (unit + contract + integration)
 backend\.venv\Scripts\pytest.exe backend/tests -v
 
 # Smoke test real offline con faster-whisper (marcado @pytest.mark.slow)
@@ -353,6 +356,10 @@ backend\.venv\Scripts\pytest.exe backend/tests/integration/test_real_whisper_smo
 # Tests de la interfaz web (Vitest)
 cd web
 npm test
+cd ..
+
+# Tests del instalador de Windows (Pester 3.4, incluido en Windows PowerShell 5.1)
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Invoke-Pester install/tests"
 ```
 
 ### Benchmarks
@@ -364,10 +371,15 @@ $env:HF_HUB_OFFLINE = "1"
 backend\.venv\Scripts\python.exe backend\scripts\benchmark.py --models tiny small --device cpu --compute-type int8 --out-dir docs/benchmarks --report-name mi-pc-cpu
 ```
 
+Con `--diarize` mide también la diarización, con el modelo de `DEFAULT_DIARIZATION_MODEL` (o el que indiques con `--diarization-model`).
+
 Métricas reales medidas en CPU (`i7-1165G7`, `int8`, [reporte completo](docs/benchmarks/2026-12-03-cpu-benchmark.md)):
 - `tiny` sobre clip de 73,3 s: RTF **0.0488**, WER **0.0894**, CER **0.0362**, carga modelo **0,235 s** (frío) / **0,244 s** (caliente).
 - `small` sobre clip de 73,3 s: RTF **0.2196**, WER **0.0503**, CER **0.0302**, carga modelo **1,115 s** (frío) / **1,035 s** (caliente).
 - Prueba completa end-to-end (ASR `small` + `pyannote-3.1` + `Argos es→en`) sobre entrevista de 60 s con 2 hablantes: `transcribing` **18,38 s**, `diarizing` **60,28 s**, `translating` **1,84 s**, `SPEAKER_00` + `SPEAKER_01` sin errores.
+
+Métricas medidas por el instalador en GPU (RTX 5080 Laptop, driver 621.47, Docker, `float16`, con diarización `pyannote-community-1`), RTF sobre 10 min de audio en español:
+- `large-v3-turbo` **0,05×** · `small` **0,06×** · `medium` **0,09×** · `large-v3` **0,13×** (VRAM pico entre 6,9 y 10,1 GB).
 
 ---
 
@@ -391,6 +403,7 @@ Todo modelo descargable se declara en [backend/app/models/registry.yaml](backend
   - `Dockerfile.worker-cpu` y `Dockerfile.worker-gpu` (base CUDA 12.8 + cuDNN 9 runtime).
   - `docker-compose.yml` con volúmenes `models` (`:ro` offline) y `app_data` (o la carpeta `DATA_HOST_DIR`, si está definida).
   - Acceso remoto seguro: guía VPN privada (Tailscale/WireGuard, recomendado en [docs/deployment.md](docs/deployment.md)) y `Caddyfile` con HTTPS automático.
+- [x] **Instalador de Windows (`install/`)**: un solo `.bat` instala WSL2, Docker Desktop, la app y los modelos en GPU NVIDIA o CPU, con avance, logs, reanudación tras reinicio y prueba de rendimiento. Probado de punta a punta en GPU (RTX 5080); el modo CPU solo pasó por la simulación y los tests.
 - [x] **Google Colab (`notebooks/benchmark_colab.ipynb`)**: batería de benchmarks GPU (T4 / L4 / A100) con `medium`, `large-v3`, `large-v3-turbo` (`float16` / `int8_float16`, `sequential` / `batched`), diarización (DER) y comparación de traductores GPU (`argos`, `madlad`, `m2m100`, `translategemma` por `chrF`) para fijar la configuración de producción.
 
 ### Etapa 3 — App móvil (Android e iOS) *(siguiente paso)*
@@ -406,6 +419,7 @@ Todo modelo descargable se declara en [backend/app/models/registry.yaml](backend
 
 - [Especificación de diseño v3](docs/superpowers/specs/2026-12-03-audio2text-design-v2.md)
 - [Guía de despliegue Docker / GPU / HTTPS](docs/deployment.md)
+- [Instalador de Windows: diseño](docs/superpowers/specs/2026-12-11-instalador-windows-docker-design.md) y [plan de implementación](docs/superpowers/plans/2026-12-11-instalador-windows-docker.md)
 - [Notebook de benchmark GPU en Google Colab](notebooks/benchmark_colab.ipynb)
 - [Matriz de compatibilidad](docs/compat-matrix.md)
 - [Inventario y licencias de datasets](docs/benchmarks/DATASETS.md)
