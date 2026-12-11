@@ -173,9 +173,11 @@ function Invoke-Silent {
 function Get-FolderBytes {
   param([string]$Path)
   if (-not (Test-Path -LiteralPath $Path)) { return [long]0 }
-  $sum = (Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
-  if ($sum) { return [long]$sum }
-  return [long]0
+  # Suma a mano: con la carpeta vacía, Measure-Object no devuelve nada en PS 5.1 y leer .Sum
+  # falla en modo estricto.
+  $total = [long]0
+  foreach ($f in @(Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue)) { $total += $f.Length }
+  return $total
 }
 
 function Test-Internet {
