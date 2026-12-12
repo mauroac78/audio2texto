@@ -26,6 +26,7 @@ from app.api.schemas import (
     JobSummary,
     RevisionRequest,
     SegmentRevertRequest,
+    SegmentSplitRequest,
     SegmentUpdateRequest,
     SegmentUpdateResponse,
     SpeakerCreateRequest,
@@ -63,8 +64,9 @@ from app.services.transcript_edits import (
     delete_speaker,
     locked_result,
     merge_speakers,
+    revert_segment_group,
+    split_segment,
     undo_speaker_merge,
-    revert_segment,
     segment_response,
     valid_speaker_ids,
 )
@@ -380,10 +382,30 @@ def revert_job_segment(
     result_path = _completed_result_path(job_id, job, storage)
     base = body.base_revision if body else None
     with locked_result(result_path, base) as result:
-        seg = revert_segment(result, segment_id)
+        seg, removed = revert_segment_group(result, segment_id)
     job.edited_segments = count_edited_segments(result)
     session.commit()
-    return SegmentUpdateResponse(**segment_response(job_id, result, seg))
+    return SegmentUpdateResponse(**segment_response(job_id, result, seg), removed_segment_ids=removed)
+
+
+@router.post("/{job_id}/segments/{segment_id}/split", response_model=TranscriptChangeResponse)
+def split_job_segment(
+    job_id: str,
+    segment_id: int,
+    body: SegmentSplitRequest,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    storage: StorageService = Depends(get_storage),
+) -> TranscriptChangeResponse:
+    """Give part of a fragment to another voice: the fragment is cut at the word timings."""
+    job = get_job_or_404(session, job_id, owner, settings)
+    result_path = _completed_result_path(job_id, job, storage)
+    with locked_result(result_path, body.base_revision) as result:
+        parts = split_segment(result, segment_id, body.from_word, body.to_word, body.speaker)
+    job.edited_segments = count_edited_segments(result)
+    session.commit()
+    return _transcript_change(job_id, result, segment_ids=[p.id for p in parts])
 
 
 @router.get("/{job_id}/export")

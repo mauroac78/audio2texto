@@ -34,6 +34,14 @@ import { formatClock, languageName } from "../lib/format";
 import { resolveSpeakerDisplayName } from "../lib/metrics";
 import { resolveMediaKind } from "../lib/mediaKind";
 import { getSpeakerPalette } from "../lib/speakerColors";
+import {
+  replaceTokens,
+  ResolvedSelection,
+  segmentTokens,
+  SEL_LAYER_ATTR,
+  SEL_SEG_ATTR,
+  SelectionLayer,
+} from "../lib/selection";
 import { ThemeMode } from "../lib/theme";
 import { btnGhostIcon, btnSecondarySm, focusRing, inputBase, toggleOff, toggleOn } from "../lib/ui";
 import { Dialog } from "./Dialog";
@@ -58,6 +66,7 @@ import {
 import { KeyIdeasPanel } from "./KeyIdeasPanel";
 import { MultiTrackTimeline, SeekRequest, TimelineControls } from "./MultiTrackTimeline";
 import { SegmentEditor, SpeakerChoice } from "./SegmentEditor";
+import { SelectionActions } from "./SelectionActions";
 import { SpeakerActions, SpeakerDrawer } from "./SpeakerDrawer";
 
 interface TranscriptEditorViewProps {
@@ -82,6 +91,11 @@ const SEARCH_MARK_CURRENT =
   "rounded-sm bg-amber-300 text-slate-950 shadow-[0_0_0_2px] shadow-amber-500 dark:bg-amber-400 dark:text-slate-950";
 const UPCOMING_WORD = "text-slate-600 dark:text-slate-400";
 const POS_KEY = (jobId: string) => `a2t_pos_${jobId}`;
+
+/** In the review list: may not match the audio, or a split part still waiting for its translation. */
+function needsReview(seg: SegmentItem): boolean {
+  return seg.flags.includes("possible_hallucination") || seg.flags.includes("translation_pending");
+}
 
 function matchesQuery(text: string, q: string): boolean {
   return q.length > 0 && text.toLowerCase().includes(q);
@@ -114,7 +128,9 @@ const SHORTCUTS: Array<[string, string]> = [
   ["Enter / Mayús+Enter", "Siguiente o anterior coincidencia (en la búsqueda)"],
   ["N / Mayús+N", "Siguiente o anterior fragmento para revisar"],
   ["E o doble clic", "Corregir el fragmento (el buscado, el que revisás o el que suena)"],
-  ["Ctrl+Z / Ctrl+Mayús+Z", "Deshacer o rehacer la última corrección"],
+  ["Seleccionar palabras", "Corregir solo esas palabras o elegir quién las dice (parte el fragmento)"],
+  ["Mayús+flechas en el formulario", "Seleccionar palabras para pasárselas a otra voz"],
+  ["Ctrl+Z / Ctrl+Mayús+Z", "Deshacer o rehacer la última corrección, partición o unión de voces"],
   ["Esc", "Limpiar la búsqueda o cerrar un panel"],
   ["?", "Mostrar esta ayuda"],
 ];
@@ -184,7 +200,8 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   resultRef.current = result;
   type EditEntry =
     | { kind?: "segment"; id: number; before: SegmentItem; after: SegmentItem }
-    | { kind: "merge"; from: string; into: string };
+    | { kind: "merge"; from: string; into: string }
+    | { kind: "split"; before: SegmentItem; from: number; to: number; speaker: string };
   const undoRef = useRef<EditEntry[]>([]);
   const redoRef = useRef<EditEntry[]>([]);
   const returnFocusRef = useRef<HTMLElement | null>(null);
@@ -377,7 +394,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   useEffect(() => setMatchCursor(0), [q]);
 
   const reviewIndices = useMemo(
-    () => segments.map((s, i) => (s.flags.includes("possible_hallucination") ? i : -1)).filter((i) => i >= 0),
+    () => segments.map((s, i) => (needsReview(s) ? i : -1)).filter((i) => i >= 0),
     [segments]
   );
 
@@ -537,7 +554,9 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       full_text: res.full_text,
       translated_full_text: res.translated_full_text,
       speakers: res.speakers,
-      segments: prev.segments.map((sg) => (sg.id === res.segment.id ? res.segment : sg)),
+      segments: prev.segments
+        .filter((sg) => !res.removed_segment_ids?.includes(sg.id))
+        .map((sg) => (sg.id === res.segment.id ? res.segment : sg)),
     };
     resultRef.current = next;
     setResult(next);
@@ -605,9 +624,20 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
         );
         return;
       }
+      if (entry.kind === "split") {
+        const { before } = entry;
+        if (direction === "redo") {
+          applyTranscriptChange(await client.splitSegment(jobId, before.id, entry.from, entry.to, entry.speaker, rev));
+          return;
+        }
+        // Rejoin the parts, then bring back corrections the fragment already had
+        applyUpdate(await client.revertSegment(jobId, before.id, rev));
+        if (before.original && before.split_of == null) await restoreTo(before);
+        return;
+      }
       await restoreTo(direction === "undo" ? entry.before : entry.after);
     },
-    [client, jobId, restoreTo, applyTranscriptChange]
+    [client, jobId, restoreTo, applyTranscriptChange, applyUpdate]
   );
 
   const redo = useCallback(async () => {
@@ -616,7 +646,9 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     try {
       await replayEntry(entry, "redo");
       undoRef.current.push(entry);
-      showNotice(entry.kind === "merge" ? "Voces unidas de nuevo" : "Corrección rehecha");
+      showNotice(
+        entry.kind === "merge" ? "Voces unidas de nuevo" : entry.kind === "split" ? "Fragmento partido de nuevo" : "Corrección rehecha"
+      );
     } catch (err) {
       redoRef.current.push(entry);
       failNotice(err);
@@ -631,8 +663,17 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     }
     try {
       await replayEntry(entry, "undo");
+      // A part split again is rejoined with the whole fragment: there is no exact way back to redo
+      if (entry.kind === "split" && entry.before.split_of != null) {
+        showNotice("Se volvió a juntar el fragmento completo");
+        return;
+      }
       redoRef.current.push(entry);
-      showNotice(entry.kind === "merge" ? "Unión deshecha" : "Corrección deshecha", "Rehacer", () => void redo());
+      showNotice(
+        entry.kind === "merge" ? "Unión deshecha" : entry.kind === "split" ? "Fragmento unido de nuevo" : "Corrección deshecha",
+        "Rehacer",
+        () => void redo()
+      );
     } catch (err) {
       undoRef.current.push(entry);
       failNotice(err);
@@ -719,7 +760,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       await commitChange(segments[segIdx].id, { reviewed: true }, false);
       const remaining = (resultRef.current?.segments ?? [])
         .filter((sg) => !sg.discarded)
-        .map((sg, i) => (sg.flags.includes("possible_hallucination") ? i : -1))
+        .map((sg, i) => (needsReview(sg) ? i : -1))
         .filter((i) => i >= 0);
       if (remaining.length === 0) {
         setReviewCursor(-1);
@@ -823,6 +864,17 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
 
   // ---------- Rendering helpers ----------
 
+  // Marks the text of each fragment so a selection can be mapped back to its words
+  const selAttrs = (seg: SegmentItem, layer: SelectionLayer) => ({
+    [SEL_SEG_ATTR]: seg.id,
+    [SEL_LAYER_ATTR]: layer,
+  });
+  // A click that ends a text selection must not jump the audio
+  const selectingText = () => {
+    const sel = window.getSelection();
+    return Boolean(sel && !sel.isCollapsed && sel.toString().trim());
+  };
+
   const renderWords = (
     seg: SegmentItem,
     segIdx: number,
@@ -835,15 +887,19 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     if (!seg.words || seg.words.length === 0) {
       return (
         <span
+          {...selAttrs(seg, "original")}
           ref={isActiveSeg ? activeWordRef : undefined}
-          onClick={() => seekTo(seg.start, true)}
+          onClick={() => {
+            if (selectingText()) return;
+            seekTo(seg.start, true);
+          }}
           className={`${isActiveSeg ? palette.activeWordClass : markFor(seg.text)} ${playbackUrl ? "cursor-pointer" : ""}`}
         >
           {seg.text.trim()}
         </span>
       );
     }
-    return seg.words.map((w, wIdx) => {
+    return <span {...selAttrs(seg, "original")}>{seg.words.map((w, wIdx) => {
       let cls = "";
       if (isActiveSeg) {
         const state = getWordKaraokeState(segIdx, wIdx, pos, w, currentTime);
@@ -860,7 +916,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           <span
             ref={isActiveWord ? activeWordRef : undefined}
             onClick={(e) => {
-              if (!playbackUrl) return;
+              if (!playbackUrl || selectingText()) return;
               e.stopPropagation();
               seekTo(w.start, true);
             }}
@@ -872,7 +928,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           </span>
         </React.Fragment>
       );
-    });
+    })}</span>;
   };
 
   // Untimed translated text: paint words by proportional interpolation within the active segment
@@ -880,7 +936,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     const palette = getSpeakerPalette(seg.speaker);
     const words = splitWords(seg.translated_text || "");
     const est = isActiveSeg ? estimateInterpolatedWordIndex(words, seg.start, seg.end, currentTime) : -1;
-    return words.map((w, wIdx) => {
+    return <span {...selAttrs(seg, "translation")}>{words.map((w, wIdx) => {
       let cls = "";
       if (isActiveSeg) {
         if (wIdx === est) cls = palette.activeWordClass;
@@ -899,7 +955,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           </span>
         </React.Fragment>
       );
-    });
+    })}</span>;
   };
 
   // Segment wrapper for the document view: exact range on hover, wavy underline when suspect
@@ -1082,6 +1138,36 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     },
   };
 
+  /** "Corregir" on selected words: only those words change, the rest keep their timings. */
+  const correctSelection = async (sel: ResolvedSelection, typed: string) => {
+    const seg = segById(sel.segId);
+    if (!seg) return;
+    const next = replaceTokens(segmentTokens(seg, sel.layer), sel.range, typed);
+    if (!next.trim()) throw new Error("El fragmento no puede quedar vacío.");
+    await commitChange(seg.id, sel.layer === "original" ? { text: next } : { translated_text: next });
+    keepReviewCursor(seg.id);
+    showNotice("Corrección guardada", "Deshacer", () => void undo());
+  };
+
+  /** "Lo dice…": the selected words go to another voice; the fragment is cut around them. */
+  const assignSelection = async (sel: ResolvedSelection, speaker: string) => {
+    const seg = segById(sel.segId);
+    if (!seg) return;
+    const name = resolveSpeakerDisplayName(speaker, resultRef.current);
+    const total = segmentTokens(seg, "original").length;
+    if (sel.range.from === 0 && sel.range.to === total - 1) {
+      await commitChange(seg.id, { speaker });
+      showNotice(`Ahora lo dice ${name}`, "Deshacer", () => void undo());
+      return;
+    }
+    const res = await client.splitSegment(jobId, seg.id, sel.range.from, sel.range.to, speaker, resultRef.current?.revision);
+    applyTranscriptChange(res);
+    undoRef.current.push({ kind: "split", before: seg, from: sel.range.from, to: sel.range.to, speaker });
+    if (undoRef.current.length > 50) undoRef.current.shift();
+    redoRef.current = [];
+    showNotice(`Fragmento partido: esa parte ahora la dice ${name}`, "Deshacer", () => void undo());
+  };
+
   /** "Nueva voz…" from a speaker picker: create it with its name in one step. */
   const createNamedSpeaker = async (name: string): Promise<string> => {
     const res = await client.createSpeaker(jobId, name.trim() || null, resultRef.current?.revision);
@@ -1109,6 +1195,10 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
         translationLang={result?.translated_to || undefined}
         speakers={speakerChoices}
         onCreateSpeaker={result && result.speakers.length > 0 ? createNamedSpeaker : undefined}
+        onSplitSelection={async (range, speaker) => {
+          await assignSelection({ segId: seg.id, layer: "original", range, rect: new DOMRect() }, speaker);
+          closeEditor();
+        }}
         canListen={playbackUrl !== null}
         onListen={() => controlsRef.current?.playRange(seg.start, seg.end)}
         onSave={(changes) => saveEdit(seg.id, changes)}
@@ -1396,6 +1486,18 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           aria-label="Transcripción"
           className="relative flex min-w-0 flex-1 flex-col bg-slate-50 outline-none dark:bg-slate-950"
         >
+          {result && (
+            <SelectionActions
+              scopeRef={sectionRef}
+              enabled={editingSegId === null}
+              segById={segById}
+              speakers={speakerChoices}
+              originalLangName={originalLangName}
+              onCorrect={correctSelection}
+              onAssign={assignSelection}
+              onCreateSpeaker={createNamedSpeaker}
+            />
+          )}
           <div aria-live="polite" className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-4">
             {notice && (
               <div
@@ -1583,7 +1685,12 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                           seg.translated_text ? (
                             <React.Fragment key={seg.id}>
                               {itemIdx > 0 ? " " : ""}
-                              <span onClick={() => seekTo(seg.start, true)} className={playbackUrl ? "cursor-pointer" : ""}>
+                              <span
+                                onClick={() => {
+                                  if (!selectingText()) seekTo(seg.start, true);
+                                }}
+                                className={playbackUrl ? "cursor-pointer" : ""}
+                              >
                                 {segmentSpan(
                                   seg,
                                   segIdx,
@@ -1596,6 +1703,17 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                                   !showsOriginal
                                 )}
                               </span>
+                            </React.Fragment>
+                          ) : seg.flags.includes("translation_pending") ? (
+                            <React.Fragment key={seg.id}>
+                              {itemIdx > 0 ? " " : ""}
+                              <button
+                                type="button"
+                                onClick={() => openEditor(seg.id)}
+                                className={`rounded-sm text-sm italic text-amber-800 underline decoration-amber-400 decoration-dotted underline-offset-4 hover:decoration-amber-700 dark:text-amber-300 ${focusRing}`}
+                              >
+                                [falta traducir esta parte]
+                              </button>
                             </React.Fragment>
                           ) : null
                         )}
@@ -1808,7 +1926,9 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                               {seg.translated_text ? (
                                 renderTranslatedWords(seg, isCurrent, isCurrentMatch, effLang === "translation")
                               ) : (
-                                <span className="text-slate-500 dark:text-slate-500">Sin traducción</span>
+                                <span className="text-slate-500 dark:text-slate-500">
+                                  {seg.flags.includes("translation_pending") ? "Falta traducir esta parte" : "Sin traducción"}
+                                </span>
                               )}
                             </p>
                           );

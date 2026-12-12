@@ -129,6 +129,8 @@ export interface SegmentItem {
   edited_at?: string | null;
   /** Removed as invented: hidden from reading and from every export. */
   discarded?: boolean;
+  /** Part of a fragment split by hand: the id of the fragment it came from. */
+  split_of?: number | null;
 }
 
 export interface SegmentChanges {
@@ -146,6 +148,8 @@ export interface SegmentUpdateResult {
   full_text: string;
   translated_full_text: string | null;
   speakers: SpeakerInfo[];
+  /** Parts of a split fragment that a revert joined back. */
+  removed_segment_ids?: number[];
 }
 
 /** A voice joined into another by hand; kept so it can be separated again. */
@@ -164,6 +168,7 @@ export interface TranscriptChangeResult {
   result: JobResult;
   speaker_id?: string | null;
   moved_segments?: number | null;
+  segment_ids?: number[] | null;
 }
 
 export interface SpeakerInfo {
@@ -429,6 +434,23 @@ export class Audio2TextClient {
 
   deleteSpeaker(jobId: string, speakerId: string, baseRevision?: number): Promise<TranscriptChangeResult> {
     return this.postJson(`/jobs/${jobId}/speakers/${encodeURIComponent(speakerId)}/delete`, {
+      base_revision: baseRevision,
+    });
+  }
+
+  /** "Lo dice…": words fromWord..toWord (inclusive) go to another voice; the fragment is cut there. */
+  splitSegment(
+    jobId: string,
+    segmentId: number,
+    fromWord: number,
+    toWord: number,
+    speaker: string,
+    baseRevision?: number
+  ): Promise<TranscriptChangeResult> {
+    return this.postJson(`/jobs/${jobId}/segments/${segmentId}/split`, {
+      from_word: fromWord,
+      to_word: toWord,
+      speaker,
       base_revision: baseRevision,
     });
   }

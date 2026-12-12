@@ -7,6 +7,7 @@ browser windows never silently overwrite each other.
 
 from __future__ import annotations
 
+import copy
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -21,6 +22,8 @@ from app.pipeline.types import JobResultPayload, Segment, WordTiming
 MAX_SEGMENT_TEXT = 2000
 REVIEW_FLAG = "possible_hallucination"
 REVIEWED_FLAG = "reviewed"
+# A part of a split fragment that did not keep the translation: someone has to translate it
+TRANSLATION_PENDING_FLAG = "translation_pending"
 
 _thread_locks: dict[str, threading.Lock] = {}
 _thread_locks_guard = threading.Lock()
@@ -113,11 +116,32 @@ def _clean_text(raw: str, field_label: str) -> str:
     return cleaned
 
 
+def _spread(tokens: list[str], start: float, end: float, lead: str, speaker: str | None) -> list[WordTiming]:
+    """New words over [start, end], each taking time in proportion to its length."""
+    span = max(0.0, end - start)
+    weights = [len(t) + 1 for t in tokens]
+    total = float(sum(weights))
+    out: list[WordTiming] = []
+    cursor = start
+    for tok, weight in zip(tokens, weights):
+        w_end = cursor + span * (weight / total)
+        out.append(WordTiming(start=round(cursor, 3), end=round(w_end, 3), word=f"{lead}{tok}", probability=1.0, speaker=speaker))
+        cursor = w_end
+    if out:
+        out[-1].end = round(max(end, start), 3)
+    return out
+
+
+def _copy_word(w: WordTiming, speaker: str | None) -> WordTiming:
+    return WordTiming(start=w.start, end=w.end, word=w.word, probability=w.probability, speaker=speaker)
+
+
 def retime_words(seg: Segment, new_text: str) -> list[WordTiming]:
     """Word timings for corrected text, so word-by-word highlighting keeps working.
 
     Same number of words: keep every timing and only swap the spelling (the common case of a
-    misheard word). Otherwise spread the new words over the segment proportionally to length.
+    misheard word). Otherwise only the words that changed get new timings, spread over the time
+    the replaced words took; the words before and after keep their exact timings.
     """
     tokens = new_text.split()
     old = seg.words
@@ -135,21 +159,24 @@ def retime_words(seg: Segment, new_text: str) -> list[WordTiming]:
         ]
     if not old or not tokens:
         return []
-    start = old[0].start
-    end = max(old[-1].end, start)
-    span = end - start
-    weights = [len(t) + 1 for t in tokens]
-    total = float(sum(weights))
-    words: list[WordTiming] = []
-    cursor = start
-    for tok, weight in zip(tokens, weights):
-        w_end = cursor + span * (weight / total)
-        words.append(
-            WordTiming(start=round(cursor, 3), end=round(w_end, 3), word=f"{lead}{tok}", probability=1.0, speaker=seg.speaker)
-        )
-        cursor = w_end
-    words[-1].end = round(end, 3)
-    return words
+    old_tok = [w.word.strip() for w in old]
+    limit = min(len(old), len(tokens))
+    prefix = 0
+    while prefix < limit and old_tok[prefix] == tokens[prefix]:
+        prefix += 1
+    suffix = 0
+    while suffix < limit - prefix and old_tok[-1 - suffix] == tokens[-1 - suffix]:
+        suffix += 1
+    lo, hi = prefix, len(old) - suffix  # old words being replaced: old[lo:hi]
+    if lo == hi:
+        # Pure insertion: borrow the neighbours' time so the new words get some
+        lo, hi = max(0, lo - 1), min(len(old), hi + 1)
+    new_mid = tokens[lo : len(tokens) - (len(old) - hi)]
+    kept_before = [_copy_word(w, seg.speaker) for w in old[:lo]]
+    kept_after = [_copy_word(w, seg.speaker) for w in old[hi:]]
+    if not new_mid:  # words deleted
+        return kept_before + kept_after
+    return kept_before + _spread(new_mid, old[lo].start, old[hi - 1].end, lead, seg.speaker) + kept_after
 
 
 def recompute_texts(result: JobResultPayload) -> None:
@@ -221,6 +248,7 @@ def apply_segment_update(result: JobResultPayload, segment_id: int, changes: dic
         if new_tr != " ".join((seg.translated_text or "").split()):
             _ensure_original(seg)
             seg.translated_text = new_tr
+            seg.flags = [f for f in seg.flags if f != TRANSLATION_PENDING_FLAG]
             touched = True
 
     if "discarded" in changes and changes["discarded"] is not None:
@@ -234,7 +262,7 @@ def apply_segment_update(result: JobResultPayload, segment_id: int, changes: dic
         _mark_edited(seg)
     elif changes.get("reviewed"):
         # "Está bien": the text was checked against the audio and stays as it is
-        seg.flags = [f for f in seg.flags if f != REVIEW_FLAG]
+        seg.flags = [f for f in seg.flags if f not in (REVIEW_FLAG, TRANSLATION_PENDING_FLAG)]
         if REVIEWED_FLAG not in seg.flags:
             seg.flags.append(REVIEWED_FLAG)
 
@@ -245,7 +273,69 @@ def apply_segment_update(result: JobResultPayload, segment_id: int, changes: dic
 
 
 def revert_segment(result: JobResultPayload, segment_id: int) -> Segment:
+    return revert_segment_group(result, segment_id)[0]
+
+
+def _words_from(raw: list[dict[str, Any]]) -> list[WordTiming]:
+    return [
+        WordTiming(
+            start=float(w["start"]),
+            end=float(w["end"]),
+            word=str(w["word"]),
+            probability=float(w.get("probability", 1.0)),
+            speaker=w.get("speaker"),
+        )
+        for w in raw
+    ]
+
+
+def revert_segment_group(result: JobResultPayload, segment_id: int) -> tuple[Segment, list[int]]:
+    """Restore what the pipeline produced. For a part of a split fragment, rejoin every part.
+
+    Returns the restored fragment and the ids of the parts that no longer exist.
+    """
     seg = find_segment(result, segment_id)
+    if seg.split_of is not None and seg.original is not None:
+        return _rejoin(result, seg)
+    return _revert_single(result, seg), []
+
+
+def _rejoin(result: JobResultPayload, seg: Segment) -> tuple[Segment, list[int]]:
+    root = seg.split_of
+    original = seg.original or {}
+    group = [s for s in result.segments if s.split_of == root]
+    first_idx = min(result.segments.index(s) for s in group)
+    speaker = original.get("speaker")
+    if speaker is not None and speaker not in valid_speaker_ids(result):
+        speaker = seg.speaker  # its voice was joined into another one since
+    words = _words_from(original.get("words", []))
+    for w in words:
+        if w.speaker is not None:
+            w.speaker = speaker
+    restored = Segment(
+        id=int(root),
+        source_segment_id=seg.source_segment_id,
+        start=float(original.get("start", min(s.start for s in group))),
+        end=float(original.get("end", max(s.end for s in group))),
+        text=str(original.get("text", "")),
+        speaker=speaker,
+        translated_text=original.get("translated_text"),
+        avg_logprob=seg.avg_logprob,
+        no_speech_prob=seg.no_speech_prob,
+        flags=list(original.get("flags", [])),
+        words=words,
+    )
+    members = {id(s) for s in group}
+    remaining = [s for s in result.segments if id(s) not in members]
+    remaining.insert(first_idx, restored)
+    result.segments = remaining
+    recompute_texts(result)
+    recompute_speaker_totals(result)
+    return restored, [s.id for s in group if s.id != restored.id]
+
+
+def _revert_single(result: JobResultPayload, seg: Segment) -> Segment:
+    segment_id = seg.id
     original = seg.original
     if original is None:
         raise AppError("VALIDATION_ERROR", f"Segment {segment_id} has not been edited.", status_code=409)
@@ -264,12 +354,90 @@ def revert_segment(result: JobResultPayload, segment_id: int) -> Segment:
         )
         for w in original.get("words", [])
     ]
+    for w in seg.words:  # its voice may have been joined into another one since
+        if w.speaker is not None:
+            w.speaker = seg.speaker
     seg.original = None
     seg.edited_at = None
     seg.discarded = False
     recompute_texts(result)
     recompute_speaker_totals(result)
     return seg
+
+
+# ---------------------------------------------------------------- splitting
+
+
+def split_segment(
+    result: JobResultPayload, segment_id: int, from_word: int, to_word: int, speaker: str
+) -> list[Segment]:
+    """Give words ``from_word..to_word`` of a fragment to another voice ("Lo dice…").
+
+    The fragment becomes two or three parts cut at word timings. Without word timings the cuts are
+    spread over the fragment in proportion to the text. The part with the most words keeps the
+    translation; the others are flagged so someone translates them by hand.
+    """
+    seg = find_segment(result, segment_id)
+    if seg.discarded:
+        raise AppError("VALIDATION_ERROR", "Restore this fragment before changing it.", status_code=422)
+    if speaker not in valid_speaker_ids(result):
+        raise AppError("VALIDATION_ERROR", f"Unknown speaker '{speaker}'.", status_code=422)
+    timed = bool(seg.words)
+    words = (
+        [_copy_word(w, w.speaker) for w in seg.words]
+        if timed
+        else _spread(seg.text.split(), seg.start, seg.end, " ", seg.speaker)
+    )
+    n = len(words)
+    if not (0 <= from_word <= to_word < n):
+        raise AppError("VALIDATION_ERROR", "The selected words are outside this fragment.", status_code=422)
+    if from_word == 0 and to_word == n - 1:
+        apply_segment_update(result, segment_id, {"speaker": speaker})
+        return [seg]
+
+    _ensure_original(seg)
+    assert seg.original is not None
+    seg.original.setdefault("start", seg.start)
+    seg.original.setdefault("end", seg.end)
+    root = seg.split_of if seg.split_of is not None else seg.id
+    lead = " " if seg.text.startswith(" ") else ""
+    ranges = [r for r in ((0, from_word), (from_word, to_word + 1), (to_word + 1, n)) if r[0] < r[1]]
+    owner = max(range(len(ranges)), key=lambda k: ranges[k][1] - ranges[k][0])
+    next_id = max(s.id for s in result.segments) + 1
+    parts: list[Segment] = []
+    for k, (a, b) in enumerate(ranges):
+        part_speaker = speaker if (a, b) == (from_word, to_word + 1) else seg.speaker
+        part_words = [_copy_word(w, part_speaker) for w in words[a:b]]
+        if seg.translated_text:
+            translated = seg.translated_text if k == owner else ""
+        else:
+            translated = seg.translated_text
+        part = Segment(
+            id=seg.id if k == 0 else next_id,
+            source_segment_id=seg.source_segment_id,
+            start=seg.start if a == 0 else part_words[0].start,
+            end=seg.end if b == n else part_words[-1].end,
+            text=lead + " ".join(w.word.strip() for w in part_words),
+            speaker=part_speaker,
+            translated_text=translated,
+            avg_logprob=seg.avg_logprob,
+            no_speech_prob=seg.no_speech_prob,
+            flags=[f for f in seg.flags if f != TRANSLATION_PENDING_FLAG],
+            words=part_words if timed else [],
+            original=copy.deepcopy(seg.original),
+            split_of=root,
+        )
+        if k != 0:
+            next_id += 1
+        _mark_edited(part)
+        if translated == "":
+            part.flags.append(TRANSLATION_PENDING_FLAG)
+        parts.append(part)
+    idx = result.segments.index(seg)
+    result.segments[idx : idx + 1] = parts
+    recompute_texts(result)
+    recompute_speaker_totals(result)
+    return parts
 
 
 # ---------------------------------------------------------------- voices
@@ -433,7 +601,18 @@ def delete_speaker(result: JobResultPayload, speaker_id: str) -> None:
 
 
 def count_edited_segments(result: JobResultPayload) -> int:
-    return sum(1 for seg in result.segments if seg.original is not None)
+    """Corrected fragments; the parts of one split fragment count once."""
+    seen: set[int] = set()
+    count = 0
+    for seg in result.segments:
+        if seg.original is None:
+            continue
+        if seg.split_of is not None:
+            if seg.split_of in seen:
+                continue
+            seen.add(seg.split_of)
+        count += 1
+    return count
 
 
 def segment_response(job_id: str, result: JobResultPayload, seg: Segment) -> dict[str, Any]:

@@ -235,6 +235,16 @@ class TranscriptChangeResponse(BaseModel):
     result: dict[str, Any]
     speaker_id: str | None = None
     moved_segments: int | None = None
+    segment_ids: list[int] | None = None
+
+
+class SegmentSplitRequest(BaseModel):
+    """Give some words of a fragment to another voice; word indexes are inclusive."""
+
+    from_word: int = Field(ge=0)
+    to_word: int = Field(ge=0)
+    speaker: str = Field(min_length=1, max_length=64)
+    base_revision: int | None = Field(default=None, ge=0)
 
 
 class SegmentRevertRequest(BaseModel):
@@ -248,6 +258,8 @@ class SegmentUpdateResponse(BaseModel):
     full_text: str
     translated_full_text: str | None = None
     speakers: list[dict[str, Any]]
+    # Parts of a split fragment that a revert joined back and that no longer exist
+    removed_segment_ids: list[int] = Field(default_factory=list)
 
 
 class AudioPeaksResponse(BaseModel):

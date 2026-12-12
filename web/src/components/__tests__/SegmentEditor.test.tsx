@@ -187,3 +187,39 @@ describe("SegmentEditor · Nueva voz…", () => {
     expect(Array.from(select.options).map((o) => o.text)).not.toContain("Nueva voz…");
   });
 });
+
+// React builds onSelect from the document's selectionchange while the field has focus
+function selectIn(area: HTMLTextAreaElement, start: number, end: number) {
+  act(() => {
+    area.focus();
+    area.setSelectionRange(start, end);
+    document.dispatchEvent(new Event("selectionchange"));
+    area.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", shiftKey: true, bubbles: true }));
+  });
+}
+
+describe("SegmentEditor · Lo dice… con teclado", () => {
+  it("splits the fragment at the words selected in the text field", async () => {
+    const onSplitSelection = vi.fn().mockResolvedValue(undefined);
+    render({ onSplitSelection });
+    const area = textareas()[0];
+    selectIn(area, 5, 10); // "mundo"
+    const group = host.querySelector('[role="group"][aria-label="Palabras seleccionadas"]')!;
+    expect(group.textContent).toContain("«mundo» lo dice");
+    const select = group.querySelector("select")!;
+    expect(Array.from(select.options).map((o) => o.text)).toEqual(["Elegí la voz…", "Carlos"]);
+    await act(async () => {
+      type(select, "SPEAKER_01");
+    });
+    expect(onSplitSelection).toHaveBeenCalledWith({ from: 1, to: 1 }, "SPEAKER_01");
+  });
+
+  it("asks to save or cancel first when the text was changed", () => {
+    render({ onSplitSelection: vi.fn() });
+    const area = textareas()[0];
+    type(area, "hola mundo feliz");
+    selectIn(area, 0, 4);
+    expect(host.textContent).toContain("Guardá o cancelá tus cambios");
+    expect(host.querySelector('[role="group"][aria-label="Palabras seleccionadas"] select')).toBeNull();
+  });
+});

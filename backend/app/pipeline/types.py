@@ -43,6 +43,9 @@ class Segment:
     original: dict[str, Any] | None = None
     edited_at: str | None = None
     discarded: bool = False
+    # Part of a fragment split by hand ("Lo dice…"): the id of the fragment it came from.
+    # Every part carries that fragment's `original`, so reverting any part rejoins them.
+    split_of: int | None = None
 
     def to_dict(self, include_words: bool = True) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -66,6 +69,8 @@ class Segment:
             data["edited_at"] = self.edited_at
         if self.discarded:
             data["discarded"] = True
+        if self.split_of is not None:
+            data["split_of"] = self.split_of
         return data
 
 
@@ -178,6 +183,7 @@ class JobResultPayload:
                     words=words,
                     original=dict(s["original"]) if isinstance(s.get("original"), dict) else None,
                     edited_at=s.get("edited_at"),
+                    split_of=int(s["split_of"]) if s.get("split_of") is not None else None,
                     discarded=bool(s.get("discarded", False)),
                 )
             )

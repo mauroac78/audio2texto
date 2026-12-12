@@ -163,3 +163,25 @@ def test_segment_corrections_end_to_end(tmp_path: Path) -> None:
         gone = client.post(f"/api/v1/jobs/{job_id}/speakers/{empty_id}/delete", headers=headers)
         assert gone.status_code == 200
         assert all(s["id"] != empty_id for s in gone.json()["result"]["speakers"])
+
+        # "Lo dice…": give the last word of a fragment to another voice, then rejoin it
+        current = client.get(f"/api/v1/jobs/{job_id}/result", headers=headers).json()
+        target = next(s for s in current["segments"] if len(s.get("words") or []) >= 2)
+        last = len(target["words"]) - 1
+        split = client.post(
+            f"/api/v1/jobs/{job_id}/segments/{target['id']}/split",
+            headers=headers,
+            json={"from_word": last, "to_word": last, "speaker": new_id, "base_revision": current["revision"]},
+        )
+        assert split.status_code == 200, split.text
+        part_ids = split.json()["segment_ids"]
+        assert len(part_ids) == 2 and part_ids[0] == target["id"]
+        parts = [s for s in split.json()["result"]["segments"] if s["id"] in part_ids]
+        assert [p["speaker"] for p in parts] == [target["speaker"], new_id]
+        assert client.get(f"/api/v1/jobs/{job_id}", headers=headers).json()["edited_segments"] >= 1
+
+        rejoined = client.post(f"/api/v1/jobs/{job_id}/segments/{part_ids[1]}/revert", headers=headers, json={})
+        assert rejoined.status_code == 200
+        assert rejoined.json()["segment"]["id"] == target["id"]
+        assert rejoined.json()["removed_segment_ids"] == [part_ids[1]]
+        assert rejoined.json()["segment"]["text"] == target["text"]

@@ -2,6 +2,7 @@ import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "reac
 import { ApiClientError, SegmentChanges, SegmentItem } from "../api/client";
 import { describeError } from "../lib/errors";
 import { formatClock } from "../lib/format";
+import { segmentTokens, TokenRange, tokensInRange } from "../lib/selection";
 import { btnPrimary, btnSecondarySm, focusRing, hintText, inputBase } from "../lib/ui";
 import { IconPlay, IconTrash } from "./icons";
 
@@ -27,6 +28,8 @@ interface SegmentEditorProps {
   onCancel: () => void;
   /** "Nueva voz…": creates a voice with this name and returns its id. */
   onCreateSpeaker?: (name: string) => Promise<string>;
+  /** "Lo dice…" for words selected in the text field (keyboard path): splits the fragment. */
+  onSplitSelection?: (range: TokenRange, speaker: string) => Promise<void>;
   /** Side by side when both texts show and there is room. */
   sideBySide?: boolean;
 }
@@ -73,8 +76,12 @@ export const SegmentEditor: React.FC<SegmentEditorProps> = ({
   onDiscard,
   onCancel,
   onCreateSpeaker,
+  onSplitSelection,
   sideBySide = false,
 }) => {
+  const [picked, setPicked] = useState<TokenRange | null>(null);
+  const [splitBusy, setSplitBusy] = useState(false);
+  const [splitError, setSplitError] = useState<string | null>(null);
   const [newVoice, setNewVoice] = useState<{ name: string; busy: boolean; error: string | null } | null>(null);
   const newVoiceRef = useRef<HTMLInputElement>(null);
   const uid = useId();
@@ -162,6 +169,32 @@ export const SegmentEditor: React.FC<SegmentEditorProps> = ({
     }
   };
 
+  // Words selected in the original text, while it still matches what is saved
+  const savedTokens = segmentTokens(segment, "original");
+  const trackSelection = (el: HTMLTextAreaElement) => {
+    if (el.selectionStart === el.selectionEnd) {
+      setPicked(null);
+      return;
+    }
+    setSplitError(null);
+    setPicked(tokensInRange(el.value, el.selectionStart, el.selectionEnd));
+  };
+  const textUnchanged = normalize(text) === savedTokens.join(" ");
+  const pickedAll = picked !== null && picked.from === 0 && picked.to === savedTokens.length - 1;
+  const showSplit = Boolean(onSplitSelection) && picked !== null && !pickedAll && speakers.length > 0;
+
+  const splitTo = async (speakerId: string) => {
+    if (!picked || !onSplitSelection || splitBusy) return;
+    setSplitBusy(true);
+    setSplitError(null);
+    try {
+      await onSplitSelection(picked, speakerId);
+    } catch (err) {
+      setSplitError(describeError(err, "No se pudo cambiar quién lo dice. Probá de nuevo.").message);
+      setSplitBusy(false);
+    }
+  };
+
   const field = (
     id: string,
     label: string,
@@ -184,6 +217,7 @@ export const SegmentEditor: React.FC<SegmentEditorProps> = ({
         disabled={busy !== null}
         onChange={(e) => set(e.target.value)}
         onKeyDown={onFieldKey}
+        onSelect={ref === textRef ? (e) => trackSelection(e.currentTarget) : undefined}
         aria-invalid={empty || undefined}
         aria-describedby={`${uid}-keys${empty ? ` ${id}-empty` : ""}`}
         className={`${inputBase} resize-none py-2 text-base leading-7`}
@@ -292,6 +326,51 @@ export const SegmentEditor: React.FC<SegmentEditorProps> = ({
         {editTranslation &&
           field(`${uid}-tr`, translationLabel, translated, setTranslated, trRef, translationLang, emptyTranslation)}
       </div>
+
+      {showSplit && picked && (
+        <div role="group" aria-label="Palabras seleccionadas" className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+          {textUnchanged && !dirty ? (
+            <>
+              <label className="flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300">
+                <span>
+                  «{savedTokens.slice(picked.from, picked.to + 1).join(" ")}» lo dice
+                </span>
+                <select
+                  value=""
+                  disabled={splitBusy}
+                  onChange={(e) => e.target.value && void splitTo(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.stopPropagation();
+                      onCancel();
+                    }
+                  }}
+                  className={`${inputBase} w-auto py-1 pr-8 text-sm`}
+                >
+                  <option value="">{splitBusy ? "Partiendo…" : "Elegí la voz…"}</option>
+                  {speakers
+                    .filter((sp) => sp.id !== segment.speaker)
+                    .map((sp) => (
+                      <option key={sp.id} value={sp.id}>
+                        {sp.label}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <span className="text-slate-600 dark:text-slate-400">El fragmento se parte en esas palabras.</span>
+            </>
+          ) : (
+            <span className="text-slate-600 dark:text-slate-400">
+              Guardá o cancelá tus cambios para pasarle palabras a otra voz.
+            </span>
+          )}
+          {splitError && (
+            <span role="alert" className="w-full text-rose-800 dark:text-rose-300">
+              {splitError}
+            </span>
+          )}
+        </div>
+      )}
 
       {translationStale && (
         <p className="mt-2 text-xs text-amber-900 dark:text-amber-200">
