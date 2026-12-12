@@ -86,7 +86,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 supervisor.stop()
             engine.dispose()
 
-    app = FastAPI(title="Audio2text API", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="Audio2text API", version="0.2.0", lifespan=lifespan)
     register_error_handlers(app)
 
     if cfg.cors_origins_list:

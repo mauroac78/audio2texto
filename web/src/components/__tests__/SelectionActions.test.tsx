@@ -94,10 +94,19 @@ async function selectWords(fromIdx: number, toIdx: number) {
   const sel = window.getSelection()!;
   sel.removeAllRanges();
   sel.addRange(r);
+  await settleSelection();
+}
+
+/** The bar follows the selection on the next animation frame: wait for it instead of a fixed delay. */
+async function settleSelection() {
   await act(async () => {
     document.dispatchEvent(new Event("selectionchange"));
-    await new Promise((res) => setTimeout(res, 30));
   });
+  for (let i = 0; i < 100 && !host.querySelector('[role="toolbar"], [role="status"]'); i++) {
+    await act(async () => {
+      await new Promise((res) => setTimeout(res, 10));
+    });
+  }
 }
 
 const button = (text: string) =>
@@ -163,10 +172,7 @@ describe("SelectionActions", () => {
     const sel = window.getSelection()!;
     sel.removeAllRanges();
     sel.addRange(r);
-    await act(async () => {
-      document.dispatchEvent(new Event("selectionchange"));
-      await new Promise((res) => setTimeout(res, 30));
-    });
+    await settleSelection();
     const bar = host.querySelector('[role="toolbar"]')!;
     expect(bar.textContent).toContain("2 fragmentos");
     expect(bar.textContent).not.toContain("Lo dice");
