@@ -53,6 +53,7 @@ from app.services.jobs import (
 from app.services.storage import StorageService
 from app.services.transcript_edits import (
     apply_segment_update,
+    count_edited_segments,
     locked_result,
     revert_segment,
     segment_response,
@@ -276,6 +277,8 @@ def update_job_segment(
         raise AppError("VALIDATION_ERROR", "Nothing to change.", status_code=422)
     with locked_result(result_path, body.base_revision) as result:
         seg = apply_segment_update(result, segment_id, changes)
+    job.edited_segments = count_edited_segments(result)
+    session.commit()
     return SegmentUpdateResponse(**segment_response(job_id, result, seg))
 
 
@@ -295,6 +298,8 @@ def revert_job_segment(
     base = body.base_revision if body else None
     with locked_result(result_path, base) as result:
         seg = revert_segment(result, segment_id)
+    job.edited_segments = count_edited_segments(result)
+    session.commit()
     return SegmentUpdateResponse(**segment_response(job_id, result, seg))
 
 

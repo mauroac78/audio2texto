@@ -54,6 +54,8 @@ export interface JobSummary {
   completed_at?: string | null;
   duplicate_of_active?: boolean;
   is_favorite: boolean;
+  /** Fragments corrected by hand in the editor. */
+  edited_segments?: number;
   duration_seconds?: number | null;
   has_playback?: boolean;
   word_count?: number | null;

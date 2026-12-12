@@ -3,7 +3,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { FavoriteButton } from "./FavoriteButton";
 import { Menu } from "./Menu";
 import { Audio2TextClient, JobSummary } from "../api/client";
-import { IconAlert, IconAudioFile, IconMore, IconPlus, IconRefresh, IconSearch, IconVideoFile } from "./icons";
+import { IconAlert, IconAudioFile, IconMore, IconPencil, IconPlus, IconRefresh, IconSearch, IconVideoFile } from "./icons";
 import { resolveMediaKind } from "../lib/mediaKind";
 import { PendingFavorites, settlePendingFavorite, withPendingFavorite } from "../lib/favorites";
 import {
@@ -603,7 +603,21 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                       <span className="sr-only">Abrir </span>
                       {job.original_filename}
                     </button>
-                    <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-400 sm:truncate">{summaryLine(job)}</p>
+                    <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-400 sm:truncate">
+                      {summaryLine(job)}
+                      {(job.edited_segments ?? 0) > 0 && (
+                        <>
+                          <span aria-hidden="true"> · </span>
+                          <span
+                            title="Tiene fragmentos corregidos a mano en el editor"
+                            className="inline-flex items-center gap-1 whitespace-nowrap align-bottom font-medium text-indigo-700 dark:text-indigo-300"
+                          >
+                            <IconPencil className="h-3.5 w-3.5" />
+                            {job.edited_segments === 1 ? "1 corrección" : `${job.edited_segments} correcciones`}
+                          </span>
+                        </>
+                      )}
+                    </p>
                     {failReason && (
                       <p className="mt-1 flex items-start gap-1.5 text-sm text-rose-800 dark:text-rose-300">
                         <IconAlert className="mt-0.5 h-4 w-4 shrink-0" />

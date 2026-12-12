@@ -76,6 +76,7 @@ class JobSummary(BaseModel):
     completed_at: UtcDatetime | None = None
     duplicate_of_active: bool = False
     is_favorite: bool = False
+    edited_segments: int = 0
     duration_seconds: float | None = None
     has_playback: bool = False
     word_count: int | None = None

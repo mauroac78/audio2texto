@@ -74,6 +74,11 @@ def test_segment_corrections_end_to_end(tmp_path: Path) -> None:
         assert "Texto corregido a mano" in body["full_text"]
         assert all(w["speaker"] == other for w in body["segment"]["words"])
 
+        # The jobs list shows that the transcript was corrected by hand
+        listed = client.get("/api/v1/jobs", headers=headers).json()["items"]
+        assert next(j for j in listed if j["id"] == job_id)["edited_segments"] == 1
+        assert client.get(f"/api/v1/jobs/{job_id}", headers=headers).json()["edited_segments"] == 1
+
         # The exports carry the correction
         txt = client.get(f"/api/v1/jobs/{job_id}/export?format=txt", headers=headers)
         assert "Texto corregido a mano" in txt.text
@@ -114,6 +119,9 @@ def test_segment_corrections_end_to_end(tmp_path: Path) -> None:
         assert rseg["text"] == seg["text"]
         assert rseg["speaker"] == seg["speaker"]
         assert "original" not in rseg and "discarded" not in rseg
+
+        listed_after = client.get("/api/v1/jobs", headers=headers).json()["items"]
+        assert next(j for j in listed_after if j["id"] == job_id)["edited_segments"] == 0
 
         again = client.post(f"/api/v1/jobs/{job_id}/segments/{seg['id']}/revert", headers=headers)
         assert again.status_code == 409

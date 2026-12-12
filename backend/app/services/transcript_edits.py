@@ -272,6 +272,10 @@ def revert_segment(result: JobResultPayload, segment_id: int) -> Segment:
     return seg
 
 
+def count_edited_segments(result: JobResultPayload) -> int:
+    return sum(1 for seg in result.segments if seg.original is not None)
+
+
 def segment_response(job_id: str, result: JobResultPayload, seg: Segment) -> dict[str, Any]:
     payload = result.to_dict(include_words=True)
     return {
