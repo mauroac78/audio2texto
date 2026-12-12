@@ -50,6 +50,11 @@ class JobOptions(BaseModel):
         return self
 
 
+class JobErrorInfo(BaseModel):
+    code: str
+    message: str
+
+
 class JobSummary(BaseModel):
     id: str
     status: str
@@ -77,11 +82,7 @@ class JobSummary(BaseModel):
     speaker_count: int | None = None
     rtf: float | None = None
     processing_seconds: float | None = None
-
-
-class JobErrorInfo(BaseModel):
-    code: str
-    message: str
+    error: JobErrorInfo | None = None
 
 
 class JobDetail(JobSummary):
@@ -94,7 +95,6 @@ class JobDetail(JobSummary):
     engine: dict[str, Any] | None = None
     metrics: dict[str, Any] | None = None
     warnings: list[dict[str, Any]] = Field(default_factory=list)
-    error: JobErrorInfo | None = None
     input_sha256: str | None = None
     reuse: dict[str, Any] | None = None
     depends_on_job_id: str | None = None

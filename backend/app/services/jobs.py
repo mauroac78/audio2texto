@@ -168,6 +168,12 @@ def _extract_summary_config(job: Job) -> dict[str, Any]:
     }
 
 
+def _job_error_info(job: Job) -> JobErrorInfo | None:
+    if not job.error_code:
+        return None
+    return JobErrorInfo(code=job.error_code, message=job.error_message or "")
+
+
 def job_to_summary(job: Job, duplicate_of_active: bool = False) -> JobSummary:
     return JobSummary(
         id=job.id,
@@ -182,14 +188,13 @@ def job_to_summary(job: Job, duplicate_of_active: bool = False) -> JobSummary:
         completed_at=job.completed_at,
         duplicate_of_active=duplicate_of_active,
         is_favorite=bool(job.is_favorite),
+        error=_job_error_info(job),
         **_extract_summary_config(job),
     )
 
 
 def job_to_detail(job: Job, queue: JobQueue, session: Session | None = None) -> JobDetail:
-    error_info = None
-    if job.error_code:
-        error_info = JobErrorInfo(code=job.error_code, message=job.error_message or "")
+    error_info = _job_error_info(job)
     qpos = queue.queue_position(job.id) if job.status == "queued" else None
     reuse_info = build_job_reuse_info(session, job.id) if session is not None else None
     cfg = _extract_summary_config(job)

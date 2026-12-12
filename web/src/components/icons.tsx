@@ -219,3 +219,48 @@ export const IconAlert: React.FC<IconProps> = ({ className }) => (
     <path d="M12 7.5v5.5M12 16.5h.01" />
   </svg>
 );
+
+export const IconMenu: React.FC<IconProps> = ({ className }) => (
+  <svg {...base(className)}>
+    <path d="M4 7h16M4 12h16M4 17h16" />
+  </svg>
+);
+
+export const IconMore: React.FC<IconProps> = ({ className }) => (
+  <svg {...base(className)}>
+    <circle cx="5" cy="12" r="1" />
+    <circle cx="12" cy="12" r="1" />
+    <circle cx="19" cy="12" r="1" />
+  </svg>
+);
+
+export const IconKeyboard: React.FC<IconProps> = ({ className }) => (
+  <svg {...base(className)}>
+    <rect x="2.5" y="6" width="19" height="12" rx="2" />
+    <path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M7.5 14h9" />
+  </svg>
+);
+
+export const IconFlag: React.FC<IconProps> = ({ className }) => (
+  <svg {...base(className)}>
+    <path d="M5 21V4M5 4h11l-2 4 2 4H5" />
+  </svg>
+);
+
+export const IconArrowUp: React.FC<IconProps> = ({ className }) => (
+  <svg {...base(className)}>
+    <path d="M12 19V5M6 11l6-6 6 6" />
+  </svg>
+);
+
+export const IconArrowDown: React.FC<IconProps> = ({ className }) => (
+  <svg {...base(className)}>
+    <path d="M12 5v14M6 13l6 6 6-6" />
+  </svg>
+);
+
+export const IconUpload: React.FC<IconProps> = ({ className }) => (
+  <svg {...base(className)}>
+    <path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3" />
+  </svg>
+);

@@ -1,7 +1,9 @@
-import { ReactNode, useEffect, useState } from "react";
+import { KeyboardEvent as ReactKeyboardEvent, ReactNode, useState } from "react";
 import type { SystemStatus } from "../api/client";
 import { APP_NAME, APP_VERSION, CATEGORY_LABEL, commercialUseLabel, THIRD_PARTY_SOFTWARE } from "../lib/legal";
+import { Dialog } from "./Dialog";
 import { IconX } from "./icons";
+import { btnGhostIcon, focusRing } from "../lib/ui";
 
 type Tab = "about" | "licenses" | "legal" | "server";
 
@@ -18,7 +20,7 @@ interface AboutDialogProps {
   onClose: () => void;
 }
 
-const linkClass = "text-indigo-600 underline-offset-2 hover:underline dark:text-indigo-400";
+const linkClass = `rounded-sm text-indigo-700 underline underline-offset-2 hover:text-indigo-900 dark:text-indigo-300 dark:hover:text-indigo-200 ${focusRing}`;
 
 function ExtLink({ href, children }: { href: string; children: ReactNode }) {
   return (
@@ -40,59 +42,58 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 export function AboutDialog({ open, systemStatus, onClose }: AboutDialogProps) {
   const [tab, setTab] = useState<Tab>("about");
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-
   if (!open) return null;
   const licenses = systemStatus?.licenses ?? [];
 
+  // Tabs follow the ARIA pattern: arrows move between them, Home/End jump to the ends.
+  const onTabKey = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    const i = TABS.findIndex(([id]) => id === tab);
+    let next = -1;
+    if (e.key === "ArrowRight") next = (i + 1) % TABS.length;
+    else if (e.key === "ArrowLeft") next = (i - 1 + TABS.length) % TABS.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = TABS.length - 1;
+    if (next < 0) return;
+    e.preventDefault();
+    setTab(TABS[next][0]);
+    document.getElementById(`about-tab-${TABS[next][0]}`)?.focus();
+  };
+
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="about-title"
-      onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm dark:bg-slate-950/80"
+    <Dialog
+      open={open}
+      onClose={onClose}
+      labelledBy="about-title"
+      panelClassName="flex w-full max-w-3xl flex-col overflow-hidden"
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
-      >
         <div className="flex items-start justify-between gap-4 px-6 pt-6">
           <div>
             <h2 id="about-title" className="text-lg font-semibold text-slate-900 dark:text-white">
               Acerca de {APP_NAME}
             </h2>
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">Versión {APP_VERSION}</p>
+            <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-400">Versión {APP_VERSION}</p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Cerrar"
-            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
-          >
+          <button type="button" onClick={onClose} aria-label="Cerrar" className={btnGhostIcon}>
             <IconX />
           </button>
         </div>
 
-        <div role="tablist" className="mt-4 flex gap-1 border-b border-slate-200 px-6 dark:border-slate-800">
+        <div role="tablist" aria-label="Secciones" className="mt-4 flex gap-1 overflow-x-auto border-b border-slate-200 px-6 dark:border-slate-800">
           {TABS.map(([id, label]) => (
             <button
               key={id}
+              id={`about-tab-${id}`}
               type="button"
               role="tab"
               aria-selected={tab === id}
+              aria-controls="about-tabpanel"
+              tabIndex={tab === id ? 0 : -1}
               onClick={() => setTab(id)}
-              className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors ${
+              onKeyDown={onTabKey}
+              className={`-mb-px whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-medium transition-colors ${focusRing} ${
                 tab === id
                   ? "border-indigo-600 text-indigo-700 dark:border-indigo-400 dark:text-indigo-300"
-                  : "border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                  : "border-transparent text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
               }`}
             >
               {label}
@@ -101,7 +102,7 @@ export function AboutDialog({ open, systemStatus, onClose }: AboutDialogProps) {
         </div>
 
         {/* key remounts the panel so each tab starts scrolled to the top */}
-        <div key={tab} role="tabpanel" className="overflow-y-auto px-6 py-5">
+        <div key={tab} id="about-tabpanel" role="tabpanel" aria-labelledby={`about-tab-${tab}`} tabIndex={0} className="overflow-y-auto px-6 py-5 focus-visible:outline-none">
           {tab === "about" && (
             <>
               <Section title="Qué hace">
@@ -134,7 +135,7 @@ export function AboutDialog({ open, systemStatus, onClose }: AboutDialogProps) {
           {tab === "licenses" && (
             <>
               <Section title="Modelos de IA de esta instalación">
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-600 dark:text-slate-400">
                   Se usan sin modificaciones, tal como los publican sus autores.
                 </p>
                 {licenses.length === 0 && <p>No hay modelos activos.</p>}
@@ -147,11 +148,11 @@ export function AboutDialog({ open, systemStatus, onClose }: AboutDialogProps) {
                       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
                         <p className="font-medium text-slate-900 dark:text-white">
                           {lic.alias ?? lic.id}{" "}
-                          <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+                          <span className="text-xs font-normal text-slate-600 dark:text-slate-400">
                             · {CATEGORY_LABEL[lic.category] ?? lic.category}
                           </span>
                         </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                        <p className="text-xs text-slate-600 dark:text-slate-400">
                           Uso comercial: {commercialUseLabel(lic.commercial_use)}
                         </p>
                       </div>
@@ -177,14 +178,14 @@ export function AboutDialog({ open, systemStatus, onClose }: AboutDialogProps) {
                     <li key={c.name} className="flex flex-wrap justify-between gap-x-4 py-1.5 text-xs">
                       <span>
                         <ExtLink href={c.url}>{c.name}</ExtLink>
-                        <span className="text-slate-500 dark:text-slate-400"> — {c.purpose}</span>
-                        {c.note && <span className="block text-slate-500 dark:text-slate-400">{c.note}</span>}
+                        <span className="text-slate-600 dark:text-slate-400"> — {c.purpose}</span>
+                        {c.note && <span className="block text-slate-600 dark:text-slate-400">{c.note}</span>}
                       </span>
                       <span className="text-slate-700 dark:text-slate-300">{c.license}</span>
                     </li>
                   ))}
                 </ul>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-600 dark:text-slate-400">
                   Los avisos completos están en el archivo THIRD_PARTY_NOTICES.md del proyecto.
                 </p>
               </Section>
@@ -230,7 +231,7 @@ export function AboutDialog({ open, systemStatus, onClose }: AboutDialogProps) {
                   fuente. Lo mismo vale para mantener los avisos MIT, Apache y CC-BY de la pestaña Licencias.
                 </p>
               </Section>
-              <p className="mt-5 text-xs text-slate-500 dark:text-slate-400">
+              <p className="mt-5 text-xs text-slate-600 dark:text-slate-400">
                 Este resumen es informativo y no constituye asesoramiento legal.
               </p>
             </>
@@ -257,7 +258,7 @@ export function AboutDialog({ open, systemStatus, onClose }: AboutDialogProps) {
                       k === "Placa de video" ? "col-span-full" : ""
                     }`}
                   >
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">{k}</p>
+                    <p className="text-xs text-slate-600 dark:text-slate-400">{k}</p>
                     <p className="truncate font-medium text-slate-800 dark:text-slate-100" title={v}>
                       {v}
                     </p>
@@ -265,11 +266,10 @@ export function AboutDialog({ open, systemStatus, onClose }: AboutDialogProps) {
                 ))}
               </div>
             ) : (
-              <p className="text-sm text-slate-500">Cargando estado del servidor...</p>
+              <p className="text-sm text-slate-600 dark:text-slate-400">Cargando estado del servidor...</p>
             ))}
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }
 

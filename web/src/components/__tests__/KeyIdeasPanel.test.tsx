@@ -49,8 +49,8 @@ describe("KeyIdeasPanel", () => {
         seg(2, 65, "Primer punto el procesamiento es privado", null),
       ])
     );
-    expect(host.textContent).toContain("Ideas clave");
-    expect(host.textContent).toContain("Fragmentos más representativos de la grabación. Hacé clic para escucharlos.");
+    expect(host.textContent).toContain("Fragmentos destacados");
+    expect(host.textContent).toContain("Elegí uno para escucharlo.");
     const cards = host.querySelectorAll<HTMLButtonElement>("button[data-key-idea]");
     expect(cards).toHaveLength(2);
     expect(cards[0].textContent).toContain("Ana");
@@ -62,17 +62,12 @@ describe("KeyIdeasPanel", () => {
 
   it("shows the empty state when there is not enough text", () => {
     render(makeResult([seg(1, 0, "Sí.", "SPEAKER_00")]));
-    expect(host.textContent).toContain("No hay suficiente texto para extraer ideas clave.");
+    expect(host.textContent).toContain("La grabación es demasiado corta para elegir fragmentos destacados.");
   });
 
-  it("shows the upcoming AI summary and audio summary cards, even without ideas", () => {
+  it("does not promise features that are not there yet", () => {
     render(makeResult([seg(1, 0, "Sí.", "SPEAKER_00")]));
-    expect(host.textContent).toContain("Resumen con IA");
-    expect(host.textContent).toContain(
-      "Próximamente: resúmenes ejecutivos, minutas y capítulos generados en este equipo."
-    );
-    expect(host.textContent).toContain("Audio-resumen");
-    expect(host.textContent).toContain("Próximamente: escuchá un resumen hablado de la grabación.");
+    expect(host.textContent).not.toContain("Próximamente");
     expect(host.querySelectorAll("button[data-key-idea]")).toHaveLength(0);
   });
 

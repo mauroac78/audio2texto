@@ -60,6 +60,8 @@ export interface JobSummary {
   speaker_count?: number | null;
   rtf?: number | null;
   processing_seconds?: number | null;
+  /** Why it failed (failed jobs). Older servers leave it out. */
+  error?: { code: string; message: string } | null;
 }
 
 export interface JobDetail extends JobSummary {

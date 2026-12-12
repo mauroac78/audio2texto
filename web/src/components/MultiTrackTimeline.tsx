@@ -8,7 +8,15 @@ import {
   slicePeaksForInterval,
   timeToPx,
 } from "../lib/timeline";
+import { formatClock as formatClockShared, formatClockForSpeech } from "../lib/format";
+import { focusRing } from "../lib/ui";
 import { IconBack5, IconForward5, IconPause, IconPlay } from "./icons";
+
+/** Commands the editor sends to the player (keyboard shortcuts). */
+export interface TimelineControls {
+  togglePlay: () => void;
+  skip: (deltaSeconds: number) => void;
+}
 
 export interface SeekRequest {
   time: number;
@@ -36,26 +44,25 @@ interface MultiTrackTimelineProps {
   frameMarkerTimes?: number[];
   onFrameMarkerOpen?: (position: number) => void;
   frameThumbnailUrl?: (position: number) => Promise<string>;
+  /** Times of search matches and of fragments to review, drawn as ticks on the ruler */
+  matchTimes?: number[];
+  reviewTimes?: number[];
+  /** Filled with play/skip commands for the editor's shortcuts */
+  controlRef?: React.MutableRefObject<TimelineControls | null>;
 }
 
 const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 2];
 const RULER_H = 24;
-const TRACK_H = 44;
+const TRACK_H_FULL = 44;
+const TRACK_H_COMPACT = 26;
+const COMPACT_KEY = "a2t_timeline_compact";
 const TRACKS_MAX_H = 190;
 const BAR_STEP_PX = 3;
 const MARKER_HIT_PX = 6;
 const PREVIEW_W = 176;
 const TRACK_HEADER_W = 144; // w-36 column with the speaker names
 
-export function formatClock(seconds: number): string {
-  const safe = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
-  const h = Math.floor(safe / 3600);
-  const m = Math.floor((safe % 3600) / 60);
-  const s = safe % 60;
-  return h > 0
-    ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
-    : `${m}:${String(s).padStart(2, "0")}`;
-}
+export const formatClock = formatClockShared;
 
 function roundRect(
   ctx: CanvasRenderingContext2D,
@@ -97,6 +104,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
   frameMarkerTimes,
   onFrameMarkerOpen,
   frameThumbnailUrl,
+  matchTimes,
+  reviewTimes,
+  controlRef,
 }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
@@ -115,11 +125,47 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
   const [zoom, setZoom] = useState(1);
   const [view, setView] = useState({ w: 0, h: 0, left: 0, top: 0 });
   const [hoverMarker, setHoverMarker] = useState<{ pos: number; x: number; url: string | null } | null>(null);
+  const [compact, setCompact] = useState(() => {
+    try {
+      return localStorage.getItem(COMPACT_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleCompact = () =>
+    setCompact((c) => {
+      try {
+        localStorage.setItem(COMPACT_KEY, c ? "0" : "1");
+      } catch {
+        // private mode: the choice lasts for this visit
+      }
+      return !c;
+    });
 
-  const tracks = useMemo(
+  const allTracks = useMemo(
     () => buildTimelineTracks(segments, speakers, speakerNames),
     [segments, speakers, speakerNames]
   );
+  // Compact: every speaker on one lane, so the player takes a fraction of the height
+  const tracks = useMemo(
+    () =>
+      compact && allTracks.length > 1
+        ? [
+            {
+              ...allTracks[0],
+              id: "__all__",
+              speakerId: null,
+              label: "Todas las voces",
+              speechSeconds: allTracks.reduce((acc, t) => acc + t.speechSeconds, 0),
+              segments: allTracks
+                .flatMap((t) => t.segments.map((sg) => ({ ...sg, palette: t.palette })))
+                .sort((a, b) => a.start - b.start),
+            },
+          ]
+        : allTracks.map((t) => ({ ...t, segments: t.segments.map((sg) => ({ ...sg, palette: t.palette })) })),
+    [allTracks, compact]
+  );
+  const TRACK_H = compact ? TRACK_H_COMPACT : TRACK_H_FULL;
 
   const lastSegEnd = segments.length > 0 ? segments[segments.length - 1].end : 0;
   const duration =
@@ -186,7 +232,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     seekAudio(seekRequest.time, seekRequest.autoplay);
   }, [seekRequest, seekAudio]);
 
-  const togglePlay = () => {
+  const togglePlay = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
     if (audio.paused) {
@@ -196,6 +242,39 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     } else {
       audio.pause();
     }
+  }, []);
+
+  useEffect(() => {
+    if (!controlRef) return;
+    controlRef.current = {
+      togglePlay,
+      skip: (delta) => seekAudio((audioRef.current?.currentTime ?? 0) + delta, false),
+    };
+    return () => {
+      controlRef.current = null;
+    };
+  }, [controlRef, togglePlay, seekAudio]);
+
+  // The timeline is a slider for keyboard users: arrows move 5 s (1 s with Shift), PageUp/Down 30 s
+  const onTimelineKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const t = audioRef.current?.currentTime ?? currentTime;
+    let target: number | null = null;
+    const step = e.shiftKey ? 1 : 5;
+    if (e.key === "ArrowRight" || e.key === "ArrowUp") target = t + step;
+    else if (e.key === "ArrowLeft" || e.key === "ArrowDown") target = t - step;
+    else if (e.key === "PageUp") target = t + 30;
+    else if (e.key === "PageDown") target = t - 30;
+    else if (e.key === "Home") target = 0;
+    else if (e.key === "End") target = duration;
+    else if (e.key === " " || e.key === "Enter") {
+      e.preventDefault();
+      togglePlay();
+      return;
+    }
+    if (target === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    seekAudio(target, false);
   };
 
   // Track the scroller viewport size
@@ -292,13 +371,13 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       ctx.lineTo(W, y0 + TRACK_H - 0.5);
       ctx.stroke();
 
-      const pal = track.palette;
       for (const seg of track.segments) {
+        const pal = seg.palette;
         if (seg.end < visStart || seg.start > visEnd) continue;
         const x = timeToPx(seg.start, pxPerSec) - left;
         const w = Math.max(3, (seg.end - seg.start) * pxPerSec);
-        const cy = y0 + 4;
-        const ch = TRACK_H - 8;
+        const cy = y0 + (compact ? 3 : 4);
+        const ch = TRACK_H - (compact ? 6 : 8);
 
         roundRect(ctx, x + 0.5, cy + 0.5, w - 1, ch - 1, 6);
         ctx.fillStyle = dark ? pal.capsuleBgDarkHex : pal.capsuleBgLightHex;
@@ -307,7 +386,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
         ctx.lineWidth = 1;
         ctx.stroke();
 
-        const showSnippet = w > 64;
+        const showSnippet = !compact && w > 64;
         if (showSnippet) {
           ctx.save();
           ctx.beginPath();
@@ -320,8 +399,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
           ctx.restore();
         }
 
-        const barTop = cy + (showSnippet ? 15 : 4);
-        const barBottom = cy + ch - 4;
+        const barTop = cy + (showSnippet ? 15 : compact ? 2 : 4);
+        const barBottom = cy + ch - (compact ? 2 : 4);
         const barAreaH = Math.max(4, barBottom - barTop);
         const midY = barTop + barAreaH / 2;
         const barCount = Math.max(1, Math.floor((w - 6) / BAR_STEP_PX));
@@ -392,6 +471,19 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       ctx.restore();
     }
 
+    // Search matches (yellow) and fragments to review (amber): short ticks on the ruler's bottom edge
+    const drawTicks = (times: number[] | undefined, color: string) => {
+      if (!times || times.length === 0) return;
+      ctx.fillStyle = color;
+      for (const t of times) {
+        if (t < visStart - 1 || t > visEnd + 1) continue;
+        const x = Math.round(timeToPx(t, pxPerSec) - left);
+        ctx.fillRect(x - 1, RULER_H - 6, 3, 6);
+      }
+    };
+    drawTicks(reviewTimes, dark ? "#FBBF24" : "#B45309");
+    drawTicks(matchTimes, dark ? "#FDE047" : "#A16207");
+
     // Playhead
     const px = timeToPx(currentTime, pxPerSec) - left;
     if (px >= -40 && px <= W + 40) {
@@ -412,7 +504,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       ctx.textBaseline = "middle";
       ctx.fillText(label, pillX + 5, 11.5);
     }
-  }, [view, pxPerSec, tracks, peaks, currentTime, theme, frameMarkerTimes]);
+  }, [view, pxPerSec, tracks, peaks, currentTime, theme, frameMarkerTimes, matchTimes, reviewTimes, compact, TRACK_H]);
 
   const timeFromPointer = (clientX: number): number => {
     const el = scrollerRef.current;
@@ -486,8 +578,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     window.addEventListener("mouseup", onUp);
   };
 
-  const transportBtn =
-    "flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white";
+  const transportBtn = `flex min-h-8 items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-white hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white ${focusRing}`;
+  const zoomBtn = `flex h-8 w-8 items-center justify-center rounded-md border border-slate-300 bg-white font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 ${focusRing}`;
 
   // Publish the panel height (the sidebar footer matches it so their top borders align)
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -542,19 +634,33 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       />
 
       {/* Transport bar */}
-      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 bg-indigo-50/80 px-4 py-2 dark:bg-indigo-500/10">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 bg-indigo-50/80 px-3 py-2 dark:bg-indigo-500/10 sm:grid sm:grid-cols-[1fr_auto_1fr] sm:px-4">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => onAutoFollowChange(!autoFollow)}
-            title="Desplazar automáticamente el texto y la línea de tiempo mientras se reproduce"
-            className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
+            aria-pressed={autoFollow}
+            title="Desplazar el texto y la línea de tiempo mientras se reproduce"
+            className={`min-h-8 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${focusRing} ${
               autoFollow
-                ? "border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-500/50 dark:bg-indigo-500/15 dark:text-indigo-200"
-                : "border-slate-200 text-slate-500 hover:text-slate-800 dark:border-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
+                ? "border-indigo-400 bg-white text-indigo-800 dark:border-indigo-500/50 dark:bg-indigo-500/15 dark:text-indigo-100"
+                : "border-slate-300 bg-white/60 text-slate-700 hover:text-slate-900 dark:border-slate-700 dark:bg-transparent dark:text-slate-300 dark:hover:text-white"
             }`}
           >
-            Seguir texto: {autoFollow ? "ON" : "OFF"}
+            Seguir el audio
+          </button>
+          <button
+            type="button"
+            onClick={toggleCompact}
+            aria-pressed={compact}
+            title={compact ? "Mostrar una pista por hablante" : "Juntar las voces en una sola pista"}
+            className={`min-h-8 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${focusRing} ${
+              compact
+                ? "border-indigo-400 bg-white text-indigo-800 dark:border-indigo-500/50 dark:bg-indigo-500/15 dark:text-indigo-100"
+                : "border-slate-300 bg-white/60 text-slate-700 hover:text-slate-900 dark:border-slate-700 dark:bg-transparent dark:text-slate-300 dark:hover:text-white"
+            }`}
+          >
+            Compacta
           </button>
         </div>
 
@@ -563,7 +669,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             aria-label="Velocidad de reproducción"
             value={playbackRate}
             onChange={(e) => setPlaybackRate(Number(e.target.value))}
-            className="rounded-md border border-slate-200 bg-white px-1.5 py-1 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+            className={`min-h-8 rounded-md border border-slate-300 bg-white px-1.5 py-1 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 ${focusRing}`}
           >
             {SPEED_OPTIONS.map((r) => (
               <option key={r} value={r}>
@@ -584,7 +690,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             type="button"
             onClick={togglePlay}
             aria-label={isPlaying ? "Pausar" : "Reproducir"}
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-900 text-white shadow transition hover:bg-slate-700 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-200"
+            aria-keyshortcuts="Space"
+            className={`flex h-10 w-10 items-center justify-center rounded-full bg-indigo-600 text-white shadow transition-colors hover:bg-indigo-700 dark:hover:bg-indigo-500 ${focusRing}`}
           >
             {isPlaying ? <IconPause /> : <IconPlay className="ml-0.5 h-4 w-4" />}
           </button>
@@ -597,35 +704,36 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             5s
             <IconForward5 className="h-3.5 w-3.5" />
           </button>
-          <span className="ml-1 font-mono text-xs text-slate-600 dark:text-slate-300">
+          <span className="ml-1 font-mono text-xs tabular-nums text-slate-800 dark:text-slate-200">
             {formatClock(currentTime)} / {formatClock(duration)}
           </span>
         </div>
 
-        <div className="flex items-center justify-end gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+        <div className="hidden items-center justify-end gap-1.5 text-xs text-slate-700 dark:text-slate-300 sm:flex">
           <button
             type="button"
             onClick={() => setZoom((z) => Math.max(1, z - 0.5))}
-            aria-label="Alejar línea de tiempo"
-            className="h-6 w-6 rounded-md border border-slate-200 font-semibold hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+            aria-label="Alejar la línea de tiempo"
+            className={zoomBtn}
           >
             −
           </button>
           <input
             type="range"
             aria-label="Zoom de la línea de tiempo"
+            aria-valuetext={`${zoom} aumentos`}
             min={1}
             max={8}
             step={0.5}
             value={zoom}
             onChange={(e) => setZoom(Number(e.target.value))}
-            className="w-24 accent-indigo-500"
+            className="w-24 accent-indigo-600"
           />
           <button
             type="button"
             onClick={() => setZoom((z) => Math.min(8, z + 0.5))}
-            aria-label="Acercar línea de tiempo"
-            className="h-6 w-6 rounded-md border border-slate-200 font-semibold hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+            aria-label="Acercar la línea de tiempo"
+            className={zoomBtn}
           >
             +
           </button>
@@ -650,14 +758,14 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             <div className="aspect-video bg-slate-200 dark:bg-slate-800">
               {hoverMarker.url && <img src={hoverMarker.url} alt="" className="h-full w-full object-cover" />}
             </div>
-            <p className="px-2 py-1 font-mono text-[10px] text-slate-500 dark:text-slate-400">
+            <p className="px-2 py-1 font-mono text-xs text-slate-700 dark:text-slate-300">
               Captura · {formatClock(frameMarkerTimes[hoverMarker.pos])} · clic para ampliar
             </p>
           </div>
         )}
         {/* Sticky track headers */}
         <div
-          className="w-36 shrink-0 overflow-hidden border-r border-slate-200 dark:border-slate-800"
+          className="hidden w-36 shrink-0 overflow-hidden border-r border-slate-200 dark:border-slate-800 sm:block"
           style={{ height: view.h || scrollerH }}
         >
           <div style={{ height: RULER_H }} className="border-b border-slate-200 dark:border-slate-800" />
@@ -673,15 +781,18 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                     type="button"
                     disabled={!track.speakerId || !onRequestRenameSpeaker}
                     onClick={() => track.speakerId && onRequestRenameSpeaker?.(track.speakerId)}
-                    title={track.speakerId ? "Renombrar hablante" : undefined}
-                    className="flex min-w-0 items-center gap-1.5 text-left text-xs font-semibold text-slate-800 enabled:hover:text-indigo-600 dark:text-slate-100 dark:enabled:hover:text-indigo-300"
+                    title={track.speakerId ? "Cambiar el nombre" : undefined}
+                    aria-label={track.speakerId ? `Cambiar el nombre de ${track.label}` : undefined}
+                    className={`flex min-w-0 items-center gap-1.5 rounded-sm text-left text-xs font-semibold text-slate-900 enabled:hover:text-indigo-700 dark:text-slate-100 dark:enabled:hover:text-indigo-300 ${focusRing}`}
                   >
-                    <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${track.palette.dotClass}`} />
+                    <span aria-hidden="true" className={`h-2.5 w-2.5 shrink-0 rounded-full ${compact && allTracks.length > 1 ? "bg-slate-400" : track.palette.dotClass}`} />
                     <span className="truncate">{track.label}</span>
                   </button>
-                  <span className="pl-4 font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                    {formatClock(track.speechSeconds)}
-                  </span>
+                  {!compact && (
+                    <span className="pl-4 font-mono text-xs text-slate-600 dark:text-slate-400">
+                      {formatClock(track.speechSeconds)}
+                    </span>
+                  )}
                 </div>
               ))}
             </div>
@@ -691,6 +802,14 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
         {/* Scrollable canvas area */}
         <div
           ref={scrollerRef}
+          role="slider"
+          tabIndex={0}
+          aria-label="Posición de reproducción"
+          aria-valuemin={0}
+          aria-valuemax={Math.round(duration)}
+          aria-valuenow={Math.round(currentTime)}
+          aria-valuetext={`${formatClockForSpeech(currentTime)} de ${formatClockForSpeech(duration)}`}
+          onKeyDown={onTimelineKey}
           onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
           onMouseLeave={() => setHoverMarker(null)}
@@ -702,7 +821,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                 : { ...v, left: el.scrollLeft, top: el.scrollTop }
             );
           }}
-          className="relative min-w-0 flex-1 cursor-pointer overflow-auto"
+          className="relative min-w-0 flex-1 cursor-pointer overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500"
           style={{ height: scrollerH + 12 }}
         >
           <div
