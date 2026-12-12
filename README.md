@@ -59,7 +59,7 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 - **Rate limiting deslizante por IP**: middleware configurable (`RATE_LIMIT_ENABLED`, `TRUST_PROXY_HEADERS`, límites separados para `auth`, `write` y `chunk`) que responde HTTP `429 RATE_LIMITED` con cabecera `Retry-After` al exponer la API fuera de `localhost`.
 - **Stack Docker multi-servicio**: imagen liviana `docker/Dockerfile.api` (sin librerías ML, con `web/dist` y `ffprobe`), `docker/Dockerfile.worker-cpu`, `docker/Dockerfile.worker-gpu` (CUDA 12.8 + cuDNN 9 runtime), `docker/docker-compose.yml` (perfiles `cpu`, `gpu`, `https`), `docker/Caddyfile`, `docker/.env.docker.example` y guía operativa en [docs/deployment.md](docs/deployment.md).
 - **Notebook GPU en Google Colab ([notebooks/benchmark_colab.ipynb](notebooks/benchmark_colab.ipynb))**: automatiza la evaluación en GPU (T4 / L4 / A100) de Whisper `medium`, `large-v3` y `large-v3-turbo` (`float16` / `int8_float16`, `sequential` / `batched`), diarización (`pyannote-3.1`) y comparación de traducción offline por `chrF` (`argos`, `madlad`, `m2m100`, `translategemma`).
-- **Instalador de Windows ([install/Instalar-Audio2text.bat](install/Instalar-Audio2text.bat))**: un solo archivo deja la app funcionando en Docker en una PC nueva. Elige GPU NVIDIA (driver ≥ 570) o CPU, instala WSL2 y Docker Desktop, descarga el código, construye las imágenes, descarga los modelos (revisando el token de Hugging Face al pegarlo), crea la API key y un acceso directo, y corre una prueba de rendimiento. Muestra avance con tiempo estimado, guarda un log por ejecución y retoma sola tras un reinicio. Detalle en [docs/deployment.md](docs/deployment.md#6-instalador-de-windows-una-pc-nueva-gpu-o-cpu).
+- **Instalador de Windows ([install/Instalar-Audio2text.bat](install/Instalar-Audio2text.bat))**: un solo archivo deja la app funcionando en Docker en una PC nueva. Elige GPU NVIDIA (RTX 20 / GTX 16 o posterior, driver ≥ 570) o CPU, instala WSL2 y Docker Desktop, descarga el código, construye las imágenes, descarga los modelos (revisando el token de Hugging Face al pegarlo), crea la API key y un acceso directo, y corre una prueba de rendimiento. Muestra avance con tiempo estimado, guarda un log por ejecución y retoma sola tras un reinicio. Detalle en [docs/deployment.md](docs/deployment.md#6-instalador-de-windows-una-pc-nueva-gpu-o-cpu).
 
 ---
 
@@ -115,7 +115,7 @@ Audio2text/
 - **Node.js >= 20 LTS** para compilar la interfaz web (`web/`).
   - *(Alternativa si la PC tiene Node viejo y no querés tocarlo globalmente: instalar `nodejs-wheel-binaries` dentro del `.venv` de Python como se explica abajo).*
 - **Git**.
-- **Opcional (solo para perfil GPU):** GPU NVIDIA con **driver ≥ 570**, **CUDA 12.8** y **cuDNN 9** (CTranslate2 >= 4.5 y PyTorch `cu128`; CUDA 12.8 es la primera con soporte para las RTX 50).
+- **Opcional (solo para perfil GPU):** GPU NVIDIA de generación Turing o posterior (**compute capability ≥ 7.5**: RTX 20, GTX 16 y más nuevas) con **driver ≥ 570**, **CUDA 12.8** y **cuDNN 9** (CTranslate2 >= 4.5 y PyTorch `cu128`; CUDA 12.8 es la primera con soporte para las RTX 50).
 - **Opcional (para benchmarks o instalación rápida):** [`uv`](https://docs.astral.sh/uv/) (o usar `pip` estándar).
 
 ---

@@ -362,7 +362,8 @@ function Write-DetectionLog {
   }
   else { Write-Host '  nvidia-smi: no encontrado' }
   if ($Facts.Nvidia) {
-    Write-Host ('  Driver NVIDIA: {0} · VRAM: {1} MiB' -f $Facts.Nvidia.DriverVersion, $Facts.Nvidia.VramMiB)
+    $cap = if ($Facts.Nvidia.ContainsKey('ComputeCapability') -and $Facts.Nvidia.ComputeCapability) { $Facts.Nvidia.ComputeCapability } else { 'no informada' }
+    Write-Host ('  Driver NVIDIA: {0} · VRAM: {1} MiB · Compute capability: {2}' -f $Facts.Nvidia.DriverVersion, $Facts.Nvidia.VramMiB, $cap)
   }
 }
 
