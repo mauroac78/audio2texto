@@ -125,3 +125,41 @@ def test_segment_corrections_end_to_end(tmp_path: Path) -> None:
 
         again = client.post(f"/api/v1/jobs/{job_id}/segments/{seg['id']}/revert", headers=headers)
         assert again.status_code == 409
+
+        # Voices: add one, give it a fragment, join it into another and bring it back
+        base = client.get(f"/api/v1/jobs/{job_id}/result", headers=headers).json()
+        added = client.post(
+            f"/api/v1/jobs/{job_id}/speakers",
+            headers=headers,
+            json={"name": "Carla", "base_revision": base["revision"]},
+        )
+        assert added.status_code == 201
+        new_id = added.json()["speaker_id"]
+        assert any(s["id"] == new_id and s.get("name") == "Carla" for s in added.json()["result"]["speakers"])
+        moved = client.patch(
+            f"/api/v1/jobs/{job_id}/segments/{seg['id']}", headers=headers, json={"speaker": new_id}
+        )
+        assert moved.status_code == 200
+
+        in_use = client.post(f"/api/v1/jobs/{job_id}/speakers/{new_id}/delete", headers=headers, json={})
+        assert in_use.status_code == 409 and in_use.json()["error"]["code"] == "SPEAKER_IN_USE"
+
+        merged = client.post(
+            f"/api/v1/jobs/{job_id}/speakers/merge", headers=headers, json={"from": new_id, "into": other}
+        )
+        assert merged.status_code == 200
+        body = merged.json()
+        assert body["moved_segments"] == 1
+        assert all(s["id"] != new_id for s in body["result"]["speakers"])
+        assert body["result"]["speaker_merges"][0]["from"] == new_id
+
+        undone = client.post(f"/api/v1/jobs/{job_id}/speakers/merge/undo", headers=headers, json={"from": new_id})
+        assert undone.status_code == 200
+        restored = next(s for s in undone.json()["result"]["segments"] if s["id"] == seg["id"])
+        assert restored["speaker"] == new_id
+
+        empty = client.post(f"/api/v1/jobs/{job_id}/speakers", headers=headers, json={})
+        empty_id = empty.json()["speaker_id"]
+        gone = client.post(f"/api/v1/jobs/{job_id}/speakers/{empty_id}/delete", headers=headers)
+        assert gone.status_code == 200
+        assert all(s["id"] != empty_id for s in gone.json()["result"]["speakers"])

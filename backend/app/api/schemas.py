@@ -203,6 +203,40 @@ class SegmentUpdateRequest(BaseModel):
     base_revision: int | None = Field(default=None, ge=0)
 
 
+class SpeakerMergeRequest(BaseModel):
+    from_speaker: str = Field(alias="from", min_length=1, max_length=64)
+    into: str = Field(min_length=1, max_length=64)
+    base_revision: int | None = Field(default=None, ge=0)
+
+    model_config = {"populate_by_name": True}
+
+
+class SpeakerMergeUndoRequest(BaseModel):
+    from_speaker: str = Field(alias="from", min_length=1, max_length=64)
+    base_revision: int | None = Field(default=None, ge=0)
+
+    model_config = {"populate_by_name": True}
+
+
+class SpeakerCreateRequest(BaseModel):
+    name: str | None = Field(default=None, max_length=200)
+    base_revision: int | None = Field(default=None, ge=0)
+
+
+class RevisionRequest(BaseModel):
+    base_revision: int | None = Field(default=None, ge=0)
+
+
+class TranscriptChangeResponse(BaseModel):
+    """Changes that touch many fragments answer with the whole transcript."""
+
+    job_id: str
+    revision: int
+    result: dict[str, Any]
+    speaker_id: str | None = None
+    moved_segments: int | None = None
+
+
 class SegmentRevertRequest(BaseModel):
     base_revision: int | None = Field(default=None, ge=0)
 

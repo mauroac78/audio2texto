@@ -148,6 +148,24 @@ export interface SegmentUpdateResult {
   speakers: SpeakerInfo[];
 }
 
+/** A voice joined into another by hand; kept so it can be separated again. */
+export interface SpeakerMerge {
+  from: string;
+  into: string;
+  name?: string | null;
+  segment_ids: number[];
+  at?: string;
+}
+
+/** Changes that touch many fragments (voices) answer with the whole transcript. */
+export interface TranscriptChangeResult {
+  job_id: string;
+  revision: number;
+  result: JobResult;
+  speaker_id?: string | null;
+  moved_segments?: number | null;
+}
+
 export interface SpeakerInfo {
   id: string;
   name?: string | null;
@@ -168,6 +186,7 @@ export interface JobResult {
   translated_full_text: string | null;
   speakers: SpeakerInfo[];
   speaker_names?: Record<string, string>;
+  speaker_merges?: SpeakerMerge[];
   warnings: Array<{ code: string; message: string }>;
   segments: SegmentItem[];
   options?: Record<string, unknown> | null;
@@ -385,6 +404,32 @@ export class Audio2TextClient {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...changes, base_revision: baseRevision }),
+    });
+  }
+
+  private postJson<T>(path: string, body: unknown): Promise<T> {
+    return this.request(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  mergeSpeakers(jobId: string, from: string, into: string, baseRevision?: number): Promise<TranscriptChangeResult> {
+    return this.postJson(`/jobs/${jobId}/speakers/merge`, { from, into, base_revision: baseRevision });
+  }
+
+  undoSpeakerMerge(jobId: string, from: string, baseRevision?: number): Promise<TranscriptChangeResult> {
+    return this.postJson(`/jobs/${jobId}/speakers/merge/undo`, { from, base_revision: baseRevision });
+  }
+
+  createSpeaker(jobId: string, name: string | null, baseRevision?: number): Promise<TranscriptChangeResult> {
+    return this.postJson(`/jobs/${jobId}/speakers`, { name, base_revision: baseRevision });
+  }
+
+  deleteSpeaker(jobId: string, speakerId: string, baseRevision?: number): Promise<TranscriptChangeResult> {
+    return this.postJson(`/jobs/${jobId}/speakers/${encodeURIComponent(speakerId)}/delete`, {
+      base_revision: baseRevision,
     });
   }
 

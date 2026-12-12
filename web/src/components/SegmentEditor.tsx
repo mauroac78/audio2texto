@@ -25,11 +25,14 @@ interface SegmentEditorProps {
   onSave: (changes: SegmentChanges) => Promise<void>;
   onDiscard: () => Promise<void>;
   onCancel: () => void;
+  /** "Nueva voz…": creates a voice with this name and returns its id. */
+  onCreateSpeaker?: (name: string) => Promise<string>;
   /** Side by side when both texts show and there is room. */
   sideBySide?: boolean;
 }
 
 const MAX_CHARS = 2000;
+const NEW_VOICE = "__new_voice__";
 
 const normalize = (s: string | null | undefined) => (s ?? "").split(/\s+/).filter(Boolean).join(" ");
 
@@ -69,8 +72,11 @@ export const SegmentEditor: React.FC<SegmentEditorProps> = ({
   onSave,
   onDiscard,
   onCancel,
+  onCreateSpeaker,
   sideBySide = false,
 }) => {
+  const [newVoice, setNewVoice] = useState<{ name: string; busy: boolean; error: string | null } | null>(null);
+  const newVoiceRef = useRef<HTMLInputElement>(null);
   const uid = useId();
   const [text, setText] = useState(normalize(segment.text));
   const [translated, setTranslated] = useState(normalize(segment.translated_text));
@@ -121,6 +127,18 @@ export const SegmentEditor: React.FC<SegmentEditorProps> = ({
       const friendly = describeError(err, "No se pudo guardar la corrección. Probá de nuevo.");
       setError({ ...friendly, conflict: err instanceof ApiClientError && err.code === "RESULT_CONFLICT" });
       setBusy(null);
+    }
+  };
+
+  const createVoice = async () => {
+    if (!newVoice || newVoice.busy || !onCreateSpeaker) return;
+    setNewVoice({ ...newVoice, busy: true, error: null });
+    try {
+      const id = await onCreateSpeaker(newVoice.name);
+      setSpeaker(id);
+      setNewVoice(null);
+    } catch (err) {
+      setNewVoice((v) => (v ? { ...v, busy: false, error: describeError(err, "No se pudo crear la voz.").message } : v));
     }
   };
 
@@ -195,9 +213,17 @@ export const SegmentEditor: React.FC<SegmentEditorProps> = ({
           <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
             <span>Habla</span>
             <select
-              value={speaker ?? ""}
-              disabled={busy !== null}
-              onChange={(e) => setSpeaker(e.target.value || null)}
+              value={newVoice ? NEW_VOICE : speaker ?? ""}
+              disabled={busy !== null || Boolean(newVoice?.busy)}
+              onChange={(e) => {
+                if (e.target.value === NEW_VOICE) {
+                  setNewVoice({ name: "", busy: false, error: null });
+                  window.requestAnimationFrame(() => newVoiceRef.current?.focus());
+                  return;
+                }
+                setNewVoice(null);
+                setSpeaker(e.target.value || null);
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Escape") {
                   e.stopPropagation();
@@ -211,8 +237,47 @@ export const SegmentEditor: React.FC<SegmentEditorProps> = ({
                   {s.label}
                 </option>
               ))}
+              {onCreateSpeaker && <option value={NEW_VOICE}>Nueva voz…</option>}
             </select>
           </label>
+        )}
+        {newVoice && onCreateSpeaker && (
+          <span className="flex flex-wrap items-center gap-1.5">
+            <label htmlFor={`${uid}-newvoice`} className="sr-only">
+              Nombre de la voz nueva
+            </label>
+            <input
+              id={`${uid}-newvoice`}
+              ref={newVoiceRef}
+              type="text"
+              maxLength={80}
+              autoComplete="off"
+              placeholder="Nombre (opcional)"
+              value={newVoice.name}
+              disabled={newVoice.busy}
+              onChange={(e) => setNewVoice({ ...newVoice, name: e.target.value, error: null })}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void createVoice();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setNewVoice(null);
+                }
+              }}
+              className={`${inputBase} w-44 py-1 text-sm`}
+            />
+            <button type="button" onClick={() => void createVoice()} disabled={newVoice.busy} className={btnSecondarySm}>
+              {newVoice.busy ? "Creando…" : "Crear voz"}
+            </button>
+            {newVoice.error && (
+              <span role="alert" className="w-full text-xs text-rose-800 dark:text-rose-300">
+                {newVoice.error}
+              </span>
+            )}
+          </span>
         )}
         {canListen && (
           <button type="button" onClick={onListen} className={`${btnSecondarySm} ml-auto`}>

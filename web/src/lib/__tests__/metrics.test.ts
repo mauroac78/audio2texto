@@ -125,7 +125,7 @@ describe("computeRunMetrics", () => {
     });
     expect(summary.speakerStats[1]).toMatchObject({
       id: "SPEAKER_01",
-      displayName: "SPEAKER_01",
+      displayName: "Voz 2",
       speechSeconds: 20,
       speechPct: 40,
       wordCount: 4,

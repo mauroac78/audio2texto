@@ -8,6 +8,7 @@ import {
   SegmentChanges,
   SegmentItem,
   SegmentUpdateResult,
+  TranscriptChangeResult,
   VideoFrameEntry,
 } from "../api/client";
 import { assignFramesToGroups, createFrameUrlCache, FrameUrlCache } from "../lib/frames";
@@ -57,7 +58,7 @@ import {
 import { KeyIdeasPanel } from "./KeyIdeasPanel";
 import { MultiTrackTimeline, SeekRequest, TimelineControls } from "./MultiTrackTimeline";
 import { SegmentEditor, SpeakerChoice } from "./SegmentEditor";
-import { SpeakerDrawer } from "./SpeakerDrawer";
+import { SpeakerActions, SpeakerDrawer } from "./SpeakerDrawer";
 
 interface TranscriptEditorViewProps {
   client: Audio2TextClient;
@@ -181,7 +182,9 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   const sectionRef = useRef<HTMLElement | null>(null);
   const resultRef = useRef<JobResult | null>(null);
   resultRef.current = result;
-  type EditEntry = { id: number; before: SegmentItem; after: SegmentItem };
+  type EditEntry =
+    | { kind?: "segment"; id: number; before: SegmentItem; after: SegmentItem }
+    | { kind: "merge"; from: string; into: string };
   const undoRef = useRef<EditEntry[]>([]);
   const redoRef = useRef<EditEntry[]>([]);
   const returnFocusRef = useRef<HTMLElement | null>(null);
@@ -585,18 +588,40 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     [showNotice]
   );
 
+  /** Changes that answer with the whole transcript (voices). */
+  const applyTranscriptChange = useCallback((res: TranscriptChangeResult) => {
+    resultRef.current = res.result;
+    setResult(res.result);
+  }, []);
+
+  const replayEntry = useCallback(
+    async (entry: EditEntry, direction: "undo" | "redo") => {
+      const rev = resultRef.current?.revision;
+      if (entry.kind === "merge") {
+        applyTranscriptChange(
+          direction === "undo"
+            ? await client.undoSpeakerMerge(jobId, entry.from, rev)
+            : await client.mergeSpeakers(jobId, entry.from, entry.into, rev)
+        );
+        return;
+      }
+      await restoreTo(direction === "undo" ? entry.before : entry.after);
+    },
+    [client, jobId, restoreTo, applyTranscriptChange]
+  );
+
   const redo = useCallback(async () => {
     const entry = redoRef.current.pop();
     if (!entry) return;
     try {
-      await restoreTo(entry.after);
+      await replayEntry(entry, "redo");
       undoRef.current.push(entry);
-      showNotice("Corrección rehecha");
+      showNotice(entry.kind === "merge" ? "Voces unidas de nuevo" : "Corrección rehecha");
     } catch (err) {
       redoRef.current.push(entry);
       failNotice(err);
     }
-  }, [restoreTo, showNotice, failNotice]);
+  }, [replayEntry, showNotice, failNotice]);
 
   const undo = useCallback(async () => {
     const entry = undoRef.current.pop();
@@ -605,14 +630,14 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       return;
     }
     try {
-      await restoreTo(entry.before);
+      await replayEntry(entry, "undo");
       redoRef.current.push(entry);
-      showNotice("Corrección deshecha", "Rehacer", () => void redo());
+      showNotice(entry.kind === "merge" ? "Unión deshecha" : "Corrección deshecha", "Rehacer", () => void redo());
     } catch (err) {
       undoRef.current.push(entry);
       failNotice(err);
     }
-  }, [restoreTo, showNotice, failNotice, redo]);
+  }, [replayEntry, showNotice, failNotice, redo]);
 
   const openEditor = useCallback(
     (id: number) => {
@@ -1029,6 +1054,41 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     }
   };
 
+  const speakerActions: SpeakerActions = {
+    merge: async (from, into) => {
+      const fromName = resolveSpeakerDisplayName(from, resultRef.current);
+      const intoName = resolveSpeakerDisplayName(into, resultRef.current);
+      const res = await client.mergeSpeakers(jobId, from, into, resultRef.current?.revision);
+      applyTranscriptChange(res);
+      undoRef.current.push({ kind: "merge", from, into });
+      redoRef.current = [];
+      showNotice(`${fromName} ahora es ${intoName}`, "Deshacer", () => void undo());
+    },
+    undoMerge: async (from) => {
+      const res = await client.undoSpeakerMerge(jobId, from, resultRef.current?.revision);
+      applyTranscriptChange(res);
+      // A later Ctrl+Z must not try to undo a join that is already gone
+      undoRef.current = undoRef.current.filter((e) => !(e.kind === "merge" && e.from === from));
+      showNotice(`${resolveSpeakerDisplayName(from, res.result)} volvió a separarse`);
+    },
+    create: async () => {
+      const res = await client.createSpeaker(jobId, null, resultRef.current?.revision);
+      applyTranscriptChange(res);
+      return res.speaker_id ?? "";
+    },
+    remove: async (id) => {
+      const res = await client.deleteSpeaker(jobId, id, resultRef.current?.revision);
+      applyTranscriptChange(res);
+    },
+  };
+
+  /** "Nueva voz…" from a speaker picker: create it with its name in one step. */
+  const createNamedSpeaker = async (name: string): Promise<string> => {
+    const res = await client.createSpeaker(jobId, name.trim() || null, resultRef.current?.revision);
+    applyTranscriptChange(res);
+    return res.speaker_id ?? "";
+  };
+
   const speakerChoices: SpeakerChoice[] = result
     ? result.speakers.map((sp) => ({
         id: sp.id,
@@ -1048,6 +1108,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
         translationLabel={`Traducción al ${translatedLangName.toLowerCase()}`}
         translationLang={result?.translated_to || undefined}
         speakers={speakerChoices}
+        onCreateSpeaker={result && result.speakers.length > 0 ? createNamedSpeaker : undefined}
         canListen={playbackUrl !== null}
         onListen={() => controlsRef.current?.playRange(seg.start, seg.end)}
         onSave={(changes) => saveEdit(seg.id, changes)}
@@ -1321,6 +1382,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             jobId={detail.id}
             result={result}
             onSpeakersUpdated={(upd) => setResult((prev) => (prev ? { ...prev, ...upd } : prev))}
+            actions={speakerActions}
             focusedSpeakerId={focusedSpeakerId}
             focusNonce={focusNonce}
             onClose={() => setDrawerOpen(false)}

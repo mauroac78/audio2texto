@@ -303,6 +303,7 @@ def materialize_reused_result(
     if "diarization" not in plan.layer_sources:
         payload.speakers = []
         payload.speaker_names = {}
+        payload.speaker_merges = []
         for seg in payload.segments:
             seg.speaker = None
             for w in seg.words:

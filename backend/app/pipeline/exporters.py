@@ -140,6 +140,14 @@ def export_result(
     # Segments the person removed as invented never reach an export
     if any(seg.discarded for seg in result.segments):
         result = dataclasses.replace(result, segments=[seg for seg in result.segments if not seg.discarded])
+    # Voices added by hand that never got a fragment are not part of the recording
+    used = {seg.speaker for seg in result.segments if seg.speaker}
+    if any(str(e.get("id") or "") not in used for e in result.speakers):
+        result = dataclasses.replace(
+            result,
+            speakers=[e for e in result.speakers if str(e.get("id") or "") in used],
+            speaker_names={k: v for k, v in result.speaker_names.items() if k in used},
+        )
 
     if fmt_norm != "json":
         _ensure_variant_available(result, variant)

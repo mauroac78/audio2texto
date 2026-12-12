@@ -100,6 +100,8 @@ class JobResultPayload:
     metrics: dict[str, Any] | None = None
     # Bumped on every manual change (speaker names, segment edits) for optimistic concurrency.
     revision: int = 0
+    # Voices joined by hand: {"from", "into", "name", "entry", "segment_ids", "at"}, oldest first
+    speaker_merges: list[dict[str, Any]] = field(default_factory=list)
 
     def resolve_speaker_name(self, speaker_id: str | None) -> str | None:
         if not speaker_id:
@@ -143,6 +145,8 @@ class JobResultPayload:
             payload["metrics"] = dict(self.metrics)
         if self.reused_from:
             payload["reused_from"] = dict(self.reused_from)
+        if self.speaker_merges:
+            payload["speaker_merges"] = [dict(m) for m in self.speaker_merges]
         return payload
 
     @classmethod
@@ -202,4 +206,5 @@ class JobResultPayload:
             engine=data.get("engine"),
             metrics=data.get("metrics"),
             revision=int(data.get("revision", 0) or 0),
+            speaker_merges=[dict(m) for m in data.get("speaker_merges") or [] if isinstance(m, dict)],
         )

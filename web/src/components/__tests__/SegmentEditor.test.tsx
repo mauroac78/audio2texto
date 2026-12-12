@@ -153,3 +153,37 @@ describe("SegmentEditor", () => {
     expect(onSave).toHaveBeenCalledWith({ speaker: "SPEAKER_01" });
   });
 });
+
+describe("SegmentEditor · Nueva voz…", () => {
+  it("creates a voice from the speaker picker and selects it for this fragment", async () => {
+    const onCreateSpeaker = vi.fn().mockResolvedValue("SPEAKER_02");
+    const { onSave } = render({ onCreateSpeaker });
+    const select = host.querySelector("select")!;
+    expect(Array.from(select.options).map((o) => o.text)).toContain("Nueva voz…");
+    type(select, "__new_voice__");
+    const input = host.querySelector<HTMLInputElement>('input[placeholder="Nombre (opcional)"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    act(() => {
+      setter.call(input, "Marta");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      key(input, "Enter");
+    });
+    expect(onCreateSpeaker).toHaveBeenCalledWith("Marta");
+    // Enter in the name field creates the voice; it does not save the fragment
+    expect(onSave).not.toHaveBeenCalled();
+    expect(host.querySelector('input[placeholder="Nombre (opcional)"]')).toBeNull();
+    // The new voice is not in this test's static list, so the draft holds it until saved
+    await act(async () => {
+      key(textareas()[0], "Enter");
+    });
+    expect(onSave).toHaveBeenCalledWith({ speaker: "SPEAKER_02" });
+  });
+
+  it("hides the option when voices cannot be created", () => {
+    render();
+    const select = host.querySelector("select")!;
+    expect(Array.from(select.options).map((o) => o.text)).not.toContain("Nueva voz…");
+  });
+});

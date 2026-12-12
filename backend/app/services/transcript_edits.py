@@ -272,6 +272,166 @@ def revert_segment(result: JobResultPayload, segment_id: int) -> Segment:
     return seg
 
 
+# ---------------------------------------------------------------- voices
+
+MAX_SPEAKER_NAME = 80
+
+
+def _speaker_entry(result: JobResultPayload, speaker_id: str) -> dict[str, Any] | None:
+    for entry in result.speakers:
+        if str(entry.get("id") or "") == speaker_id:
+            return entry
+    return None
+
+
+def _speaker_number(speaker_id: str) -> int | None:
+    digits = ""
+    for ch in reversed(speaker_id):
+        if not ch.isdigit():
+            break
+        digits = ch + digits
+    return int(digits) if digits else None
+
+
+def _next_speaker_id(result: JobResultPayload) -> str:
+    """Next SPEAKER_NN, skipping ids held by joined voices so "Separar de nuevo" stays possible."""
+    taken = valid_speaker_ids(result) | {str(m.get("from")) for m in result.speaker_merges}
+    numbers = [n for n in (_speaker_number(t) for t in taken) if n is not None]
+    nxt = max(numbers) + 1 if numbers else 0
+    while f"SPEAKER_{nxt:02d}" in taken:
+        nxt += 1
+    return f"SPEAKER_{nxt:02d}"
+
+
+def _clean_speaker_name(raw: str | None) -> str:
+    cleaned = " ".join((raw or "").split())
+    if len(cleaned) > MAX_SPEAKER_NAME:
+        raise AppError(
+            "VALIDATION_ERROR", f"Speaker names cannot exceed {MAX_SPEAKER_NAME} characters.", status_code=422
+        )
+    return cleaned
+
+
+def _set_speaker(seg: Segment, speaker: str | None) -> None:
+    seg.speaker = speaker
+    for w in seg.words:
+        w.speaker = speaker
+
+
+def _sort_speakers(result: JobResultPayload) -> None:
+    result.speakers.sort(key=lambda e: (_speaker_number(str(e.get("id") or "")) is None,
+                                        _speaker_number(str(e.get("id") or "")) or 0,
+                                        str(e.get("id") or "")))
+
+
+def merge_speakers(result: JobResultPayload, from_id: str, into_id: str) -> int:
+    """Move every fragment of ``from_id`` to ``into_id`` and drop ``from_id``; returns how many moved.
+
+    Not a fragment correction: segments keep their ``original`` and no pencil appears. The move is
+    recorded so it can be undone later with :func:`undo_speaker_merge`.
+    """
+    if from_id == into_id:
+        raise AppError("VALIDATION_ERROR", "Choose two different voices to join.", status_code=422)
+    entry = _speaker_entry(result, from_id)
+    if entry is None or _speaker_entry(result, into_id) is None:
+        raise AppError("VALIDATION_ERROR", "Unknown speaker.", status_code=422)
+    moved: list[int] = []
+    for seg in result.segments:
+        if seg.speaker == from_id:
+            _set_speaker(seg, into_id)
+            moved.append(seg.id)
+    result.speakers = [e for e in result.speakers if str(e.get("id") or "") != from_id]
+    name = result.speaker_names.pop(from_id, None)
+    result.speaker_merges.append(
+        {
+            "from": from_id,
+            "into": into_id,
+            "name": name,
+            "entry": {k: v for k, v in entry.items() if k != "name"},
+            "segment_ids": moved,
+            "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+    )
+    recompute_speaker_totals(result)
+    return len(moved)
+
+
+def _current_owner(result: JobResultPayload, speaker_id: str) -> str:
+    """Where a voice's fragments live now, following later joins (A into B, then B into C)."""
+    seen: set[str] = set()
+    while _speaker_entry(result, speaker_id) is None and speaker_id not in seen:
+        seen.add(speaker_id)
+        later = next((m for m in reversed(result.speaker_merges) if m.get("from") == speaker_id), None)
+        if later is None:
+            break
+        speaker_id = str(later.get("into"))
+    return speaker_id
+
+
+def undo_speaker_merge(result: JobResultPayload, from_id: str) -> int:
+    """Bring a joined voice back with the fragments it had that still sit in the voice it joined."""
+    record = next((m for m in reversed(result.speaker_merges) if m.get("from") == from_id), None)
+    if record is None:
+        raise AppError("NOT_FOUND", f"Voice '{from_id}' was not joined to another one.", status_code=404)
+    if _speaker_entry(result, from_id) is not None:
+        raise AppError("VALIDATION_ERROR", f"Voice '{from_id}' already exists.", status_code=409)
+    owner = _current_owner(result, str(record.get("into")))
+    ids = {int(i) for i in record.get("segment_ids", [])}
+    moved = 0
+    for seg in result.segments:
+        if seg.id in ids and seg.speaker == owner:
+            _set_speaker(seg, from_id)
+            moved += 1
+    entry = dict(record.get("entry") or {"id": from_id})
+    entry["id"] = from_id
+    entry.pop("name", None)
+    result.speakers.append(entry)
+    _sort_speakers(result)
+    if record.get("name"):
+        result.speaker_names[from_id] = str(record["name"])
+    result.speaker_merges = [m for m in result.speaker_merges if m is not record]
+    recompute_speaker_totals(result)
+    return moved
+
+
+def create_speaker(result: JobResultPayload, name: str | None) -> str:
+    """Add an empty voice. Without separated voices, everything said so far becomes the first one."""
+    cleaned = _clean_speaker_name(name)
+    if not result.speakers:
+        if any(s.speaker for s in result.segments):
+            raise AppError("VALIDATION_ERROR", "This transcript's voices are inconsistent.", status_code=409)
+        first = "SPEAKER_00"
+        result.speakers.append({"id": first, "total_speech_seconds": 0.0})
+        for seg in result.segments:
+            _set_speaker(seg, first)
+    new_id = _next_speaker_id(result)
+    result.speakers.append({"id": new_id, "total_speech_seconds": 0.0})
+    _sort_speakers(result)
+    if cleaned:
+        result.speaker_names[new_id] = cleaned
+    recompute_speaker_totals(result)
+    return new_id
+
+
+def delete_speaker(result: JobResultPayload, speaker_id: str) -> None:
+    if _speaker_entry(result, speaker_id) is None:
+        raise AppError("NOT_FOUND", f"Unknown speaker '{speaker_id}'.", status_code=404)
+    if any(seg.speaker == speaker_id for seg in result.segments):
+        raise AppError(
+            "SPEAKER_IN_USE",
+            f"Voice '{speaker_id}' still has fragments. Move them or join it with another voice.",
+            status_code=409,
+        )
+    if any(m.get("into") == speaker_id for m in result.speaker_merges):
+        raise AppError(
+            "SPEAKER_IN_USE",
+            f"Another voice was joined into '{speaker_id}'. Separate it first.",
+            status_code=409,
+        )
+    result.speakers = [e for e in result.speakers if str(e.get("id") or "") != speaker_id]
+    result.speaker_names.pop(speaker_id, None)
+
+
 def count_edited_segments(result: JobResultPayload) -> int:
     return sum(1 for seg in result.segments if seg.original is not None)
 

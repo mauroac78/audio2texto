@@ -24,11 +24,16 @@ from app.api.schemas import (
     JobListResponse,
     JobOptions,
     JobSummary,
+    RevisionRequest,
     SegmentRevertRequest,
     SegmentUpdateRequest,
     SegmentUpdateResponse,
+    SpeakerCreateRequest,
+    SpeakerMergeRequest,
+    SpeakerMergeUndoRequest,
     SpeakerNamesUpdateRequest,
     SpeakerNamesUpdateResponse,
+    TranscriptChangeResponse,
 )
 from app.core.config import Settings
 from app.core.errors import AppError
@@ -54,7 +59,11 @@ from app.services.storage import StorageService
 from app.services.transcript_edits import (
     apply_segment_update,
     count_edited_segments,
+    create_speaker,
+    delete_speaker,
     locked_result,
+    merge_speakers,
+    undo_speaker_merge,
     revert_segment,
     segment_response,
     valid_speaker_ids,
@@ -257,6 +266,80 @@ def update_job_speakers(
         speakers=updated_speakers,
         revision=result.revision,
     )
+
+
+def _transcript_change(job_id: str, result: Any, **extra: Any) -> TranscriptChangeResponse:
+    return TranscriptChangeResponse(
+        job_id=job_id, revision=result.revision, result=result.to_dict(include_words=True), **extra
+    )
+
+
+@router.post("/{job_id}/speakers/merge", response_model=TranscriptChangeResponse)
+def merge_job_speakers(
+    job_id: str,
+    body: SpeakerMergeRequest,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    storage: StorageService = Depends(get_storage),
+) -> TranscriptChangeResponse:
+    """Join two voices that the voice separation told apart but are the same person."""
+    job = get_job_or_404(session, job_id, owner, settings)
+    result_path = _completed_result_path(job_id, job, storage)
+    with locked_result(result_path, body.base_revision) as result:
+        moved = merge_speakers(result, body.from_speaker, body.into)
+    return _transcript_change(job_id, result, moved_segments=moved)
+
+
+@router.post("/{job_id}/speakers/merge/undo", response_model=TranscriptChangeResponse)
+def undo_job_speaker_merge(
+    job_id: str,
+    body: SpeakerMergeUndoRequest,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    storage: StorageService = Depends(get_storage),
+) -> TranscriptChangeResponse:
+    job = get_job_or_404(session, job_id, owner, settings)
+    result_path = _completed_result_path(job_id, job, storage)
+    with locked_result(result_path, body.base_revision) as result:
+        moved = undo_speaker_merge(result, body.from_speaker)
+    return _transcript_change(job_id, result, speaker_id=body.from_speaker, moved_segments=moved)
+
+
+@router.post("/{job_id}/speakers", response_model=TranscriptChangeResponse, status_code=201)
+def create_job_speaker(
+    job_id: str,
+    body: SpeakerCreateRequest,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    storage: StorageService = Depends(get_storage),
+) -> TranscriptChangeResponse:
+    """Add a voice by hand, for two people the voice separation heard as one."""
+    job = get_job_or_404(session, job_id, owner, settings)
+    result_path = _completed_result_path(job_id, job, storage)
+    with locked_result(result_path, body.base_revision) as result:
+        new_id = create_speaker(result, body.name)
+    return _transcript_change(job_id, result, speaker_id=new_id)
+
+
+@router.post("/{job_id}/speakers/{speaker_id}/delete", response_model=TranscriptChangeResponse)
+def delete_job_speaker(
+    job_id: str,
+    speaker_id: str,
+    body: RevisionRequest | None = None,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    storage: StorageService = Depends(get_storage),
+) -> TranscriptChangeResponse:
+    """Remove a voice that has no fragments (one added by mistake)."""
+    job = get_job_or_404(session, job_id, owner, settings)
+    result_path = _completed_result_path(job_id, job, storage)
+    with locked_result(result_path, body.base_revision if body else None) as result:
+        delete_speaker(result, speaker_id)
+    return _transcript_change(job_id, result, speaker_id=speaker_id)
 
 
 @router.patch("/{job_id}/segments/{segment_id}", response_model=SegmentUpdateResponse)

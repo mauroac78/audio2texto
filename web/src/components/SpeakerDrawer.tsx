@@ -1,16 +1,29 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { Audio2TextClient, JobResult } from "../api/client";
 import { describeError } from "../lib/errors";
 import { formatClock } from "../lib/format";
+import { resolveSpeakerDisplayName, voiceLabel } from "../lib/metrics";
 import { getSpeakerPalette } from "../lib/speakerColors";
-import { btnGhostIcon, hintText, inputBase } from "../lib/ui";
-import { IconCheck, IconX } from "./icons";
+import { btnGhostIcon, btnPrimary, btnSecondary, btnSecondarySm, hintText, inputBase } from "../lib/ui";
+import { Dialog } from "./Dialog";
+import { IconCheck, IconMore, IconPlus, IconX } from "./icons";
+import { Menu } from "./Menu";
+
+/** Voice changes run by the editor, which keeps the transcript, Ctrl+Z and the notices in step. */
+export interface SpeakerActions {
+  merge: (from: string, into: string) => Promise<void>;
+  undoMerge: (from: string) => Promise<void>;
+  /** Returns the new voice id. */
+  create: () => Promise<string>;
+  remove: (id: string) => Promise<void>;
+}
 
 interface SpeakerDrawerProps {
   client: Audio2TextClient;
   jobId: string;
   result: JobResult;
   onSpeakersUpdated: (update: Pick<JobResult, "speaker_names" | "speakers" | "revision">) => void;
+  actions: SpeakerActions;
   focusedSpeakerId: string | null;
   focusNonce: number;
   onClose: () => void;
@@ -33,11 +46,17 @@ export const SpeakerDrawer: React.FC<SpeakerDrawerProps> = ({
   jobId,
   result,
   onSpeakersUpdated,
+  actions,
   focusedSpeakerId,
   focusNonce,
   onClose,
   overlay = false,
 }) => {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [mergeFrom, setMergeFrom] = useState<string | null>(null);
+  // A voice just added: Escape on its empty name takes it back
+  const [freshId, setFreshId] = useState<string | null>(null);
+  const [localFocus, setLocalFocus] = useState<{ id: string; nonce: number } | null>(null);
   const [draft, setDraft] = useState<Record<string, string>>(() =>
     Object.fromEntries(result.speakers.map((s) => [s.id, savedName(result, s.id)]))
   );
@@ -70,6 +89,42 @@ export const SpeakerDrawer: React.FC<SpeakerDrawerProps> = ({
     }
   }, [focusedSpeakerId, focusNonce]);
 
+  useEffect(() => {
+    if (!localFocus) return;
+    const el = inputRefs.current[localFocus.id];
+    if (el) {
+      el.focus();
+      el.select();
+    }
+  }, [localFocus, result]);
+
+  const run = async (key: string, task: () => Promise<void>, fallback: string) => {
+    setBusy(key);
+    setError(null);
+    try {
+      await task();
+    } catch (err) {
+      setError(describeError(err, fallback).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const addVoice = () =>
+    run(
+      "create",
+      async () => {
+        const id = await actions.create();
+        setFreshId(id);
+        setLocalFocus({ id, nonce: Date.now() });
+      },
+      "No se pudo agregar la voz. Probá de nuevo."
+    );
+
+  const hasFragments = (id: string) => result.segments.some((sg) => sg.speaker === id);
+  const fragmentCount = (id: string) => result.segments.filter((sg) => sg.speaker === id && !sg.discarded).length;
+  const nameOf = (id: string) => resolveSpeakerDisplayName(id, result);
+  const merges = [...(result.speaker_merges ?? [])].reverse();
   const commit = async (id: string) => {
     const value = (draftRef.current[id] ?? "").trim();
     if (value === savedName(resultRef.current, id)) return;
@@ -107,20 +162,35 @@ export const SpeakerDrawer: React.FC<SpeakerDrawerProps> = ({
 
       <div className="px-4 pb-4">
         {result.speakers.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-slate-300 px-3 py-3 text-sm text-slate-700 dark:border-slate-700 dark:text-slate-300">
-            Esta transcripción no separó las voces. Para tenerlas, volvé a subir la grabación con «Separar quién habla».
-          </p>
+          <div className="rounded-lg border border-dashed border-slate-300 px-3 py-3 text-sm text-slate-700 dark:border-slate-700 dark:text-slate-300">
+            <p>Esta transcripción no separó las voces.</p>
+            <p className={`mt-1.5 ${hintText}`}>
+              Podés separarlas a mano: todo lo dicho hasta ahora queda en Voz 1 y después pasás a la voz nueva los
+              fragmentos que correspondan.
+            </p>
+            <button type="button" onClick={() => void addVoice()} disabled={busy !== null} className={`${btnSecondarySm} mt-3`}>
+              <IconPlus className="h-3.5 w-3.5" />
+              {busy === "create" ? "Agregando…" : "Agregar voz"}
+            </button>
+            {error && (
+              <p role="alert" className="mt-3 text-sm text-rose-800 dark:text-rose-300">
+                {error}
+              </p>
+            )}
+          </div>
         ) : (
           <>
             <p className={`mb-3 ${hintText}`}>
               Escribí un nombre y salí del campo o tocá Enter: se guarda solo y se aplica a toda la transcripción.
             </p>
             <ul className="space-y-3">
-              {result.speakers.map((spk, i) => {
+              {result.speakers.map((spk) => {
                 const palette = getSpeakerPalette(spk.id);
                 const pct = totalSpeech > 0 ? Math.round((spk.total_speech_seconds / totalSpeech) * 100) : 0;
                 const inputId = `speaker-name-${spk.id}`;
                 const st = state[spk.id] ?? "idle";
+                const empty = !hasFragments(spk.id);
+                const others = result.speakers.filter((o) => o.id !== spk.id);
                 return (
                   <li
                     key={spk.id}
@@ -130,14 +200,36 @@ export const SpeakerDrawer: React.FC<SpeakerDrawerProps> = ({
                         : "border-slate-200 dark:border-slate-800"
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2 text-xs">
+                    <div className="-mr-1.5 -mt-1.5 flex items-center justify-between gap-2 text-xs">
                       <label htmlFor={inputId} className="flex items-center gap-1.5 font-medium text-slate-800 dark:text-slate-200">
                         <span aria-hidden="true" className={`h-2.5 w-2.5 rounded-full ${palette.dotClass}`} />
-                        Voz {i + 1}
+                        {voiceLabel(spk.id)}
                       </label>
-                      <span className="tabular-nums text-slate-600 dark:text-slate-400" title={spk.id}>
-                        {formatClock(spk.total_speech_seconds)} · {pct} %
+                      <span className="ml-auto tabular-nums text-slate-600 dark:text-slate-400" title={spk.id}>
+                        {empty ? "Todavía sin fragmentos" : `${formatClock(spk.total_speech_seconds)} · ${pct} %`}
                       </span>
+                      <Menu
+                        label={`Más acciones para ${nameOf(spk.id)}`}
+                        trigger={<IconMore className="h-4 w-4" />}
+                        triggerClassName="h-8 w-8"
+                        items={[
+                          {
+                            label: "Unir con…",
+                            onSelect: () => setMergeFrom(spk.id),
+                            disabled: others.length === 0 || empty || busy !== null,
+                          },
+                          ...(empty
+                            ? [
+                                {
+                                  label: "Quitar voz",
+                                  danger: true,
+                                  disabled: busy !== null,
+                                  onSelect: () => void run("remove", () => actions.remove(spk.id), "No se pudo quitar la voz."),
+                                },
+                              ]
+                            : []),
+                        ]}
+                      />
                     </div>
                     <div className="relative mt-1.5">
                       <input
@@ -161,6 +253,11 @@ export const SpeakerDrawer: React.FC<SpeakerDrawerProps> = ({
                             void commit(spk.id);
                           } else if (e.key === "Escape") {
                             e.stopPropagation();
+                            if (freshId === spk.id && !(draft[spk.id] ?? "").trim() && !hasFragments(spk.id)) {
+                              setFreshId(null);
+                              void run("remove", () => actions.remove(spk.id), "No se pudo quitar la voz.");
+                              return;
+                            }
                             setDraft((prev) => ({ ...prev, [spk.id]: savedName(result, spk.id) }));
                           }
                         }}
@@ -185,9 +282,139 @@ export const SpeakerDrawer: React.FC<SpeakerDrawerProps> = ({
                 {error}
               </p>
             )}
+            <button type="button" onClick={() => void addVoice()} disabled={busy !== null} className={`${btnSecondarySm} mt-3`}>
+              <IconPlus className="h-3.5 w-3.5" />
+              {busy === "create" ? "Agregando…" : "Agregar voz"}
+            </button>
+
+            {merges.length > 0 && (
+              <section aria-label="Voces unidas" className="mt-5 border-t border-slate-200 pt-3 dark:border-slate-800">
+                <h3 className="text-xs font-semibold text-slate-800 dark:text-slate-200">Voces unidas</h3>
+                <ul className="mt-2 space-y-2">
+                  {merges.map((m) => {
+                    const fromName = m.name || voiceLabel(m.from);
+                    return (
+                      <li key={`${m.from}-${m.at ?? ""}`} className="text-xs leading-5 text-slate-700 dark:text-slate-300">
+                        <span className="font-medium">{fromName}</span> se unió a{" "}
+                        <span className="font-medium">{nameOf(m.into)}</span>
+                        <button
+                          type="button"
+                          disabled={busy !== null}
+                          onClick={() =>
+                            void run(`undo-${m.from}`, () => actions.undoMerge(m.from), "No se pudo separar la voz.")
+                          }
+                          className="ml-1.5 font-medium text-indigo-700 underline decoration-indigo-300 underline-offset-2 hover:decoration-indigo-600 disabled:opacity-60 dark:text-indigo-300"
+                        >
+                          {busy === `undo-${m.from}` ? "Separando…" : "Separar de nuevo"}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            )}
           </>
+        )}
+        {mergeFrom && (
+          <MergeDialog
+            result={result}
+            from={mergeFrom}
+            fragments={fragmentCount(mergeFrom)}
+            busy={busy === "merge"}
+            onCancel={() => setMergeFrom(null)}
+            onConfirm={(into) =>
+              void run(
+                "merge",
+                async () => {
+                  await actions.merge(mergeFrom, into);
+                  setMergeFrom(null);
+                },
+                "No se pudieron unir las voces. Probá de nuevo."
+              )
+            }
+          />
         )}
       </div>
     </aside>
+  );
+};
+
+interface MergeDialogProps {
+  result: JobResult;
+  from: string;
+  fragments: number;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: (into: string) => void;
+}
+
+/** Pick the voice that stays; the sentence says exactly what will happen before anything moves. */
+const MergeDialog: React.FC<MergeDialogProps> = ({ result, from, fragments, busy, onCancel, onConfirm }) => {
+  const others = result.speakers.filter((s) => s.id !== from);
+  const [into, setInto] = useState<string>(others[0]?.id ?? "");
+  const firstRef = useRef<HTMLInputElement | null>(null);
+  const groupId = useId();
+  const fromName = resolveSpeakerDisplayName(from, result);
+  const intoName = into ? resolveSpeakerDisplayName(into, result) : "";
+  const seconds = result.speakers.find((s) => s.id === from)?.total_speech_seconds ?? 0;
+
+  return (
+    <Dialog
+      open
+      onClose={onCancel}
+      title={`Unir ${fromName} con otra voz`}
+      description="Usalo cuando la separación de voces partió a una misma persona en dos."
+      initialFocusRef={firstRef}
+      panelClassName="w-full max-w-sm p-5"
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (into && !busy) onConfirm(into);
+        }}
+      >
+        <fieldset>
+          <legend id={groupId} className="text-sm font-medium text-slate-800 dark:text-slate-200">
+            Es la misma persona que
+          </legend>
+          <div className="mt-2 space-y-1.5">
+            {others.map((o, i) => (
+              <label
+                key={o.id}
+                className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm has-[:checked]:border-indigo-400 has-[:checked]:bg-indigo-50 dark:border-slate-700 dark:has-[:checked]:border-indigo-500/60 dark:has-[:checked]:bg-indigo-500/10"
+              >
+                <input
+                  ref={i === 0 ? firstRef : undefined}
+                  type="radio"
+                  name={groupId}
+                  value={o.id}
+                  checked={into === o.id}
+                  onChange={() => setInto(o.id)}
+                  className="accent-indigo-600"
+                />
+                <span aria-hidden="true" className={`h-2.5 w-2.5 rounded-full ${getSpeakerPalette(o.id).dotClass}`} />
+                <span className="font-medium text-slate-900 dark:text-white">{resolveSpeakerDisplayName(o.id, result)}</span>
+                <span className="ml-auto tabular-nums text-xs text-slate-600 dark:text-slate-400">
+                  {formatClock(o.total_speech_seconds)}
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <p className="mt-3 text-sm text-slate-700 dark:text-slate-300" aria-live="polite">
+          {fragments === 1 ? "El fragmento" : `Los ${fragments} fragmentos`} de <strong>{fromName}</strong> (
+          {formatClock(seconds)} de habla) {fragments === 1 ? "pasa" : "pasan"} a <strong>{intoName}</strong>, y{" "}
+          {fromName} deja de aparecer. Podés separarlas de nuevo cuando quieras.
+        </p>
+        <div className="mt-4 flex justify-end gap-2">
+          <button type="button" onClick={onCancel} className={btnSecondary}>
+            Cancelar
+          </button>
+          <button type="submit" disabled={busy || !into} className={btnPrimary}>
+            {busy ? "Uniendo…" : "Unir"}
+          </button>
+        </div>
+      </form>
+    </Dialog>
   );
 };
