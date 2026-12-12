@@ -35,7 +35,24 @@ const seg: SegmentItem = {
   words: ["sí", "claro", "y", "vos"].map((w, i) => ({ start: i, end: i + 0.8, word: ` ${w}`, probability: 1 })),
 };
 
-function Harness(props: { onCorrect: () => Promise<void>; onAssign: () => Promise<void>; onCreateSpeaker: () => Promise<string> }) {
+const seg2: SegmentItem = {
+  id: 5,
+  source_segment_id: 5,
+  start: 4,
+  end: 6,
+  speaker: "SPEAKER_01",
+  text: " bien gracias",
+  translated_text: null,
+  flags: [],
+  words: ["bien", "gracias"].map((w, i) => ({ start: 4 + i, end: 4.8 + i, word: ` ${w}`, probability: 1 })),
+};
+
+function Harness(props: {
+  onCorrect: () => Promise<void>;
+  onCorrectMany: () => Promise<void>;
+  onAssign: () => Promise<void>;
+  onCreateSpeaker: () => Promise<string>;
+}) {
   const scope = useRef<HTMLDivElement>(null);
   return (
     <div ref={scope}>
@@ -49,10 +66,15 @@ function Harness(props: { onCorrect: () => Promise<void>; onAssign: () => Promis
           ))}
         </span>
       </p>
+      <p>
+        <span data-sel-seg="5" data-sel-layer="original">
+          <span>bien</span> <span>gracias</span>
+        </span>
+      </p>
       <SelectionActions
         scopeRef={scope}
         enabled
-        segById={(id) => (id === 4 ? seg : null)}
+        segById={(id) => (id === 4 ? seg : id === 5 ? seg2 : null)}
         speakers={[
           { id: "SPEAKER_00", label: "Ana", dotClass: "" },
           { id: "SPEAKER_01", label: "Beto", dotClass: "" },
@@ -84,6 +106,7 @@ const button = (text: string) =>
 function render() {
   const props = {
     onCorrect: vi.fn().mockResolvedValue(undefined),
+    onCorrectMany: vi.fn().mockResolvedValue(undefined),
     onAssign: vi.fn().mockResolvedValue(undefined),
     onCreateSpeaker: vi.fn().mockResolvedValue("SPEAKER_02"),
   };
@@ -128,5 +151,38 @@ describe("SelectionActions", () => {
     await act(async () => button("Crear")!.click());
     expect(props.onCreateSpeaker).toHaveBeenCalled();
     expect(props.onAssign).toHaveBeenLastCalledWith(expect.objectContaining({ range: { from: 0, to: 1 } }), "SPEAKER_02");
+  });
+
+  it("corrects a selection across fragments with one field per fragment", async () => {
+    const props = render();
+    const first = host.querySelectorAll('[data-sel-seg="4"] > span');
+    const second = host.querySelectorAll('[data-sel-seg="5"] > span');
+    const r = document.createRange();
+    r.setStart(first[2].firstChild!, 0); // "y vos" …
+    r.setEnd(second[0].firstChild!, 4); // … "bien"
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(r);
+    await act(async () => {
+      document.dispatchEvent(new Event("selectionchange"));
+      await new Promise((res) => setTimeout(res, 30));
+    });
+    const bar = host.querySelector('[role="toolbar"]')!;
+    expect(bar.textContent).toContain("2 fragmentos");
+    expect(bar.textContent).not.toContain("Lo dice");
+    await act(async () => button("Corregir")!.click());
+    const fields = Array.from(host.querySelectorAll<HTMLTextAreaElement>('[role="dialog"] textarea'));
+    expect(fields.map((f) => f.value)).toEqual(["y vos", "bien"]);
+    expect(host.querySelector('[role="dialog"]')!.textContent).toContain("Beto");
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    act(() => {
+      setter.call(fields[1], "muy bien");
+      fields[1].dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button("Guardar todo")!.click());
+    // Only the fragment that changed is sent
+    expect(props.onCorrectMany).toHaveBeenCalledWith([
+      { part: { segId: 5, layer: "original", range: { from: 0, to: 0 } }, text: "muy bien" },
+    ]);
   });
 });

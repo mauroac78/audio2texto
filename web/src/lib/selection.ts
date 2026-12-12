@@ -51,7 +51,21 @@ export interface ResolvedSelection {
   rect: DOMRect;
 }
 
-export type SelectionState = { kind: "none" } | { kind: "multi"; rect: DOMRect } | ({ kind: "ok" } & ResolvedSelection);
+/** Words picked in one fragment of a selection that spans several. */
+export interface SelectionPart {
+  segId: number;
+  layer: SelectionLayer;
+  range: TokenRange;
+}
+
+/** How many fragments one correction may span. */
+export const MAX_SELECTION_PARTS = 20;
+
+export type SelectionState =
+  | { kind: "none" }
+  | ({ kind: "ok" } & ResolvedSelection)
+  | { kind: "many"; rect: DOMRect; layer: SelectionLayer; parts: SelectionPart[] }
+  | { kind: "toomany"; rect: DOMRect };
 
 function selRoot(node: Node | null): HTMLElement | null {
   const el = node instanceof HTMLElement ? node : node?.parentElement ?? null;
@@ -65,28 +79,54 @@ function offsetWithin(root: HTMLElement, node: Node, offset: number): number {
   return pre.toString().length;
 }
 
-/** Maps the page selection to words of one fragment, or says it spans several. */
+function partOf(root: HTMLElement, range: Range): SelectionPart | null {
+  const text = root.textContent ?? "";
+  const start = root.contains(range.startContainer) ? offsetWithin(root, range.startContainer, range.startOffset) : 0;
+  const end = root.contains(range.endContainer) ? offsetWithin(root, range.endContainer, range.endOffset) : text.length;
+  const tokens = tokensInRange(text, start, end);
+  if (!tokens) return null;
+  return {
+    segId: Number(root.getAttribute(SEL_SEG_ATTR)),
+    layer: (root.getAttribute(SEL_LAYER_ATTR) as SelectionLayer) || "original",
+    range: tokens,
+  };
+}
+
+/** Maps the page selection to the words it covers, in one fragment or in several. */
 export function resolveDomSelection(sel: Selection | null, scope: HTMLElement | null): SelectionState {
   if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return { kind: "none" };
   const range = sel.getRangeAt(0);
   if (scope && !scope.contains(range.commonAncestorContainer)) return { kind: "none" };
+  const rect = typeof range.getBoundingClientRect === "function" ? range.getBoundingClientRect() : new DOMRect();
   const startRoot = selRoot(range.startContainer);
   const endRoot = selRoot(range.endContainer);
-  const rect = typeof range.getBoundingClientRect === "function" ? range.getBoundingClientRect() : new DOMRect();
-  if (!startRoot && !endRoot) {
-    // Across several fragments the common ancestor holds more than one text root
-    const holder = range.commonAncestorContainer instanceof HTMLElement ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement;
-    return holder && holder.querySelector(`[${SEL_SEG_ATTR}]`) && range.toString().trim() ? { kind: "multi", rect } : { kind: "none" };
+  if (startRoot && startRoot === endRoot) {
+    const part = partOf(startRoot, range);
+    return part ? { kind: "ok", ...part, rect } : { kind: "none" };
   }
-  if (!startRoot || startRoot !== endRoot) return range.toString().trim() ? { kind: "multi", rect } : { kind: "none" };
-  const text = startRoot.textContent ?? "";
-  const tokens = tokensInRange(
-    text,
-    offsetWithin(startRoot, range.startContainer, range.startOffset),
-    offsetWithin(startRoot, range.endContainer, range.endOffset)
+  const holder =
+    range.commonAncestorContainer instanceof HTMLElement
+      ? range.commonAncestorContainer
+      : range.commonAncestorContainer.parentElement;
+  if (!holder) return { kind: "none" };
+  const roots = Array.from(holder.querySelectorAll<HTMLElement>(`[${SEL_SEG_ATTR}]`)).filter((r) =>
+    range.intersectsNode(r)
   );
-  if (!tokens) return { kind: "none" };
-  const segId = Number(startRoot.getAttribute(SEL_SEG_ATTR));
-  const layer = (startRoot.getAttribute(SEL_LAYER_ATTR) as SelectionLayer) || "original";
-  return { kind: "ok", segId, layer, range: tokens, rect };
+  if (startRoot && !roots.includes(startRoot)) roots.unshift(startRoot);
+  if (roots.length === 0) return { kind: "none" };
+  // With both texts side by side the drag also crosses the other column: keep the one it started in
+  const layer = ((startRoot ?? roots[0]).getAttribute(SEL_LAYER_ATTR) as SelectionLayer) || "original";
+  const seen = new Set<number>();
+  const parts: SelectionPart[] = [];
+  for (const root of roots) {
+    if ((root.getAttribute(SEL_LAYER_ATTR) || "original") !== layer) continue;
+    const part = partOf(root, range);
+    if (!part || seen.has(part.segId)) continue;
+    seen.add(part.segId);
+    parts.push(part);
+  }
+  if (parts.length === 0) return { kind: "none" };
+  if (parts.length === 1) return { kind: "ok", ...parts[0], rect };
+  if (parts.length > MAX_SELECTION_PARTS) return { kind: "toomany", rect };
+  return { kind: "many", rect, layer, parts };
 }

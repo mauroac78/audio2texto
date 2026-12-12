@@ -1,6 +1,15 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { describeError } from "../lib/errors";
-import { ResolvedSelection, resolveDomSelection, segmentTokens, SelectionState, TokenRange } from "../lib/selection";
+import { formatClock } from "../lib/format";
+import {
+  MAX_SELECTION_PARTS,
+  ResolvedSelection,
+  resolveDomSelection,
+  segmentTokens,
+  SelectionPart,
+  SelectionState,
+  TokenRange,
+} from "../lib/selection";
 import { SegmentItem } from "../api/client";
 import { btnPrimary, btnSecondarySm, focusRing, inputBase } from "../lib/ui";
 import { IconPencil, IconPlus, IconUsers } from "./icons";
@@ -15,6 +24,8 @@ interface SelectionActionsProps {
   speakers: SpeakerChoice[];
   originalLangName: string;
   onCorrect: (sel: ResolvedSelection, text: string) => Promise<void>;
+  /** Several fragments at once: each keeps its voice and timings; one Ctrl+Z undoes them all. */
+  onCorrectMany: (edits: Array<{ part: SelectionPart; text: string }>) => Promise<void>;
   onAssign: (sel: ResolvedSelection, speakerId: string) => Promise<void>;
   /** Creates a voice and returns its id. */
   onCreateSpeaker: (name: string) => Promise<string>;
@@ -22,7 +33,9 @@ interface SelectionActionsProps {
 
 type Mode =
   | { kind: "idle" }
-  | { kind: "multi"; rect: DOMRect }
+  | { kind: "toomany"; rect: DOMRect }
+  | { kind: "many"; rect: DOMRect; parts: SelectionPart[] }
+  | { kind: "correctMany"; rect: DOMRect; parts: SelectionPart[]; texts: string[] }
   | { kind: "bar"; sel: ResolvedSelection }
   | { kind: "correct"; sel: ResolvedSelection; text: string }
   | { kind: "assign"; sel: ResolvedSelection; newVoice: string | null };
@@ -48,6 +61,7 @@ export const SelectionActions: React.FC<SelectionActionsProps> = ({
   speakers,
   originalLangName,
   onCorrect,
+  onCorrectMany,
   onAssign,
   onCreateSpeaker,
 }) => {
@@ -65,14 +79,19 @@ export const SelectionActions: React.FC<SelectionActionsProps> = ({
 
   const sync = useCallback(() => {
     const current = modeRef.current;
-    if (current.kind === "correct" || current.kind === "assign") return; // frozen while acting on it
+    if (current.kind === "correct" || current.kind === "assign" || current.kind === "correctMany") return; // frozen while acting on it
     const state = read();
     if (state.kind === "none") {
       if (current.kind !== "idle") setMode({ kind: "idle" });
       return;
     }
-    if (state.kind === "multi") {
-      setMode({ kind: "multi", rect: state.rect });
+    if (state.kind === "toomany") {
+      setMode({ kind: "toomany", rect: state.rect });
+      return;
+    }
+    if (state.kind === "many") {
+      setError(null);
+      setMode({ kind: "many", rect: state.rect, parts: state.parts });
       return;
     }
     const { kind: _k, ...sel } = state;
@@ -130,9 +149,10 @@ export const SelectionActions: React.FC<SelectionActionsProps> = ({
   }, [mode.kind, close]);
 
   useEffect(() => {
-    if (mode.kind === "correct" || (mode.kind === "assign" && mode.newVoice !== null)) {
+    if (mode.kind === "correct" || mode.kind === "correctMany" || (mode.kind === "assign" && mode.newVoice !== null)) {
       window.requestAnimationFrame(() => {
-        inputRef.current?.focus();
+        const first = mode.kind === "correctMany" ? boxRef.current?.querySelector("textarea") : inputRef.current;
+        first?.focus();
         if (mode.kind === "correct") inputRef.current?.select();
       });
     }
@@ -142,7 +162,7 @@ export const SelectionActions: React.FC<SelectionActionsProps> = ({
 
   // Clicking outside while correcting or assigning gives up
   useEffect(() => {
-    if (mode.kind !== "correct" && mode.kind !== "assign") return;
+    if (mode.kind !== "correct" && mode.kind !== "assign" && mode.kind !== "correctMany") return;
     const onDown = (e: MouseEvent) => {
       if (boxRef.current && !boxRef.current.contains(e.target as Node)) close(false);
     };
@@ -152,7 +172,7 @@ export const SelectionActions: React.FC<SelectionActionsProps> = ({
 
   if (!enabled || mode.kind === "idle") return null;
 
-  if (mode.kind === "multi") {
+  if (mode.kind === "toomany") {
     return (
       <div
         ref={boxRef}
@@ -160,8 +180,60 @@ export const SelectionActions: React.FC<SelectionActionsProps> = ({
         style={placeBelow(mode.rect, width)}
         className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-medium text-white shadow-lg dark:bg-slate-700"
       >
-        Seleccioná dentro de un solo fragmento para corregir o cambiar quién lo dice.
+        Para corregir de una vez, seleccioná hasta {MAX_SELECTION_PARTS} fragmentos.
       </div>
+    );
+  }
+
+  if (mode.kind === "many" || mode.kind === "correctMany") {
+    return (
+      <ManyFragments
+        mode={mode}
+        boxRef={boxRef}
+        width={width}
+        busy={busy}
+        error={error}
+        segById={segById}
+        speakers={speakers}
+        onStart={() =>
+          mode.kind === "many" &&
+          setMode({
+            kind: "correctMany",
+            rect: mode.rect,
+            parts: mode.parts,
+            texts: mode.parts.map((p) => {
+              const seg = segById(p.segId);
+              return seg ? segmentTokens(seg, p.layer).slice(p.range.from, p.range.to + 1).join(" ") : "";
+            }),
+          })
+        }
+        onChange={(i, text) =>
+          mode.kind === "correctMany" && setMode({ ...mode, texts: mode.texts.map((t, k) => (k === i ? text : t)) })
+        }
+        onCancel={() => close(false)}
+        onSave={() => {
+          if (mode.kind !== "correctMany" || busy) return;
+          const edits = mode.parts
+            .map((part, i) => ({ part, text: mode.texts[i] }))
+            .filter(({ part, text }) => {
+              const seg = segById(part.segId);
+              const before = seg ? segmentTokens(seg, part.layer).slice(part.range.from, part.range.to + 1).join(" ") : "";
+              return text.split(/\s+/).filter(Boolean).join(" ") !== before;
+            });
+          if (edits.length === 0) {
+            close(true);
+            return;
+          }
+          setBusy(true);
+          setError(null);
+          onCorrectMany(edits)
+            .then(() => close(true))
+            .catch((err) => {
+              setError(describeError(err, "No se pudieron guardar las correcciones. Probá de nuevo.").message);
+              setBusy(false);
+            });
+        }}
+      />
     );
   }
 
@@ -375,6 +447,163 @@ export const SelectionActions: React.FC<SelectionActionsProps> = ({
         </>
       )}
       {errorLine}
+    </div>
+  );
+};
+
+interface ManyFragmentsProps {
+  mode: { kind: "many"; rect: DOMRect; parts: SelectionPart[] } | { kind: "correctMany"; rect: DOMRect; parts: SelectionPart[]; texts: string[] };
+  boxRef: React.MutableRefObject<HTMLDivElement | null>;
+  width: number;
+  busy: boolean;
+  error: string | null;
+  segById: (id: number) => SegmentItem | null;
+  speakers: SpeakerChoice[];
+  onStart: () => void;
+  onChange: (index: number, text: string) => void;
+  onCancel: () => void;
+  onSave: () => void;
+}
+
+function AutoTextarea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  const ref = useRef<HTMLTextAreaElement | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight + 2}px`;
+  }, [props.value]);
+  return <textarea ref={ref} rows={1} {...props} />;
+}
+
+/** A selection across fragments: one field per fragment, so each keeps its voice and timings. */
+const ManyFragments: React.FC<ManyFragmentsProps> = ({
+  mode,
+  boxRef,
+  width,
+  busy,
+  error,
+  segById,
+  speakers,
+  onStart,
+  onChange,
+  onCancel,
+  onSave,
+}) => {
+  const uid = useId();
+  const panel = "rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900";
+  if (mode.kind === "many") {
+    return (
+      <div
+        ref={boxRef}
+        role="toolbar"
+        aria-label="Acciones sobre el texto seleccionado"
+        style={placeBelow(mode.rect, width)}
+        onMouseDown={(e) => {
+          if ((e.target as HTMLElement).closest("button")) e.preventDefault();
+        }}
+        className={`${panel} flex items-center gap-1`}
+      >
+        <span className="px-1.5 text-xs tabular-nums text-slate-600 dark:text-slate-400">{mode.parts.length} fragmentos</span>
+        <button
+          type="button"
+          onClick={onStart}
+          className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium text-slate-800 hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-800 ${focusRing}`}
+        >
+          <IconPencil className="h-3.5 w-3.5" />
+          Corregir
+        </button>
+      </div>
+    );
+  }
+
+  const labelFor = (seg: SegmentItem) => speakers.find((sp) => sp.id === seg.speaker);
+  return (
+    <div
+      ref={boxRef}
+      role="dialog"
+      aria-label={`Corregir ${mode.parts.length} fragmentos`}
+      style={{ ...placeBelow(mode.rect, Math.min(480, window.innerWidth - 16)), maxHeight: "min(70vh, 560px)" }}
+      className={`${panel} flex w-[30rem] max-w-[calc(100vw-16px)] flex-col p-2.5`}
+    >
+      <form
+        className="flex min-h-0 flex-col"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSave();
+        }}
+      >
+        <p className="mb-2 text-xs text-slate-600 dark:text-slate-400">
+          Cada fragmento conserva su voz y sus tiempos. Enter guarda todo · Mayús+Enter, salto de línea · Esc cancela.
+        </p>
+        <ol className="min-h-0 space-y-2.5 overflow-y-auto pr-1">
+          {mode.parts.map((part, i) => {
+            const seg = segById(part.segId);
+            if (!seg) return null;
+            const total = segmentTokens(seg, part.layer).length;
+            const whole = part.range.from === 0 && part.range.to === total - 1;
+            const who = labelFor(seg);
+            const id = `${uid}-${part.segId}`;
+            const empty = !mode.texts[i].trim();
+            return (
+              <li key={part.segId}>
+                <label htmlFor={id} className="mb-1 flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {who && <span aria-hidden="true" className={`h-2 w-2 rounded-full ${who.dotClass}`} />}
+                  {who?.label ?? "Fragmento"}
+                  <span className="font-mono font-normal text-slate-500 dark:text-slate-400">{formatClock(seg.start)}</span>
+                  {!whole && <span className="font-normal text-slate-500 dark:text-slate-400">· solo lo seleccionado</span>}
+                </label>
+                <AutoTextarea
+                  id={id}
+                  value={mode.texts[i]}
+                  disabled={busy}
+                  spellCheck
+                  onChange={(e) => onChange(i, e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      onSave();
+                    }
+                  }}
+                  aria-invalid={(empty && whole) || undefined}
+                  className={`${inputBase} resize-none py-1.5 text-sm leading-6`}
+                />
+                {empty && (
+                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                    {whole
+                      ? "Un fragmento no puede quedar vacío: para sacarlo entero, abrilo con doble clic y usá «Quitar fragmento»."
+                      : "Al guardar vacío, estas palabras se borran del fragmento."}
+                  </p>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+        {error && (
+          <p role="alert" className="mt-2 text-xs text-rose-800 dark:text-rose-300">
+            {error}
+          </p>
+        )}
+        <div className="mt-2.5 flex items-center justify-end gap-2">
+          <button type="button" onClick={onCancel} className={btnSecondarySm}>
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            disabled={
+              busy ||
+              mode.parts.some((part, i) => {
+                const seg = segById(part.segId);
+                const total = seg ? segmentTokens(seg, part.layer).length : 0;
+                return !mode.texts[i].trim() && part.range.from === 0 && part.range.to === total - 1;
+              })
+            }
+            className={`${btnPrimary} px-3 py-1.5 text-xs`}
+          >
+            {busy ? "Guardando…" : "Guardar todo"}
+          </button>
+        </div>
+      </form>
     </div>
   );
 };

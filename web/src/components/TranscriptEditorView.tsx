@@ -37,6 +37,7 @@ import { getSpeakerPalette } from "../lib/speakerColors";
 import {
   replaceTokens,
   ResolvedSelection,
+  SelectionPart,
   segmentTokens,
   SEL_LAYER_ATTR,
   SEL_SEG_ATTR,
@@ -201,7 +202,8 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   type EditEntry =
     | { kind?: "segment"; id: number; before: SegmentItem; after: SegmentItem }
     | { kind: "merge"; from: string; into: string }
-    | { kind: "split"; before: SegmentItem; from: number; to: number; speaker: string };
+    | { kind: "split"; before: SegmentItem; from: number; to: number; speaker: string }
+    | { kind: "batch"; items: Array<{ id: number; before: SegmentItem; after: SegmentItem }> };
   const undoRef = useRef<EditEntry[]>([]);
   const redoRef = useRef<EditEntry[]>([]);
   const returnFocusRef = useRef<HTMLElement | null>(null);
@@ -624,6 +626,12 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
         );
         return;
       }
+      if (entry.kind === "batch") {
+        // Undo goes back last to first; redo replays in order
+        const items = direction === "undo" ? [...entry.items].reverse() : entry.items;
+        for (const it of items) await restoreTo(direction === "undo" ? it.before : it.after);
+        return;
+      }
       if (entry.kind === "split") {
         const { before } = entry;
         if (direction === "redo") {
@@ -670,7 +678,13 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       }
       redoRef.current.push(entry);
       showNotice(
-        entry.kind === "merge" ? "Unión deshecha" : entry.kind === "split" ? "Fragmento unido de nuevo" : "Corrección deshecha",
+        entry.kind === "merge"
+          ? "Unión deshecha"
+          : entry.kind === "split"
+            ? "Fragmento unido de nuevo"
+            : entry.kind === "batch" && entry.items.length > 1
+              ? `${entry.items.length} correcciones deshechas`
+              : "Corrección deshecha",
         "Rehacer",
         () => void redo()
       );
@@ -1149,6 +1163,49 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     showNotice("Corrección guardada", "Deshacer", () => void undo());
   };
 
+  /** "Corregir" across fragments: each one keeps its voice and timings; one Ctrl+Z undoes them all. */
+  const correctMany = async (edits: Array<{ part: SelectionPart; text: string }>) => {
+    const planned = edits.map(({ part, text }) => {
+      const seg = segById(part.segId);
+      if (!seg) throw new Error("Uno de los fragmentos ya no existe. Recargá la transcripción.");
+      const next = replaceTokens(segmentTokens(seg, part.layer), part.range, text);
+      if (!next.trim()) throw new Error("Un fragmento no puede quedar vacío.");
+      return { seg, changes: part.layer === "original" ? { text: next } : { translated_text: next } };
+    });
+    const done: Array<{ id: number; before: SegmentItem; after: SegmentItem }> = [];
+    let failure: unknown = null;
+    for (const { seg, changes } of planned) {
+      try {
+        const after = await commitChange(seg.id, changes, false);
+        done.push({ id: seg.id, before: seg, after });
+        keepReviewCursor(seg.id);
+      } catch (err) {
+        failure = err;
+        break;
+      }
+    }
+    if (done.length > 0) {
+      undoRef.current.push({ kind: "batch", items: done });
+      if (undoRef.current.length > 50) undoRef.current.shift();
+      redoRef.current = [];
+    }
+    if (failure) {
+      // Nothing saved: the panel keeps the drafts. Partly saved: the drafts no longer match, so report and close
+      if (done.length === 0) throw failure;
+      showNotice(
+        `Se guardaron ${done.length} de ${planned.length} fragmentos. ${describeError(failure, "El resto no se pudo guardar.").message}`,
+        "Deshacer",
+        () => void undo()
+      );
+      return;
+    }
+    showNotice(
+      done.length === 1 ? "Corrección guardada" : `${done.length} fragmentos corregidos`,
+      "Deshacer",
+      () => void undo()
+    );
+  };
+
   /** "Lo dice…": the selected words go to another voice; the fragment is cut around them. */
   const assignSelection = async (sel: ResolvedSelection, speaker: string) => {
     const seg = segById(sel.segId);
@@ -1494,6 +1551,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
               speakers={speakerChoices}
               originalLangName={originalLangName}
               onCorrect={correctSelection}
+              onCorrectMany={correctMany}
               onAssign={assignSelection}
               onCreateSpeaker={createNamedSpeaker}
             />

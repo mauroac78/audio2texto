@@ -34,11 +34,16 @@ describe("selection helpers", () => {
     expect(replaceTokens(["a", "b", "c"], { from: 1, to: 1 }, "")).toBe("a c");
   });
 
-  it("resolves a DOM selection to one fragment or reports several", () => {
+  it("resolves a DOM selection to one fragment or to the parts of several", () => {
     document.body.innerHTML = `
       <div id="scope">
-        <span data-sel-seg="4" data-sel-layer="original"><span>sí</span> <span>claro</span> <span>y</span></span>
-        <span data-sel-seg="5" data-sel-layer="translation"><span>yes</span> <span>sure</span></span>
+        <section>
+          <p><span data-sel-seg="4" data-sel-layer="original"><span>sí</span> <span>claro</span> <span>y</span></span></p>
+          <p><span data-sel-seg="9" data-sel-layer="translation"><span>yes</span> <span>sure</span></span></p>
+        </section>
+        <section>
+          <p><span data-sel-seg="5" data-sel-layer="original"><span>bien</span> <span>gracias</span></span></p>
+        </section>
       </div>`;
     const scope = document.getElementById("scope")!;
     const words = scope.querySelectorAll('[data-sel-seg="4"] > span');
@@ -55,12 +60,20 @@ describe("selection helpers", () => {
       expect(got.layer).toBe("original");
       expect(got.range).toEqual({ from: 1, to: 2 });
     }
+    // From "claro" to "bien": crosses the translation column, which is left out
     const across = document.createRange();
-    across.setStart(words[0].firstChild!, 0);
+    across.setStart(words[1].firstChild!, 0);
     across.setEnd(scope.querySelector('[data-sel-seg="5"] span')!.firstChild!, 2);
     sel.removeAllRanges();
     sel.addRange(across);
-    expect(resolveDomSelection(sel, scope).kind).toBe("multi");
+    const many = resolveDomSelection(sel, scope);
+    expect(many.kind).toBe("many");
+    if (many.kind === "many") {
+      expect(many.parts).toEqual([
+        { segId: 4, layer: "original", range: { from: 1, to: 2 } },
+        { segId: 5, layer: "original", range: { from: 0, to: 0 } },
+      ]);
+    }
     sel.removeAllRanges();
     expect(resolveDomSelection(sel, scope).kind).toBe("none");
   });
