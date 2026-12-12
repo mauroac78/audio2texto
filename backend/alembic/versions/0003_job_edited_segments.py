@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import logging
 
-from alembic import op
+from alembic import context, op
 import sqlalchemy as sa
 
 revision = "0003_job_edited_segments"
@@ -31,6 +31,12 @@ def _backfill_edited_segments() -> None:
 
     Best effort: a result that cannot be read keeps 0 and is fixed by its next edit.
     """
+    try:
+        offline = context.is_offline_mode()
+    except NameError:  # run outside an alembic environment (tests)
+        offline = False
+    if offline:
+        return  # generating SQL only: there are no results to read
     try:
         from app.core.config import get_settings
 
