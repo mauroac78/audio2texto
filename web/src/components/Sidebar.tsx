@@ -137,13 +137,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
             title={collapsed ? "Nueva transcripción" : undefined}
             aria-label={collapsed ? "Nueva transcripción" : undefined}
             aria-current={activeView === "upload" ? "page" : undefined}
-            className={`flex min-h-11 w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-sm font-semibold shadow-sm transition-colors ${focusRing} ${
+            className={`flex min-h-11 items-center rounded-xl border text-sm font-semibold shadow-sm transition-colors ${focusRing} ${
               activeView === "upload"
                 ? "border-indigo-400 bg-indigo-50 text-indigo-800 dark:border-indigo-500/60 dark:bg-indigo-500/15 dark:text-indigo-100"
                 : "border-slate-300 bg-white text-slate-900 hover:border-indigo-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:border-indigo-500/60"
-            } ${collapsed ? "justify-center px-0" : ""}`}
+            } ${collapsed ? "mx-auto h-11 w-11 justify-center" : "w-full gap-2.5 px-3 py-2.5"}`}
           >
-            <span aria-hidden="true" className="flex h-6 w-6 items-center justify-center rounded-md bg-indigo-600 text-white">
+            <span aria-hidden="true" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-indigo-600 text-white">
               <IconPlus className="h-3.5 w-3.5" />
             </span>
             {!collapsed && <span>Nueva transcripción</span>}
@@ -158,7 +158,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             title={collapsed ? jobsLabel : undefined}
             aria-label={collapsed ? jobsLabel : undefined}
             aria-current={activeView === "jobs" ? "page" : undefined}
-            className={`${navBase} ${activeView === "jobs" ? navActive : navIdle} ${collapsed ? "justify-center px-0" : ""}`}
+            className={`${navBase} ${activeView === "jobs" ? navActive : navIdle} ${collapsed ? "justify-center !px-0" : ""}`}
           >
             <span className="relative">
               <IconJobs />
@@ -190,7 +190,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             aria-describedby={!hasSelectedJob && !collapsed ? "sidebar-editor-hint" : undefined}
             aria-current={activeView === "editor" ? "page" : undefined}
             className={`${navBase} ${activeView === "editor" ? navActive : navIdle} ${
-              collapsed ? "justify-center px-0" : ""
+              collapsed ? "justify-center !px-0" : ""
             } disabled:cursor-not-allowed disabled:text-slate-500 disabled:hover:bg-transparent dark:disabled:text-slate-500`}
           >
             {/* Collapsed: the bars replace the icon instead of overlapping it */}
@@ -238,7 +238,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={onToggleTheme}
             title={collapsed ? (theme === "light" ? "Modo oscuro" : "Modo claro") : undefined}
             aria-label={collapsed ? (theme === "light" ? "Modo oscuro" : "Modo claro") : undefined}
-            className={`${utilBtn} ${collapsed ? "justify-center px-0" : ""}`}
+            className={`${utilBtn} ${collapsed ? "justify-center !px-0" : ""}`}
           >
             {theme === "light" ? <IconMoon /> : <IconSun />}
             {!collapsed && <span>{theme === "light" ? "Modo oscuro" : "Modo claro"}</span>}
@@ -248,7 +248,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={onOpenLicenses}
             title={collapsed ? "Acerca de Audio2text" : undefined}
             aria-label={collapsed ? "Acerca de Audio2text" : undefined}
-            className={`${utilBtn} ${collapsed ? "justify-center px-0" : ""}`}
+            className={`${utilBtn} ${collapsed ? "justify-center !px-0" : ""}`}
           >
             <IconInfo />
             {!collapsed && <span>Acerca de</span>}
@@ -258,7 +258,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={onLogout}
             title={collapsed ? "Cerrar sesión" : undefined}
             aria-label={collapsed ? "Cerrar sesión" : undefined}
-            className={`${utilBtn} ${collapsed ? "justify-center px-0" : ""}`}
+            className={`${utilBtn} ${collapsed ? "justify-center !px-0" : ""}`}
           >
             <IconLogout />
             {!collapsed && <span>Cerrar sesión</span>}
