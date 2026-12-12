@@ -38,6 +38,11 @@ class Segment:
     no_speech_prob: float | None = None
     flags: list[str] = field(default_factory=list)
     words: list[WordTiming] = field(default_factory=list)
+    # Manual corrections (F42). `original` holds what the pipeline produced, set on the
+    # first edit and never overwritten, so "back to the original" is always possible.
+    original: dict[str, Any] | None = None
+    edited_at: str | None = None
+    discarded: bool = False
 
     def to_dict(self, include_words: bool = True) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -54,6 +59,13 @@ class Segment:
         }
         if include_words:
             data["words"] = [w.to_dict() for w in self.words]
+        if self.original is not None:
+            original = {k: v for k, v in self.original.items() if include_words or k != "words"}
+            data["original"] = original
+        if self.edited_at is not None:
+            data["edited_at"] = self.edited_at
+        if self.discarded:
+            data["discarded"] = True
         return data
 
 
@@ -86,6 +98,8 @@ class JobResultPayload:
     options: dict[str, Any] | None = None
     engine: dict[str, Any] | None = None
     metrics: dict[str, Any] | None = None
+    # Bumped on every manual change (speaker names, segment edits) for optimistic concurrency.
+    revision: int = 0
 
     def resolve_speaker_name(self, speaker_id: str | None) -> str | None:
         if not speaker_id:
@@ -105,6 +119,7 @@ class JobResultPayload:
 
         payload: dict[str, Any] = {
             "schema_version": self.schema_version,
+            "revision": self.revision,
             "job_id": self.job_id,
             "detected_language": self.detected_language,
             "language_probability": round(self.language_probability, 4),
@@ -157,6 +172,9 @@ class JobResultPayload:
                     no_speech_prob=s.get("no_speech_prob"),
                     flags=list(s.get("flags", [])),
                     words=words,
+                    original=dict(s["original"]) if isinstance(s.get("original"), dict) else None,
+                    edited_at=s.get("edited_at"),
+                    discarded=bool(s.get("discarded", False)),
                 )
             )
         raw_names = data.get("speaker_names") or {}
@@ -183,4 +201,5 @@ class JobResultPayload:
             options=data.get("options"),
             engine=data.get("engine"),
             metrics=data.get("metrics"),
+            revision=int(data.get("revision", 0) or 0),
         )

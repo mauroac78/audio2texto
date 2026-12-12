@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 
 from app.core.errors import AppError
@@ -135,6 +136,10 @@ def export_result(
     fmt_norm = fmt.lower()
     if fmt_norm not in {"txt", "srt", "vtt", "json"}:
         raise AppError("VALIDATION_ERROR", f"Unsupported export format '{fmt}'.", status_code=422)
+
+    # Segments the person removed as invented never reach an export
+    if any(seg.discarded for seg in result.segments):
+        result = dataclasses.replace(result, segments=[seg for seg in result.segments if not seg.discarded])
 
     if fmt_norm != "json":
         _ensure_variant_available(result, variant)

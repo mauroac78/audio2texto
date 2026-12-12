@@ -10,7 +10,7 @@ interface SpeakerDrawerProps {
   client: Audio2TextClient;
   jobId: string;
   result: JobResult;
-  onSpeakersUpdated: (update: Pick<JobResult, "speaker_names" | "speakers">) => void;
+  onSpeakersUpdated: (update: Pick<JobResult, "speaker_names" | "speakers" | "revision">) => void;
   focusedSpeakerId: string | null;
   focusNonce: number;
   onClose: () => void;
@@ -80,7 +80,7 @@ export const SpeakerDrawer: React.FC<SpeakerDrawerProps> = ({
         resultRef.current.speakers.map((s) => [s.id, s.id === id ? value : savedName(resultRef.current, s.id)])
       );
       const updated = await client.updateSpeakerNames(jobId, names);
-      onSpeakersUpdated({ speaker_names: updated.speaker_names, speakers: updated.speakers });
+      onSpeakersUpdated({ speaker_names: updated.speaker_names, speakers: updated.speakers, revision: updated.revision });
       setState((s) => ({ ...s, [id]: "saved" }));
       window.setTimeout(() => setState((s) => (s[id] === "saved" ? { ...s, [id]: "idle" } : s)), 2200);
     } catch (err) {

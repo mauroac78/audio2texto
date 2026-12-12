@@ -264,3 +264,21 @@ export const IconUpload: React.FC<IconProps> = ({ className }) => (
     <path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3" />
   </svg>
 );
+
+export const IconPencil: React.FC<IconProps> = ({ className }) => (
+  <svg {...base(className)}>
+    <path d="M4 20h4L19 9a2.8 2.8 0 00-4-4L4 16v4zM13.5 6.5l4 4" />
+  </svg>
+);
+
+export const IconUndo: React.FC<IconProps> = ({ className }) => (
+  <svg {...base(className)}>
+    <path d="M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 010 11H11" />
+  </svg>
+);
+
+export const IconTrash: React.FC<IconProps> = ({ className }) => (
+  <svg {...base(className)}>
+    <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V4h6v3" />
+  </svg>
+);

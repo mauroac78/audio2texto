@@ -24,6 +24,9 @@ from app.api.schemas import (
     JobListResponse,
     JobOptions,
     JobSummary,
+    SegmentRevertRequest,
+    SegmentUpdateRequest,
+    SegmentUpdateResponse,
     SpeakerNamesUpdateRequest,
     SpeakerNamesUpdateResponse,
 )
@@ -48,6 +51,13 @@ from app.services.jobs import (
     safe_export_filename,
 )
 from app.services.storage import StorageService
+from app.services.transcript_edits import (
+    apply_segment_update,
+    locked_result,
+    revert_segment,
+    segment_response,
+    valid_speaker_ids,
+)
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -178,6 +188,16 @@ def update_job_favorite(
     return job_to_summary(job)
 
 
+def _completed_result_path(job_id: str, job: Any, storage: StorageService) -> Any:
+    if job.status != "completed" or not job.result_relpath:
+        raise AppError(
+            code="JOB_NOT_READY",
+            message=f"Job '{job_id}' is not completed yet (status: {job.status}).",
+            status_code=409,
+        )
+    return storage.from_relpath(job.result_relpath)
+
+
 @router.patch("/{job_id}/speakers", response_model=SpeakerNamesUpdateResponse)
 def update_job_speakers(
     job_id: str,
@@ -188,62 +208,94 @@ def update_job_speakers(
     storage: StorageService = Depends(get_storage),
 ) -> SpeakerNamesUpdateResponse:
     job = get_job_or_404(session, job_id, owner, settings)
-    if job.status != "completed" or not job.result_relpath:
-        raise AppError(
-            code="JOB_NOT_READY",
-            message=f"Job '{job_id}' is not completed yet (status: {job.status}).",
-            status_code=409,
-        )
-    result_path = storage.from_relpath(job.result_relpath)
-    result = read_result_json(result_path)
-    valid_ids = {
-        str(s["id"]) for s in result.speakers if s.get("id")
-    } | {s.speaker for s in result.segments if s.speaker}
-    if not valid_ids:
-        raise AppError(
-            code="VALIDATION_ERROR",
-            message="This job does not contain diarized speakers.",
-            status_code=400,
-        )
-
-    updated_names = dict(result.speaker_names)
-    for spk_id, raw_name in body.speaker_names.items():
-        if spk_id not in valid_ids:
+    result_path = _completed_result_path(job_id, job, storage)
+    with locked_result(result_path, body.base_revision) as result:
+        valid_ids = valid_speaker_ids(result)
+        if not valid_ids:
             raise AppError(
                 code="VALIDATION_ERROR",
-                message=f"Unknown speaker '{spk_id}'.",
-                status_code=422,
+                message="This job does not contain diarized speakers.",
+                status_code=400,
             )
-        cleaned = raw_name.strip()
-        if len(cleaned) > 80:
-            raise AppError(
-                code="VALIDATION_ERROR",
-                message=f"Speaker name for '{spk_id}' exceeds 80 characters.",
-                status_code=422,
-            )
-        if cleaned:
-            updated_names[spk_id] = cleaned
-        else:
-            updated_names.pop(spk_id, None)
 
-    result.speaker_names = updated_names
-    updated_speakers: list[dict[str, Any]] = []
-    for spk in result.speakers:
-        entry = dict(spk)
-        sid = str(entry.get("id") or "")
-        if sid and sid in updated_names:
-            entry["name"] = updated_names[sid]
-        else:
-            entry.pop("name", None)
-        updated_speakers.append(entry)
-    result.speakers = updated_speakers
+        updated_names = dict(result.speaker_names)
+        for spk_id, raw_name in body.speaker_names.items():
+            if spk_id not in valid_ids:
+                raise AppError(
+                    code="VALIDATION_ERROR",
+                    message=f"Unknown speaker '{spk_id}'.",
+                    status_code=422,
+                )
+            cleaned = raw_name.strip()
+            if len(cleaned) > 80:
+                raise AppError(
+                    code="VALIDATION_ERROR",
+                    message=f"Speaker name for '{spk_id}' exceeds 80 characters.",
+                    status_code=422,
+                )
+            if cleaned:
+                updated_names[spk_id] = cleaned
+            else:
+                updated_names.pop(spk_id, None)
 
-    write_result_json(result_path, result)
+        result.speaker_names = updated_names
+        updated_speakers: list[dict[str, Any]] = []
+        for spk in result.speakers:
+            entry = dict(spk)
+            sid = str(entry.get("id") or "")
+            if sid and sid in updated_names:
+                entry["name"] = updated_names[sid]
+            else:
+                entry.pop("name", None)
+            updated_speakers.append(entry)
+        result.speakers = updated_speakers
+
     return SpeakerNamesUpdateResponse(
         job_id=job_id,
         speaker_names=dict(result.speaker_names),
         speakers=updated_speakers,
+        revision=result.revision,
     )
+
+
+@router.patch("/{job_id}/segments/{segment_id}", response_model=SegmentUpdateResponse)
+def update_job_segment(
+    job_id: str,
+    segment_id: int,
+    body: SegmentUpdateRequest,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    storage: StorageService = Depends(get_storage),
+) -> SegmentUpdateResponse:
+    """Correct one segment's text, translation or speaker, mark it reviewed, or discard it."""
+    job = get_job_or_404(session, job_id, owner, settings)
+    result_path = _completed_result_path(job_id, job, storage)
+    changes = {k: getattr(body, k) for k in body.model_fields_set if k != "base_revision"}
+    if not changes:
+        raise AppError("VALIDATION_ERROR", "Nothing to change.", status_code=422)
+    with locked_result(result_path, body.base_revision) as result:
+        seg = apply_segment_update(result, segment_id, changes)
+    return SegmentUpdateResponse(**segment_response(job_id, result, seg))
+
+
+@router.post("/{job_id}/segments/{segment_id}/revert", response_model=SegmentUpdateResponse)
+def revert_job_segment(
+    job_id: str,
+    segment_id: int,
+    body: SegmentRevertRequest | None = None,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    storage: StorageService = Depends(get_storage),
+) -> SegmentUpdateResponse:
+    """Restore what the pipeline produced for this segment."""
+    job = get_job_or_404(session, job_id, owner, settings)
+    result_path = _completed_result_path(job_id, job, storage)
+    base = body.base_revision if body else None
+    with locked_result(result_path, base) as result:
+        seg = revert_segment(result, segment_id)
+    return SegmentUpdateResponse(**segment_response(job_id, result, seg))
 
 
 @router.get("/{job_id}/export")

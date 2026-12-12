@@ -181,11 +181,37 @@ class FavoriteUpdateRequest(BaseModel):
 
 class SpeakerNamesUpdateRequest(BaseModel):
     speaker_names: dict[str, str] = Field(default_factory=dict)
+    base_revision: int | None = Field(default=None, ge=0)
 
 
 class SpeakerNamesUpdateResponse(BaseModel):
     job_id: str
     speaker_names: dict[str, str]
+    speakers: list[dict[str, Any]]
+    revision: int = 0
+
+
+class SegmentUpdateRequest(BaseModel):
+    """Partial correction of one segment; omitted fields stay as they are."""
+
+    text: str | None = Field(default=None, max_length=4000)
+    translated_text: str | None = Field(default=None, max_length=4000)
+    speaker: str | None = Field(default=None, max_length=64)
+    reviewed: bool | None = None
+    discarded: bool | None = None
+    base_revision: int | None = Field(default=None, ge=0)
+
+
+class SegmentRevertRequest(BaseModel):
+    base_revision: int | None = Field(default=None, ge=0)
+
+
+class SegmentUpdateResponse(BaseModel):
+    job_id: str
+    revision: int
+    segment: dict[str, Any]
+    full_text: str
+    translated_full_text: str | None = None
     speakers: list[dict[str, Any]]
 
 

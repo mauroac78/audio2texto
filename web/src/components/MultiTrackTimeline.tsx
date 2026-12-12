@@ -16,6 +16,9 @@ import { IconBack5, IconForward5, IconPause, IconPlay } from "./icons";
 export interface TimelineControls {
   togglePlay: () => void;
   skip: (deltaSeconds: number) => void;
+  pause: () => void;
+  /** Plays [start, end] once and stops (used to listen to one fragment while correcting it). */
+  playRange: (start: number, end: number) => void;
 }
 
 export interface SeekRequest {
@@ -112,6 +115,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastSeekNonceRef = useRef(0);
+  const stopAtRef = useRef<number | null>(null);
   const draggingRef = useRef(false);
   const onTimeUpdateRef = useRef(onTimeUpdate);
   const onPlayingChangeRef = useRef(onPlayingChange);
@@ -202,7 +206,15 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     if (!isPlaying) return;
     let rafId = 0;
     const tick = () => {
-      if (audioRef.current) publishTime(audioRef.current.currentTime);
+      const audio = audioRef.current;
+      if (audio) {
+        const stopAt = stopAtRef.current;
+        if (stopAt !== null && audio.currentTime >= stopAt) {
+          stopAtRef.current = null;
+          audio.pause();
+        }
+        publishTime(audio.currentTime);
+      }
       rafId = window.requestAnimationFrame(tick);
     };
     rafId = window.requestAnimationFrame(tick);
@@ -229,12 +241,14 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
   useEffect(() => {
     if (!seekRequest || seekRequest.nonce === lastSeekNonceRef.current) return;
     lastSeekNonceRef.current = seekRequest.nonce;
+    stopAtRef.current = null;
     seekAudio(seekRequest.time, seekRequest.autoplay);
   }, [seekRequest, seekAudio]);
 
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
+    stopAtRef.current = null;
     if (audio.paused) {
       void audio.play().catch(() => {
         // ignore
@@ -249,6 +263,14 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     controlRef.current = {
       togglePlay,
       skip: (delta) => seekAudio((audioRef.current?.currentTime ?? 0) + delta, false),
+      pause: () => {
+        stopAtRef.current = null;
+        audioRef.current?.pause();
+      },
+      playRange: (start, end) => {
+        stopAtRef.current = end;
+        seekAudio(start, true);
+      },
     };
     return () => {
       controlRef.current = null;

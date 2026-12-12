@@ -116,6 +116,34 @@ export interface SegmentItem {
   translated_text: string | null;
   flags: string[];
   words?: WordTimingItem[];
+  /** What the pipeline produced, kept once the segment is corrected by hand. */
+  original?: {
+    text: string;
+    translated_text: string | null;
+    speaker: string | null;
+    flags?: string[];
+    words?: WordTimingItem[];
+  } | null;
+  edited_at?: string | null;
+  /** Removed as invented: hidden from reading and from every export. */
+  discarded?: boolean;
+}
+
+export interface SegmentChanges {
+  text?: string;
+  translated_text?: string;
+  speaker?: string;
+  reviewed?: boolean;
+  discarded?: boolean;
+}
+
+export interface SegmentUpdateResult {
+  job_id: string;
+  revision: number;
+  segment: SegmentItem;
+  full_text: string;
+  translated_full_text: string | null;
+  speakers: SpeakerInfo[];
 }
 
 export interface SpeakerInfo {
@@ -126,6 +154,8 @@ export interface SpeakerInfo {
 
 export interface JobResult {
   schema_version: number;
+  /** Bumped by every manual change; sent back to refuse edits from a stale window. */
+  revision?: number;
   job_id: string;
   detected_language: string;
   language_probability: number;
@@ -334,11 +364,33 @@ export class Audio2TextClient {
     job_id: string;
     speaker_names: Record<string, string>;
     speakers: SpeakerInfo[];
+    revision?: number;
   }> {
     return this.request(`/jobs/${jobId}/speakers`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ speaker_names: speakerNames }),
+    });
+  }
+
+  updateSegment(
+    jobId: string,
+    segmentId: number,
+    changes: SegmentChanges,
+    baseRevision?: number
+  ): Promise<SegmentUpdateResult> {
+    return this.request(`/jobs/${jobId}/segments/${segmentId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...changes, base_revision: baseRevision }),
+    });
+  }
+
+  revertSegment(jobId: string, segmentId: number, baseRevision?: number): Promise<SegmentUpdateResult> {
+    return this.request(`/jobs/${jobId}/segments/${segmentId}/revert`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ base_revision: baseRevision }),
     });
   }
 

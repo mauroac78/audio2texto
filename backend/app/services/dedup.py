@@ -288,6 +288,7 @@ def materialize_reused_result(
     src_path = storage.from_relpath(chosen_relpath)  # type: ignore[arg-type]
     payload = read_result_json(src_path)
     payload.job_id = new_job_id
+    payload.revision = 0
     payload.reused_from = {
         layer: src_id for layer, (src_id, _) in plan.layer_sources.items()
     }
@@ -297,6 +298,8 @@ def materialize_reused_result(
         payload.translated_full_text = None
         for seg in payload.segments:
             seg.translated_text = None
+            if seg.original is not None:
+                seg.original["translated_text"] = None
     if "diarization" not in plan.layer_sources:
         payload.speakers = []
         payload.speaker_names = {}
@@ -304,6 +307,10 @@ def materialize_reused_result(
             seg.speaker = None
             for w in seg.words:
                 w.speaker = None
+            if seg.original is not None:
+                seg.original["speaker"] = None
+                for w in seg.original.get("words", []):
+                    w["speaker"] = None
     if options is not None:
         payload.options = {k: v for k, v in options.items() if not str(k).startswith("_")}
     if plan.source_job.engine is not None:
