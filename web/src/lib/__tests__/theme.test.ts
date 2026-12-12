@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyTheme, getInitialTheme, THEME_STORAGE_KEY, toggleThemeMode } from "../theme";
 
 describe("theme helpers", () => {
@@ -7,7 +7,18 @@ describe("theme helpers", () => {
     document.documentElement.classList.remove("dark");
   });
 
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it("defaults to light mode when no preference is stored", () => {
+    expect(getInitialTheme()).toBe("light");
+  });
+
+  it("follows the OS dark preference on first visit, and a stored choice after that", () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q === "(prefers-color-scheme: dark)" }));
+    expect(getInitialTheme()).toBe("dark");
+    localStorage.setItem(THEME_STORAGE_KEY, "light");
     expect(getInitialTheme()).toBe("light");
   });
 

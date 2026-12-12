@@ -7,14 +7,14 @@ import { AppView, Sidebar } from "./components/Sidebar";
 import { TranscriptEditorView } from "./components/TranscriptEditorView";
 import { ExportFormat, getPreferredExportFormat, UploadPanel } from "./components/UploadPanel";
 import { AboutDialog } from "./components/AboutDialog";
+import { clearStoredApiKey, readStoredApiKey, storeApiKey } from "./lib/apiKey";
 import { applyTheme, getInitialTheme, ThemeMode, toggleThemeMode } from "./lib/theme";
 
-const API_KEY_STORAGE = "a2t_api_key";
 const ACTIVE_STATUSES = new Set<JobSummary["status"]>(["queued", "running", "cancelling"]);
 
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => getInitialTheme());
-  const [apiKey, setApiKey] = useState<string | null>(() => localStorage.getItem(API_KEY_STORAGE));
+  const [apiKey, setApiKey] = useState<string | null>(() => readStoredApiKey());
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
   const [activeView, setActiveView] = useState<AppView>("jobs");
   const [initialViewResolved, setInitialViewResolved] = useState(false);
@@ -43,7 +43,7 @@ export function App() {
   const client = useMemo(() => (apiKey ? new Audio2TextClient(apiKey) : null), [apiKey]);
 
   const logout = useCallback(() => {
-    localStorage.removeItem(API_KEY_STORAGE);
+    clearStoredApiKey();
     setApiKey(null);
     setSystemStatus(null);
     setSelectedJobId(null);
@@ -139,8 +139,8 @@ export function App() {
       <LoginView
         theme={theme}
         onToggleTheme={toggleTheme}
-        onLogin={(key) => {
-          localStorage.setItem(API_KEY_STORAGE, key);
+        onLogin={(key, _label, remember) => {
+          storeApiKey(key, remember);
           setApiKey(key);
         }}
       />

@@ -24,7 +24,7 @@ afterEach(() => {
 const imgs = () => Array.from(host.querySelectorAll("img"));
 
 describe("BrandLogo", () => {
-  it("renders the full logo with one image per theme, only one announced to screen readers", () => {
+  it("renders the full logo with one image per theme, both with alt text (the hidden one is display:none)", () => {
     act(() => root.render(<BrandLogo />));
     const [light, dark] = imgs();
     expect(imgs()).toHaveLength(2);
@@ -33,7 +33,17 @@ describe("BrandLogo", () => {
     expect(dark.getAttribute("src")).toContain("logo-dark");
     expect(dark.className.split(" ")).toEqual(expect.arrayContaining(["hidden", "dark:block"]));
     expect(light.getAttribute("alt")).toBe("Audio2text — Transcripción inteligente");
-    expect(dark.getAttribute("alt")).toBe("");
+    expect(dark.getAttribute("alt")).toBe("Audio2text — Transcripción inteligente");
+    expect(dark.getAttribute("aria-hidden")).toBeNull();
+  });
+
+  it("renders the wordmark without the tagline", () => {
+    act(() => root.render(<BrandLogo wordmark size="lg" />));
+    const [light, dark] = imgs();
+    expect(light.getAttribute("src")).toContain("wordmark-light");
+    expect(dark.getAttribute("src")).toContain("wordmark-dark");
+    expect(light.getAttribute("alt")).toBe("Audio2text");
+    expect(dark.getAttribute("alt")).toBe("Audio2text");
   });
 
   it("renders only the symbol when compact", () => {
