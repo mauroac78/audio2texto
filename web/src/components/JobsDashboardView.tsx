@@ -1,11 +1,22 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { FavoriteButton } from "./FavoriteButton";
-import { ApiClientError, Audio2TextClient, JobSummary } from "../api/client";
-import { IconAudioFile, IconPlus, IconRefresh, IconSearch, IconVideoFile } from "./icons";
+import { Menu } from "./Menu";
+import { Audio2TextClient, JobSummary } from "../api/client";
+import { IconAlert, IconAudioFile, IconMore, IconPencil, IconPlus, IconRefresh, IconSearch, IconVideoFile } from "./icons";
 import { resolveMediaKind } from "../lib/mediaKind";
 import { PendingFavorites, settlePendingFavorite, withPendingFavorite } from "../lib/favorites";
-import { elapsedInfo, formatElapsed, stageLabel, useNow } from "../lib/progress";
+import {
+  elapsedInfo,
+  estimateRemainingSeconds,
+  formatElapsed,
+  formatRemaining,
+  stageLabel,
+  useNow,
+} from "../lib/progress";
+import { formatClock, formatDateTime, languageName, relativeTime, STATUS_LABEL } from "../lib/format";
+import { describeError, messageForCode } from "../lib/errors";
+import { btnPrimary, btnSecondary, btnSecondarySm, focusRing, inputBase } from "../lib/ui";
 
 interface JobsDashboardViewProps {
   client: Audio2TextClient;
@@ -18,58 +29,78 @@ interface JobsDashboardViewProps {
 }
 
 type StatusFilter = "all" | "favorites" | "active" | "completed" | "failed" | "cancelled";
+type SortKey = "newest" | "oldest" | "name" | "longest";
 
 const ACTIVE_STATUSES = new Set<JobSummary["status"]>(["queued", "running", "cancelling"]);
+const PAGE_SIZE = 50;
 
 const FILTERS: Array<{ key: StatusFilter; label: string }> = [
-  { key: "all", label: "Todos" },
-  { key: "favorites", label: "Favoritas ★" },
+  { key: "all", label: "Todas" },
+  { key: "favorites", label: "Favoritas" },
   { key: "active", label: "En curso" },
-  { key: "completed", label: "Completados" },
-  { key: "failed", label: "Fallidos" },
-  { key: "cancelled", label: "Cancelados" },
+  { key: "completed", label: "Completadas" },
+  { key: "failed", label: "Con error" },
+  { key: "cancelled", label: "Canceladas" },
 ];
 
-const STATUS_LABEL: Record<JobSummary["status"], string> = {
-  queued: "En cola",
-  running: "Procesando",
-  cancelling: "Cancelando",
-  completed: "Completado",
-  failed: "Fallido",
-  cancelled: "Cancelado",
-};
+const SORTS: Array<{ key: SortKey; label: string }> = [
+  { key: "newest", label: "Más recientes" },
+  { key: "oldest", label: "Más antiguas" },
+  { key: "name", label: "Nombre (A-Z)" },
+  { key: "longest", label: "Más largas" },
+];
 
 const STATUS_TEXT_CLASS: Record<JobSummary["status"], string> = {
-  queued: "text-slate-600 dark:text-slate-300",
-  running: "text-indigo-600 dark:text-indigo-300",
-  cancelling: "text-amber-600 dark:text-amber-300",
-  completed: "text-emerald-600 dark:text-emerald-400",
-  failed: "text-rose-600 dark:text-rose-400",
-  cancelled: "text-slate-500 dark:text-slate-400",
+  queued: "text-slate-700 dark:text-slate-300",
+  running: "text-indigo-700 dark:text-indigo-300",
+  cancelling: "text-amber-800 dark:text-amber-300",
+  completed: "text-emerald-700 dark:text-emerald-400",
+  failed: "text-rose-700 dark:text-rose-400",
+  cancelled: "text-slate-600 dark:text-slate-400",
 };
 
-function progressFillClass(status: JobSummary["status"]): string {
-  if (status === "failed") return "bg-rose-500";
-  if (status === "cancelled" || status === "cancelling") return "bg-amber-500";
-  return "bg-indigo-500";
-}
+const STATUS_DOT_CLASS: Record<JobSummary["status"], string> = {
+  queued: "bg-slate-400",
+  running: "bg-indigo-600 dark:bg-indigo-400",
+  cancelling: "bg-amber-500",
+  completed: "bg-emerald-600 dark:bg-emerald-400",
+  failed: "bg-rose-600 dark:bg-rose-400",
+  cancelled: "bg-slate-400",
+};
 
+/** "3:15", or null without a duration. Kept for callers that format list durations. */
 export function formatDuration(seconds: number | null | undefined): string | null {
   if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return null;
-  const total = Math.max(0, Math.round(seconds));
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  return h > 0
-    ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
-    : `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  return formatClock(Math.round(seconds));
 }
 
-const chip =
-  "rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] text-slate-600 dark:border-slate-700/70 dark:bg-slate-800/70 dark:text-slate-300";
+/** Plain summary line: "Video · 10:21 · Español → Inglés · 5 hablantes". */
+function summaryLine(job: JobSummary): string {
+  const parts: string[] = [];
+  parts.push(resolveMediaKind(job.media_type, job.original_filename) === "video" ? "Video" : "Audio");
+  const dur = formatDuration(job.duration_seconds);
+  if (dur) parts.push(dur);
+  const lang = job.detected_language || job.requested_language;
+  if (lang && job.translate_to) parts.push(`${languageName(lang)} → ${languageName(job.translate_to)}`);
+  else if (lang) parts.push(languageName(lang));
+  else if (job.translate_to) parts.push(`Traducida al ${languageName(job.translate_to).toLowerCase()}`);
+  if (typeof job.speaker_count === "number" && job.speaker_count > 0) {
+    parts.push(`${job.speaker_count} ${job.speaker_count === 1 ? "hablante" : "hablantes"}`);
+  } else if (job.enable_diarization && ACTIVE_STATUSES.has(job.status)) {
+    parts.push("separando voces");
+  }
+  return parts.join(" · ");
+}
 
-const actionBtn =
-  "rounded-md border px-2 py-1 text-[11px] font-medium transition";
+function sortJobs(jobs: JobSummary[], key: SortKey): JobSummary[] {
+  const copy = [...jobs];
+  const t = (j: JobSummary) => Date.parse(j.created_at) || 0;
+  if (key === "newest") copy.sort((a, b) => t(b) - t(a));
+  else if (key === "oldest") copy.sort((a, b) => t(a) - t(b));
+  else if (key === "name") copy.sort((a, b) => a.original_filename.localeCompare(b.original_filename, "es"));
+  else copy.sort((a, b) => (b.duration_seconds ?? 0) - (a.duration_seconds ?? 0));
+  return copy;
+}
 
 export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
   client,
@@ -84,11 +115,18 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
   const [total, setTotal] = useState(0);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<StatusFilter>("all");
+  const [sort, setSort] = useState<SortKey>("newest");
+  const [pages, setPages] = useState(1);
   const [loaded, setLoaded] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<JobSummary | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<{ message: string; detail: string | null } | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<JobSummary[] | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [announcement, setAnnouncement] = useState("");
   const pendingFavoritesRef = useRef<PendingFavorites>(new Map());
+  const prevStatusRef = useRef<Map<string, JobSummary["status"]>>(new Map());
+  const filterRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const onCountsChangeRef = useRef(onCountsChange);
   onCountsChangeRef.current = onCountsChange;
 
@@ -97,35 +135,65 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
       const q = search.trim() || undefined;
       const serverStatus =
         filter === "completed" || filter === "failed" || filter === "cancelled" ? filter : undefined;
-      const resp = await client.listJobs({
-        limit: 100,
-        status: serverStatus,
-        q,
-        favorite: filter === "favorites",
-      });
+      const responses = await Promise.all(
+        Array.from({ length: pages }, (_, i) =>
+          client.listJobs({
+            limit: PAGE_SIZE,
+            offset: i * PAGE_SIZE,
+            status: serverStatus,
+            q,
+            favorite: filter === "favorites",
+          })
+        )
+      );
+      const seen = new Set<string>();
+      const rawItems = responses.flatMap((r) => r.items).filter((j) => (seen.has(j.id) ? false : (seen.add(j.id), true)));
+      const respTotal = responses[0]?.total ?? 0;
       const pending = pendingFavoritesRef.current;
-      const items = resp.items
+      const items = rawItems
         .map((j) => withPendingFavorite(j, pending))
         .filter((j) => (filter === "active" ? ACTIVE_STATUSES.has(j.status) : true))
         .filter((j) => (filter === "favorites" ? j.is_favorite : true));
+
+      // Announce jobs that just finished, for people not looking at the row
+      const prev = prevStatusRef.current;
+      const finished = items.filter((j) => {
+        const before = prev.get(j.id);
+        return before !== undefined && ACTIVE_STATUSES.has(before) && !ACTIVE_STATUSES.has(j.status);
+      });
+      if (finished.length > 0) {
+        setAnnouncement(
+          finished.map((j) => `${j.original_filename}: ${STATUS_LABEL[j.status].toLowerCase()}`).join(". ")
+        );
+      }
+      prevStatusRef.current = new Map(items.map((j) => [j.id, j.status]));
+
       setJobs(items);
-      setTotal(filter === "active" ? items.length : resp.total - (resp.items.length - items.length));
+      setTotal(filter === "active" ? items.length : respTotal - (rawItems.length - items.length));
       setLoaded(true);
+      setLoadError(null);
 
       if (filter === "all" && !q) {
         onCountsChangeRef.current?.({
-          total: resp.total,
-          active: resp.items.filter((j) => ACTIVE_STATUSES.has(j.status)).length,
+          total: respTotal,
+          active: rawItems.filter((j) => ACTIVE_STATUSES.has(j.status)).length,
         });
       }
-    } catch {
-      // Transient polling errors are ignored until next tick
+    } catch (err) {
+      // Polling keeps going; the message says the list may be stale
+      setLoadError(describeError(err, "No se pudo actualizar la lista.").message);
     }
-  }, [client, filter, search]);
+  }, [client, filter, search, pages]);
 
   useEffect(() => {
     void fetchJobs();
   }, [fetchJobs, refreshSignal]);
+
+  // A new filter or search starts from the first page and clears the selection
+  useEffect(() => {
+    setPages(1);
+    setSelected(new Set());
+  }, [filter, search]);
 
   const hasActive = jobs.some((j) => ACTIVE_STATUSES.has(j.status));
   const now = useNow(hasActive);
@@ -151,16 +219,17 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
     };
   }, [hasActive, fetchJobs]);
 
-  const handleAction = async (e: React.MouseEvent, fn: () => Promise<unknown>) => {
-    e.stopPropagation();
+  const sortedJobs = useMemo(() => sortJobs(jobs, sort), [jobs, sort]);
+  const selectedJobs = sortedJobs.filter((j) => selected.has(j.id));
+  const selectedDeletable = selectedJobs.filter((j) => !ACTIVE_STATUSES.has(j.status));
+
+  const runAction = async (fn: () => Promise<unknown>, fallback: string) => {
     setActionError(null);
     try {
       await fn();
       await fetchJobs();
     } catch (err) {
-      setActionError(
-        err instanceof ApiClientError ? `${err.code}: ${err.message}` : "No se pudo completar la acción."
-      );
+      setActionError(describeError(err, fallback));
     }
   };
 
@@ -188,9 +257,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
         if (filter === "favorites" && !next) void fetchJobs();
         else applyLocal(!next);
       }
-      setActionError(
-        err instanceof ApiClientError ? `${err.code}: ${err.message}` : "No se pudo actualizar el favorito."
-      );
+      setActionError(describeError(err, "No se pudo actualizar el favorito."));
     }
   };
 
@@ -202,337 +269,449 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
     if (!pendingDelete) return;
     setDeleting(true);
     setActionError(null);
-    try {
-      await client.deleteJob(pendingDelete.id);
-      await fetchJobs();
-    } catch (err) {
-      setActionError(
-        err instanceof ApiClientError ? `${err.code}: ${err.message}` : "No se pudo eliminar el trabajo."
-      );
-    } finally {
-      setDeleting(false);
-      setPendingDelete(null);
+    const failures: string[] = [];
+    for (const job of pendingDelete) {
+      try {
+        await client.deleteJob(job.id);
+      } catch {
+        failures.push(job.original_filename);
+      }
     }
+    if (failures.length > 0) {
+      setActionError({
+        message:
+          failures.length === 1
+            ? `No se pudo eliminar ${failures[0]}. Probá de nuevo.`
+            : `No se pudieron eliminar ${failures.length} transcripciones. Probá de nuevo.`,
+        detail: failures.join(", "),
+      });
+    }
+    setSelected(new Set());
+    await fetchJobs();
+    setDeleting(false);
+    setPendingDelete(null);
   };
 
+  const toggleSelected = (id: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const allVisibleSelected = sortedJobs.length > 0 && sortedJobs.every((j) => selected.has(j.id));
+
+  const onFilterKey = (e: React.KeyboardEvent, index: number) => {
+    let next = -1;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") next = (index + 1) % FILTERS.length;
+    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") next = (index - 1 + FILTERS.length) % FILTERS.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = FILTERS.length - 1;
+    if (next < 0) return;
+    e.preventDefault();
+    setFilter(FILTERS[next].key);
+    filterRefs.current[next]?.focus();
+  };
+
+  const deleteCount = pendingDelete?.length ?? 0;
+
   return (
-    <div className="mx-auto w-full max-w-[1400px] px-6 py-6">
+    <div className="mx-auto w-full max-w-[1200px] px-4 py-6 sm:px-6">
       <ConfirmDialog
         open={pendingDelete !== null}
-        title="¿Eliminar este trabajo?"
+        title={deleteCount > 1 ? `¿Eliminar ${deleteCount} transcripciones?` : "¿Eliminar esta transcripción?"}
         message={
           <>
-            <p className="break-all font-medium text-slate-900 dark:text-white">
-              {pendingDelete?.original_filename}
-            </p>
+            {deleteCount === 1 ? (
+              <p className="break-all font-medium text-slate-900 dark:text-white">
+                {pendingDelete?.[0]?.original_filename}
+              </p>
+            ) : (
+              <ul className="max-h-32 list-disc overflow-y-auto pl-5 font-medium text-slate-900 dark:text-white">
+                {pendingDelete?.map((j) => (
+                  <li key={j.id} className="break-all">
+                    {j.original_filename}
+                  </li>
+                ))}
+              </ul>
+            )}
             <p className="mt-2">
-              Se borrarán la transcripción, la traducción, el audio y las métricas. Esta acción no se
-              puede deshacer.
+              Se borran el texto, la traducción, el audio y las métricas. No se puede deshacer.
             </p>
           </>
         }
-        confirmLabel={deleting ? "Eliminando..." : "Eliminar"}
+        confirmLabel={deleting ? "Eliminando…" : "Eliminar"}
         busy={deleting}
         onConfirm={() => void confirmDelete()}
         onCancel={cancelDelete}
       />
+
+      <p aria-live="polite" className="sr-only">
+        {announcement}
+      </p>
+
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-            Jobs{" "}
-            <span className="text-base font-normal text-slate-400 dark:text-slate-500">
-              — viendo {jobs.length} de {total} trabajos
-            </span>
-          </h1>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">Transcripciones</h1>
+          <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-400" aria-live="polite">
+            {loaded
+              ? total === 0
+                ? "Sin resultados"
+                : jobs.length < total
+                ? `Mostrando ${jobs.length} de ${total}`
+                : `${total} en total`
+              : "Cargando…"}
+          </p>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void fetchJobs()}
-            className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm transition hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-          >
-            <IconRefresh className="h-3.5 w-3.5" />
+          <button type="button" onClick={() => void fetchJobs()} className={btnSecondary}>
+            <IconRefresh className="h-4 w-4" />
             Actualizar
           </button>
-          <button
-            type="button"
-            onClick={onNewTranscription}
-            className="flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500"
-          >
-            <IconPlus className="h-3.5 w-3.5" />
+          <button type="button" onClick={onNewTranscription} className={btnPrimary}>
+            <IconPlus className="h-4 w-4" />
             Nueva transcripción
           </button>
         </div>
       </div>
 
-      {/* Filters */}
-      <div className="mt-5 rounded-xl border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-800 dark:bg-slate-900/80">
-        <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-          Opciones de filtro
-        </p>
-        <div className="flex flex-col gap-2.5 md:flex-row md:items-center">
-          <div className="relative flex-1">
-            <IconSearch className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar por nombre de archivo..."
-              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder-slate-500"
-            />
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {FILTERS.map((f) => (
-              <button
-                key={f.key}
-                type="button"
-                onClick={() => setFilter(f.key)}
-                className={`rounded-full px-3 py-1.5 text-xs font-medium transition ${
-                  filter === f.key
-                    ? "bg-slate-900 text-white dark:bg-indigo-500"
-                    : "border border-slate-200 bg-white text-slate-600 hover:border-indigo-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
-                }`}
-              >
-                {f.label}
-              </button>
+      {/* Search, filters and order */}
+      <div className="mt-5 flex flex-wrap items-center gap-3">
+        <div className="relative w-full sm:w-72">
+          <label htmlFor="jobs-search" className="sr-only">
+            Buscar por nombre de archivo
+          </label>
+          <IconSearch className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
+          <input
+            id="jobs-search"
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Buscar por nombre de archivo"
+            className={`${inputBase} py-2 pl-9 pr-3`}
+          />
+        </div>
+        <div
+          role="radiogroup"
+          aria-label="Mostrar"
+          className="order-last flex w-full flex-wrap gap-1.5 2xl:order-none 2xl:w-auto"
+        >
+          {FILTERS.map((f, i) => (
+            <button
+              key={f.key}
+              ref={(el) => (filterRefs.current[i] = el)}
+              type="button"
+              role="radio"
+              aria-checked={filter === f.key}
+              tabIndex={filter === f.key ? 0 : -1}
+              onClick={() => setFilter(f.key)}
+              onKeyDown={(e) => onFilterKey(e, i)}
+              className={`min-h-9 rounded-full border px-3 py-1.5 text-sm font-medium transition-colors ${focusRing} ${
+                filter === f.key
+                  ? "border-indigo-600 bg-indigo-600 text-white dark:border-indigo-400 dark:bg-indigo-500/20 dark:text-indigo-100"
+                  : "border-slate-300 bg-white text-slate-700 hover:border-indigo-400 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:text-white"
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <label htmlFor="jobs-sort" className="text-sm text-slate-700 dark:text-slate-300">
+            Ordenar
+          </label>
+          <select
+            id="jobs-sort"
+            value={sort}
+            onChange={(e) => setSort(e.target.value as SortKey)}
+            className={`${inputBase} w-auto py-2 pl-3 pr-8`}
+          >
+            {SORTS.map((s) => (
+              <option key={s.key} value={s.key}>
+                {s.label}
+              </option>
             ))}
-          </div>
+          </select>
         </div>
       </div>
 
+      {loadError && (
+        <p role="status" className="mt-3 flex items-center gap-2 text-sm text-amber-800 dark:text-amber-300">
+          <IconAlert className="h-4 w-4 shrink-0" />
+          {loadError} La lista puede no estar al día.
+        </p>
+      )}
+
       {actionError && (
-        <div className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-200">
-          {actionError}
+        <div
+          role="alert"
+          className="mt-3 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-200"
+        >
+          <p>{actionError.message}</p>
+          {actionError.detail && (
+            <details className="mt-1 text-xs">
+              <summary className={`cursor-pointer rounded-sm ${focusRing}`}>Detalle técnico</summary>
+              <p className="mt-1 break-all font-mono">{actionError.detail}</p>
+            </details>
+          )}
         </div>
       )}
 
-      {/* Column header */}
-      <div className="mt-5 hidden px-4 pb-2 text-[11px] font-semibold uppercase tracking-wider text-indigo-600/80 dark:text-indigo-300/80 lg:grid lg:grid-cols-12 lg:gap-4">
-        <div className="col-span-3">Archivo</div>
-        <div className="col-span-3">Configuración</div>
-        <div className="col-span-2">Métricas</div>
-        <div className="col-span-1">Creado</div>
-        <div className="col-span-2">Estado / Progreso</div>
-        <div className="col-span-1 text-right">Acciones</div>
-      </div>
+      {/* Batch bar */}
+      {sortedJobs.length > 0 && (
+        <div className="mt-4 flex min-h-10 flex-wrap items-center gap-3 px-1">
+          <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
+            <input
+              type="checkbox"
+              checked={allVisibleSelected}
+              ref={(el) => {
+                if (el) el.indeterminate = selected.size > 0 && !allVisibleSelected;
+              }}
+              onChange={() =>
+                setSelected(allVisibleSelected ? new Set() : new Set(sortedJobs.map((j) => j.id)))
+              }
+              className="h-4 w-4 rounded border-slate-400 text-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-500 dark:border-slate-600 dark:bg-slate-900"
+            />
+            {selected.size > 0 ? `${selected.size} seleccionadas` : "Seleccionar todas"}
+          </label>
+          {selected.size > 0 && (
+            <>
+              <button
+                type="button"
+                disabled={selectedDeletable.length === 0}
+                onClick={() => setPendingDelete(selectedDeletable)}
+                title={
+                  selectedDeletable.length < selectedJobs.length
+                    ? "Las que siguen en curso no se pueden eliminar hasta que terminen o las canceles."
+                    : undefined
+                }
+                className={`${btnSecondarySm} border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-500/40 dark:text-rose-300 dark:hover:bg-rose-950/40`}
+              >
+                Eliminar {selectedDeletable.length === selectedJobs.length ? "" : `${selectedDeletable.length} `}
+                seleccionadas
+              </button>
+              <button type="button" onClick={() => setSelected(new Set())} className={btnSecondarySm}>
+                Quitar selección
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
       {/* Rows */}
-      {loaded && jobs.length === 0 ? (
+      {!loaded ? (
+        <ul aria-hidden="true" className="mt-3 space-y-2.5">
+          {[0, 1, 2].map((i) => (
+            <li key={i} className="h-[76px] animate-pulse rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900" />
+          ))}
+        </ul>
+      ) : sortedJobs.length === 0 ? (
         <div className="mt-4 rounded-xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center dark:border-slate-700 dark:bg-slate-900/60">
-          <p className="text-sm text-slate-500 dark:text-slate-400">
+          <p className="text-sm text-slate-700 dark:text-slate-300">
             {search || filter !== "all"
-              ? "Ningún trabajo coincide con los filtros."
-              : "Todavía no hay trabajos registrados."}
+              ? "Ninguna transcripción coincide con la búsqueda o el filtro."
+              : "Todavía no hay transcripciones."}
           </p>
-          {!search && filter === "all" && (
+          {search || filter !== "all" ? (
             <button
               type="button"
-              onClick={onNewTranscription}
-              className="mt-4 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+              onClick={() => {
+                setSearch("");
+                setFilter("all");
+              }}
+              className={`${btnSecondary} mt-4`}
             >
-              Crear la primera transcripción
+              Ver todas
+            </button>
+          ) : (
+            <button type="button" onClick={onNewTranscription} className={`${btnPrimary} mt-4`}>
+              Subir la primera grabación
             </button>
           )}
         </div>
       ) : (
-        <ul className="mt-2 space-y-2.5 lg:mt-0">
-          {jobs.map((job) => {
+        <ul className="mt-1 space-y-2.5" aria-label="Transcripciones">
+          {sortedJobs.map((job) => {
             const isActive = ACTIVE_STATUSES.has(job.status);
-            const isTerminal = !isActive;
             const isSelected = job.id === selectedJobId;
-            const dur = formatDuration(job.duration_seconds);
-            const created = new Date(job.created_at);
+            const kind = resolveMediaKind(job.media_type, job.original_filename);
+            const el = elapsedInfo(job, now);
+            const remaining = el && job.status === "running" ? estimateRemainingSeconds(job.progress_pct, el.seconds) : null;
+            const failReason = job.status === "failed" && job.error ? messageForCode(job.error.code) ?? job.error.message : null;
+            const menuItems = [
+              ...(job.status === "completed"
+                ? [{ label: "Ver métricas", onSelect: () => onOpenMetrics(job.id) }]
+                : []),
+              ...(job.status === "failed" || job.status === "cancelled"
+                ? [
+                    {
+                      label: "Reintentar",
+                      onSelect: () => void runAction(() => client.retryJob(job.id), "No se pudo reintentar."),
+                    },
+                  ]
+                : []),
+              {
+                label: "Eliminar…",
+                danger: true,
+                disabled: isActive,
+                onSelect: () => setPendingDelete([job]),
+              },
+            ];
             return (
               <li
                 key={job.id}
-                onClick={() => onOpenJobInEditor(job.id)}
-                className={`cursor-pointer rounded-xl border bg-white px-4 py-3.5 shadow-sm transition hover:border-indigo-400 hover:shadow-md dark:bg-slate-900/90 dark:hover:border-indigo-500/60 ${
+                className={`relative rounded-xl border bg-white px-3 py-3 shadow-sm transition-colors focus-within:z-20 focus-within:border-indigo-400 hover:border-indigo-400 dark:bg-slate-900/90 dark:hover:border-indigo-500/60 sm:px-4 ${
                   isSelected
                     ? "border-indigo-400 ring-1 ring-indigo-400/40 dark:border-indigo-500/60"
-                    : "border-slate-200/90 dark:border-slate-800"
+                    : "border-slate-200 dark:border-slate-800"
                 }`}
               >
-                <div className="grid grid-cols-1 gap-3 lg:grid-cols-12 lg:items-center lg:gap-4">
-                  {/* Archivo */}
-                  <div className="flex min-w-0 items-center gap-3 lg:col-span-3">
-                    <FavoriteButton
-                      isFavorite={job.is_favorite}
-                      onToggle={() => void toggleFavorite(job)}
-                      className="-ml-1 -mr-1.5"
-                    />
-                    {resolveMediaKind(job.media_type, job.original_filename) === "video" ? (
-                      <span
-                        title="Video"
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300"
-                      >
-                        <IconVideoFile className="h-4 w-4" />
-                      </span>
-                    ) : (
-                      <span
-                        title="Audio"
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300"
-                      >
-                        <IconAudioFile className="h-4 w-4" />
-                      </span>
-                    )}
-                    <div className="min-w-0">
-                      <p
-                        title={job.original_filename}
-                        className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100"
-                      >
-                        {job.original_filename}
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {resolveMediaKind(job.media_type, job.original_filename)}
-                        {dur ? ` · ${dur}` : ""}
-                      </p>
-                    </div>
-                  </div>
+                <div className="flex items-start gap-2 sm:items-center sm:gap-3">
+                  <input
+                    type="checkbox"
+                    checked={selected.has(job.id)}
+                    onChange={() => toggleSelected(job.id)}
+                    aria-label={`Seleccionar ${job.original_filename}`}
+                    className="relative z-10 mt-2 h-4 w-4 shrink-0 rounded border-slate-400 text-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-500 dark:border-slate-600 dark:bg-slate-900 sm:mt-0"
+                  />
+                  <FavoriteButton
+                    isFavorite={job.is_favorite}
+                    onToggle={() => void toggleFavorite(job)}
+                    itemName={job.original_filename}
+                  />
+                  <span
+                    aria-hidden="true"
+                    className={`hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg sm:flex ${
+                      kind === "video"
+                        ? "bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300"
+                        : "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
+                    }`}
+                  >
+                    {kind === "video" ? <IconVideoFile className="h-4 w-4" /> : <IconAudioFile className="h-4 w-4" />}
+                  </span>
 
-                  {/* Configuración */}
-                  <div className="flex flex-wrap gap-1 lg:col-span-3">
-                    {job.model_size && <span className={chip}>modelo: {job.model_size}</span>}
-                    <span className={chip}>
-                      idioma: {job.detected_language || job.requested_language || "auto"}
-                    </span>
-                    {job.device && (
-                      <span className={chip}>
-                        {job.device}
-                        {job.compute_type ? `·${job.compute_type}` : ""}
-                      </span>
+                  <div className="min-w-0 flex-1">
+                    {/* The name is the row's link: its ::after covers the whole card */}
+                    <button
+                      type="button"
+                      onClick={() => onOpenJobInEditor(job.id)}
+                      title={job.original_filename}
+                      className={`block max-w-full break-all rounded-sm text-left sm:truncate sm:break-normal text-sm font-semibold text-slate-900 after:absolute after:inset-0 after:rounded-xl after:content-[''] hover:text-indigo-700 dark:text-slate-100 dark:hover:text-indigo-300 ${focusRing}`}
+                    >
+                      <span className="sr-only">Abrir </span>
+                      {job.original_filename}
+                    </button>
+                    <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-400 sm:truncate">
+                      {summaryLine(job)}
+                      {(job.edited_segments ?? 0) > 0 && (
+                        <>
+                          <span aria-hidden="true"> · </span>
+                          <span
+                            title="Tiene fragmentos corregidos a mano en el editor"
+                            className="inline-flex items-center gap-1 whitespace-nowrap align-bottom font-medium text-indigo-700 dark:text-indigo-300"
+                          >
+                            <IconPencil className="h-3.5 w-3.5" />
+                            {job.edited_segments === 1 ? "1 corrección" : `${job.edited_segments} correcciones`}
+                          </span>
+                        </>
+                      )}
+                    </p>
+                    {failReason && (
+                      <p className="mt-1 flex items-start gap-1.5 text-sm text-rose-800 dark:text-rose-300">
+                        <IconAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                        <span>{failReason}</span>
+                      </p>
                     )}
-                    {job.enable_diarization && (
-                      <span className={chip}>
-                        {job.diarization_model ? `hablantes · ${job.diarization_model}` : "hablantes"}
-                      </span>
-                    )}
-                    {job.translate_to && <span className={chip}>→ {job.translate_to}</span>}
-                  </div>
-
-                  {/* Métricas */}
-                  <div className="text-xs text-slate-600 dark:text-slate-300 lg:col-span-2">
-                    {isActive ? (
-                      <span className="text-slate-500 dark:text-slate-400">{job.stage || "—"}</span>
-                    ) : (
-                      <div className="space-y-0.5">
-                        {(typeof job.word_count === "number" ||
-                          (typeof job.speaker_count === "number" && job.speaker_count > 0)) && (
-                          <p>
-                            {typeof job.word_count === "number" &&
-                              `${job.word_count.toLocaleString()} pal.`}
-                            {typeof job.word_count === "number" &&
-                              typeof job.speaker_count === "number" &&
-                              job.speaker_count > 0 &&
-                              " · "}
-                            {typeof job.speaker_count === "number" &&
-                              job.speaker_count > 0 &&
-                              `${job.speaker_count} habl.`}
-                          </p>
-                        )}
-                        {typeof job.processing_seconds === "number" && (
-                          <p className="text-slate-500 dark:text-slate-400">
-                            {job.processing_seconds.toFixed(1)}s
-                            {typeof job.rtf === "number" ? ` · RTF ${job.rtf}` : ""}
-                          </p>
-                        )}
-                        {typeof job.word_count !== "number" &&
-                          typeof job.processing_seconds !== "number" && (
-                            <span className="text-slate-400">—</span>
-                          )}
+                    {isActive && (
+                      <div className="mt-2 max-w-md">
+                        <div className="flex justify-between gap-2 text-xs text-slate-700 dark:text-slate-300">
+                          <span className="truncate">
+                            {job.status === "queued"
+                              ? "En cola, esperando turno"
+                              : job.status === "cancelling"
+                              ? "Cancelando…"
+                              : stageLabel(job.stage)}
+                          </span>
+                          <span className="shrink-0 tabular-nums">
+                            {job.progress_pct} %
+                            {remaining !== null
+                              ? ` · quedan ${formatRemaining(remaining)}`
+                              : el
+                              ? ` · ${formatElapsed(el.seconds)}`
+                              : ""}
+                          </span>
+                        </div>
+                        <div
+                          role="progressbar"
+                          aria-label={`Progreso de ${job.original_filename}`}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={job.progress_pct}
+                          aria-valuetext={`${job.progress_pct} %, ${stageLabel(job.stage).toLowerCase()}`}
+                          className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"
+                        >
+                          <div
+                            className={`h-full rounded-full transition-[width] ${
+                              job.status === "cancelling" ? "bg-amber-500" : "bg-indigo-600 dark:bg-indigo-400"
+                            }`}
+                            style={{ width: `${Math.max(0, Math.min(100, job.progress_pct))}%` }}
+                          />
+                        </div>
                       </div>
                     )}
                   </div>
 
-                  {/* Creado */}
-                  <div className="text-xs text-slate-500 dark:text-slate-400 lg:col-span-1">
-                    <p>{created.toLocaleDateString()}</p>
-                    <p>{created.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</p>
+                  <div className="hidden shrink-0 flex-col items-end gap-0.5 text-right sm:flex">
+                    <span className={`flex items-center gap-1.5 text-sm font-medium ${STATUS_TEXT_CLASS[job.status]}`}>
+                      <span aria-hidden="true" className={`h-2 w-2 rounded-full ${STATUS_DOT_CLASS[job.status]}`} />
+                      {STATUS_LABEL[job.status]}
+                    </span>
+                    <time
+                      dateTime={job.created_at}
+                      title={formatDateTime(job.created_at)}
+                      className="text-xs text-slate-600 dark:text-slate-400"
+                    >
+                      {relativeTime(job.created_at, now)}
+                    </time>
                   </div>
 
-                  {/* Estado / Progreso */}
-                  <div className="lg:col-span-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className={`font-medium ${STATUS_TEXT_CLASS[job.status]}`}>
-                        {STATUS_LABEL[job.status]}
-                      </span>
-                      <span className="font-mono text-slate-500 dark:text-slate-400">
-                        {job.progress_pct}%
-                      </span>
-                    </div>
-                    <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-                      <div
-                        className={`h-full rounded-full transition-all ${progressFillClass(job.status)}`}
-                        style={{ width: `${Math.max(0, Math.min(100, job.progress_pct))}%` }}
-                      />
-                    </div>
-                    {(() => {
-                      const el = elapsedInfo(job, now);
-                      if (!el) return null;
-                      return (
-                        <p className="mt-1 flex justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                          <span className="truncate">{job.status === "queued" ? "En cola" : stageLabel(job.stage)}</span>
-                          <span className="shrink-0 font-mono" title={el.label}>
-                            ⏱ {formatElapsed(el.seconds)}
-                          </span>
-                        </p>
-                      );
-                    })()}
-                  </div>
-
-                  {/* Acciones */}
-                  <div
-                    className="flex flex-wrap justify-start gap-2 lg:col-span-1 lg:justify-end"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    {job.status === "completed" && (
+                  <div className="relative z-10 flex shrink-0 items-center gap-1">
+                    {isActive && job.status !== "cancelling" && (
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenMetrics(job.id);
-                        }}
-                        className={`${actionBtn} border-slate-200 text-slate-700 hover:border-indigo-400 hover:text-indigo-700 dark:border-slate-700 dark:text-slate-200 dark:hover:text-indigo-300`}
-                      >
-                        Métricas
-                      </button>
-                    )}
-                    {isActive && (
-                      <button
-                        type="button"
-                        onClick={(e) => void handleAction(e, () => client.cancelJob(job.id))}
-                        className={`${actionBtn} border-amber-300 text-amber-700 hover:bg-amber-50 dark:border-amber-500/40 dark:text-amber-300 dark:hover:bg-amber-950/40`}
+                        onClick={() => void runAction(() => client.cancelJob(job.id), "No se pudo cancelar.")}
+                        className={`${btnSecondarySm} border-amber-300 text-amber-900 hover:bg-amber-50 dark:border-amber-500/40 dark:text-amber-200 dark:hover:bg-amber-950/40`}
                       >
                         Cancelar
+                        <span className="sr-only"> {job.original_filename}</span>
                       </button>
                     )}
-                    {(job.status === "failed" || job.status === "cancelled") && (
-                      <button
-                        type="button"
-                        onClick={(e) => void handleAction(e, () => client.retryJob(job.id))}
-                        className={`${actionBtn} border-indigo-300 text-indigo-700 hover:bg-indigo-50 dark:border-indigo-500/40 dark:text-indigo-300 dark:hover:bg-indigo-950/40`}
-                      >
-                        Reintentar
-                      </button>
-                    )}
-                    {isTerminal && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setPendingDelete(job);
-                        }}
-                        className={`${actionBtn} border-rose-200 text-rose-600 hover:bg-rose-50 dark:border-rose-500/30 dark:text-rose-300 dark:hover:bg-rose-950/40`}
-                      >
-                        Eliminar
-                      </button>
-                    )}
+                    <Menu
+                      label={`Más acciones para ${job.original_filename}`}
+                      trigger={<IconMore className="h-5 w-5" />}
+                      items={menuItems}
+                    />
                   </div>
                 </div>
+                {/* Status for small screens, where the right column is hidden */}
+                <p className="mt-1 flex items-center gap-1.5 pl-[4.5rem] text-xs sm:hidden">
+                  <span className={`font-medium ${STATUS_TEXT_CLASS[job.status]}`}>{STATUS_LABEL[job.status]}</span>
+                  <span className="text-slate-600 dark:text-slate-400">· {relativeTime(job.created_at, now)}</span>
+                </p>
               </li>
             );
           })}
         </ul>
+      )}
+
+      {loaded && jobs.length < total && filter !== "active" && (
+        <div className="mt-4 flex justify-center">
+          <button type="button" onClick={() => setPages((p) => p + 1)} className={btnSecondary}>
+            Cargar más ({total - jobs.length} restantes)
+          </button>
+        </div>
       )}
     </div>
   );

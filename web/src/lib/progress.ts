@@ -1,3 +1,4 @@
+import { formatClock } from "./format";
 import { useEffect, useState } from "react";
 
 const STAGE_LABELS: Record<string, string> = {
@@ -14,14 +15,26 @@ export function stageLabel(stage: string | null | undefined): string {
   return STAGE_LABELS[stage] ?? stage.replace(/_/g, " ");
 }
 
+/** Same clock format as everywhere else (lib/format). */
 export function formatElapsed(seconds: number): string {
-  const total = Math.max(0, Math.floor(seconds));
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  return h > 0
-    ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
-    : `${m}:${String(s).padStart(2, "0")}`;
+  return formatClock(seconds);
+}
+
+/**
+ * Rough time left from how long it has taken so far; null until there is enough progress to guess.
+ * Linear extrapolation: honest enough for a "~2 min" hint, never shown as exact.
+ */
+export function estimateRemainingSeconds(progressPct: number, elapsedSeconds: number): number | null {
+  if (!Number.isFinite(progressPct) || progressPct < 5 || progressPct >= 100 || elapsedSeconds < 5) return null;
+  return Math.round((elapsedSeconds * (100 - progressPct)) / progressPct);
+}
+
+/** "menos de 1 min", "~3 min", "~1 h 10 min". */
+export function formatRemaining(seconds: number): string {
+  if (seconds < 60) return "menos de 1 min";
+  const m = Math.round(seconds / 60);
+  if (m < 60) return `~${m} min`;
+  return `~${Math.floor(m / 60)} h ${m % 60} min`;
 }
 
 interface TimedJob {

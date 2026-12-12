@@ -1,4 +1,5 @@
 import { SegmentItem, SpeakerInfo } from "../api/client";
+import { voiceLabel } from "./metrics";
 import { getSpeakerPalette, SpeakerPalette } from "./speakerColors";
 
 export interface TimelineTrack {
@@ -74,8 +75,9 @@ export function buildTimelineTracks(
     segBySpeaker.set(seg.speaker, list);
   }
 
+  // Voices added by hand that have no fragment yet get no empty track
   const speakerIds = speakers.length > 0
-    ? speakers.map((s) => s.id)
+    ? speakers.map((s) => s.id).filter((id) => segBySpeaker.has(id))
     : Array.from(segBySpeaker.keys());
 
   if (speakerIds.length === 0) {
@@ -102,7 +104,7 @@ export function buildTimelineTracks(
     return {
       id: spkId,
       speakerId: spkId,
-      label: custom || spkId,
+      label: custom || voiceLabel(spkId),
       speechSeconds,
       palette: getSpeakerPalette(spkId),
       segments: spkSegs,

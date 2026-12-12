@@ -2,7 +2,9 @@ import React, { useEffect, useState } from "react";
 import { VideoFrameEntry } from "../api/client";
 import { FrameUrlCache } from "../lib/frames";
 import { IconChevronLeft, IconChevronRight, IconPlay, IconX } from "./icons";
-import { formatTs } from "./SpeakerDrawer";
+import { formatClock as formatTs } from "../lib/format";
+import { focusRing } from "../lib/ui";
+import { Dialog } from "./Dialog";
 
 function useFrameUrl(cache: FrameUrlCache | null, index: number | null): string | null {
   const [url, setUrl] = useState<string | null>(null);
@@ -41,17 +43,18 @@ export const FrameThumb: React.FC<FrameThumbProps> = ({ cache, frame, onOpen, cl
         e.stopPropagation();
         onOpen();
       }}
-      title={`Captura en ${formatTs(frame.time)} — clic para ampliar`}
-      className={`group relative block aspect-video overflow-hidden rounded-md bg-slate-200 ring-1 ring-slate-200 transition hover:ring-2 hover:ring-indigo-400 dark:bg-slate-800 dark:ring-slate-700 ${
+      title={`Captura en ${formatTs(frame.time)}: ampliar`}
+      aria-label={`Ampliar la captura en ${formatTs(frame.time)}`}
+      className={`group relative block aspect-video overflow-hidden rounded-md bg-slate-200 ring-1 ring-slate-300 transition hover:ring-2 hover:ring-indigo-500 dark:bg-slate-800 dark:ring-slate-700 ${focusRing} ${
         className || ""
       }`}
     >
       {url ? (
-        <img src={url} alt={`Fotograma en ${formatTs(frame.time)}`} className="h-full w-full object-cover" />
+        <img src={url} alt="" className="h-full w-full object-cover" />
       ) : (
         <span className="absolute inset-0 animate-pulse bg-slate-200 dark:bg-slate-800" />
       )}
-      <span className="absolute bottom-1 left-1 rounded bg-slate-900/70 px-1 font-mono text-[10px] text-white">
+      <span aria-hidden="true" className="absolute bottom-1 left-1 rounded bg-slate-900/80 px-1 font-mono text-xs text-white">
         {formatTs(frame.time)}
       </span>
     </button>
@@ -85,8 +88,7 @@ export const FrameLightbox: React.FC<FrameLightboxProps> = ({
   useEffect(() => {
     if (position === null) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-      else if (e.key === "ArrowLeft" && position > 0) onNavigate(position - 1);
+      if (e.key === "ArrowLeft" && position > 0) onNavigate(position - 1);
       else if (e.key === "ArrowRight" && position < frames.length - 1) onNavigate(position + 1);
     };
     document.addEventListener("keydown", onKey);
@@ -95,33 +97,30 @@ export const FrameLightbox: React.FC<FrameLightboxProps> = ({
 
   if (!frame || position === null) return null;
 
-  const navBtn =
-    "rounded-full bg-white/10 p-2 text-white transition hover:bg-white/20 disabled:opacity-30 disabled:hover:bg-white/10";
+  const navBtn = `flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20 disabled:opacity-30 disabled:hover:bg-white/10 ${focusRing} focus-visible:ring-offset-slate-950`;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm"
-      onClick={onClose}
+    <Dialog
+      open
+      onClose={onClose}
+      title={`Captura ${position + 1} de ${frames.length}, en ${formatTs(frame.time)}`}
+      hideHeader
+      overlayClassName="bg-slate-950/90 backdrop-blur-sm"
+      surface={false}
+      panelClassName="flex w-full max-w-4xl flex-col gap-3"
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Fotograma ${position + 1} de ${frames.length}`}
-        onClick={(e) => e.stopPropagation()}
-        className="flex w-full max-w-4xl flex-col gap-3"
-      >
         <div className="flex items-center justify-between text-sm text-slate-200">
-          <span className="font-mono">
-            {formatTs(frame.time)} · {position + 1} / {frames.length}
+          <span aria-live="polite" className="font-mono">
+            {formatTs(frame.time)} · {position + 1} de {frames.length}
           </span>
-          <button type="button" onClick={onClose} aria-label="Cerrar" className={navBtn}>
+          <button type="button" onClick={onClose} aria-label="Cerrar la captura" className={navBtn}>
             <IconX className="h-4 w-4" />
           </button>
         </div>
         <div className="flex items-center gap-3">
           <button
             type="button"
-            aria-label="Anterior"
+            aria-label="Captura anterior"
             disabled={position === 0}
             onClick={() => onNavigate(position - 1)}
             className={navBtn}
@@ -130,14 +129,14 @@ export const FrameLightbox: React.FC<FrameLightboxProps> = ({
           </button>
           <div className="relative aspect-video flex-1 overflow-hidden rounded-xl bg-slate-900">
             {url ? (
-              <img src={url} alt={`Fotograma en ${formatTs(frame.time)}`} className="h-full w-full object-contain" />
+              <img src={url} alt={`Captura del video en ${formatTs(frame.time)}`} className="h-full w-full object-contain" />
             ) : (
               <span className="absolute inset-0 animate-pulse bg-slate-800" />
             )}
           </div>
           <button
             type="button"
-            aria-label="Siguiente"
+            aria-label="Captura siguiente"
             disabled={position === frames.length - 1}
             onClick={() => onNavigate(position + 1)}
             className={navBtn}
@@ -145,25 +144,24 @@ export const FrameLightbox: React.FC<FrameLightboxProps> = ({
             <IconChevronRight className="h-5 w-5" />
           </button>
         </div>
-        <div className="flex flex-wrap items-start justify-between gap-3 px-12">
+        <div className="flex flex-wrap items-start justify-between gap-3 sm:px-12">
           <p className="min-w-0 flex-1 text-sm leading-relaxed text-slate-300">
             {frame.speaker && (
               <span className="mr-1.5 font-semibold text-white">{speakerLabel(frame.speaker)}:</span>
             )}
-            {frame.text ? `“${frame.text}”` : <span className="italic text-slate-500">Sin habla en este momento</span>}
+            {frame.text ? `“${frame.text}”` : <span className="italic text-slate-400">Nadie habla en este momento</span>}
           </p>
           {canPlay && (
             <button
               type="button"
               onClick={() => onPlayFrom(frame.time)}
-              className="flex shrink-0 items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 transition hover:bg-slate-200"
+              className={`flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-sm font-semibold text-slate-900 transition hover:bg-slate-200 ${focusRing} focus-visible:ring-offset-slate-950`}
             >
               <IconPlay className="h-3 w-3" />
-              Reproducir desde aquí
+              Reproducir desde acá
             </button>
           )}
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 };
