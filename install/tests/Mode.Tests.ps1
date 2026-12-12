@@ -1,7 +1,8 @@
 ﻿Import-Module "$PSScriptRoot\..\lib\Mode.psm1" -Force
 
-function New-Nvidia([string]$Name, [string]$Driver, [int]$Vram) {
-  @{ Name = $Name; DriverVersion = [version]$Driver; VramMiB = $Vram }
+function New-Nvidia([string]$Name, [string]$Driver, [int]$Vram, [string]$Cap = '') {
+  $cc = if ($Cap) { [version]$Cap } else { $null }
+  @{ Name = $Name; DriverVersion = [version]$Driver; VramMiB = $Vram; ComputeCapability = $cc }
 }
 
 Describe "Resolve-InstallMode" {
@@ -47,6 +48,34 @@ Describe "Resolve-InstallMode" {
     $r = Resolve-InstallMode -Gpus @("NVIDIA GTX 1650") -Nvidia (New-Nvidia "GTX 1650" "575.0" 4096) -NvidiaSmiFound $true
     $r.Mode | Should Be "Gpu"
     ($r.Warnings -join " ") | Should Match "large-v3-turbo"
+  }
+  It "Pascal card (6.1) with a new driver -> Cpu: the GPU image starts at Turing (7.5)" {
+    $r = Resolve-InstallMode -Gpus @("NVIDIA GeForce GTX 1060 6GB") -Nvidia (New-Nvidia "NVIDIA GeForce GTX 1060 6GB" "575.51" 6144 "6.1") -NvidiaSmiFound $true
+    $r.Mode | Should Be "Cpu"
+    $r.Reason | Should Match "GTX 1060"
+    $r.Reason | Should Match "6\.1"
+    $r.Reason | Should Match "7\.5"
+  }
+  It "Pascal card with an old driver -> Cpu, not DriverNeeded (a new driver would not help)" {
+    $r = Resolve-InstallMode -Gpus @("NVIDIA GeForce GTX 1070") -Nvidia (New-Nvidia "GTX 1070" "531.79" 8192 "6.1") -NvidiaSmiFound $true
+    $r.Mode | Should Be "Cpu"
+  }
+  It "Volta card (7.0) -> Cpu" {
+    (Resolve-InstallMode -Gpus @("NVIDIA TITAN V") -Nvidia (New-Nvidia "NVIDIA TITAN V" "575.51" 12288 "7.0") -NvidiaSmiFound $true).Mode | Should Be "Cpu"
+  }
+  It "Turing card (7.5) -> Gpu" {
+    (Resolve-InstallMode -Gpus @("NVIDIA GeForce GTX 1650") -Nvidia (New-Nvidia "GTX 1650" "575.51" 4096 "7.5") -NvidiaSmiFound $true).Mode | Should Be "Gpu"
+  }
+  It "Blackwell card (12.0) -> Gpu" {
+    (Resolve-InstallMode -Gpus @("NVIDIA GeForce RTX 5080 Laptop GPU") -Nvidia (New-Nvidia "NVIDIA GeForce RTX 5080 Laptop GPU" "621.47" 16303 "12.0") -NvidiaSmiFound $true).Mode | Should Be "Gpu"
+  }
+  It "unknown compute capability -> decided by the driver, as before" {
+    (Resolve-InstallMode -Gpus @("NVIDIA GeForce RTX 3060") -Nvidia (New-Nvidia "RTX 3060" "575.51" 12288) -NvidiaSmiFound $true).Mode | Should Be "Gpu"
+  }
+  It "forced Gpu with a Pascal card -> Error" {
+    $r = Resolve-InstallMode -Gpus @("NVIDIA GeForce GTX 1060") -Nvidia (New-Nvidia "GTX 1060" "575.51" 6144 "6.1") -NvidiaSmiFound $true -Requested Gpu
+    $r.Mode | Should Be "Error"
+    $r.Reason | Should Match "7\.5"
   }
   It "enough VRAM -> no warnings" {
     $r = Resolve-InstallMode -Gpus @("NVIDIA RTX 3060") -Nvidia (New-Nvidia "RTX 3060" "575.0" 12288) -NvidiaSmiFound $true

@@ -11,7 +11,7 @@ Esta guía describe cómo desplegar **Audio2text** en contenedores Docker con **
 | `db` | `postgres:16-alpine` | Base de datos y cola transaccional (`FOR UPDATE SKIP LOCKED`) | No |
 | `api` | [docker/Dockerfile.api](../docker/Dockerfile.api) | FastAPI + Web SPA compilada (`web/dist`) + `ffprobe`/Alembic | **No** (imagen slim) |
 | `worker-cpu` | [docker/Dockerfile.worker-cpu](../docker/Dockerfile.worker-cpu) | Procesa jobs en CPU (`int8` + diarización + Argos) | Sí (CPU) |
-| `worker-gpu` | [docker/Dockerfile.worker-gpu](../docker/Dockerfile.worker-gpu) | Procesa jobs en GPU NVIDIA (`CUDA 12.8 + cuDNN 9`, `float16`; driver ≥ 570, incluye RTX 50) | Sí (CUDA) |
+| `worker-gpu` | [docker/Dockerfile.worker-gpu](../docker/Dockerfile.worker-gpu) | Procesa jobs en GPU NVIDIA (`CUDA 12.8 + cuDNN 9`, `float16`; driver ≥ 570, compute capability ≥ 7.5: de RTX 20 / GTX 16 a RTX 50) | Sí (CUDA) |
 | `caddy` | `caddy:2-alpine` + [docker/Caddyfile](../docker/Caddyfile) | Reverse proxy HTTPS automático (perfil `--profile https`) | No |
 
 > **Importante sobre SQLite WAL (§5):** SQLite en modo WAL requiere un sistema de archivos local. En despliegues multi-contenedor con Docker se recomienda siempre **PostgreSQL 16** (`db`), que ya viene preconfigurado en [docker/docker-compose.yml](../docker/docker-compose.yml).
@@ -107,7 +107,7 @@ Para instalar Audio2text en otra PC con Windows 10 22H2 o Windows 11 (x64) sin h
 
 **Uso:** copiá [install/Instalar-Audio2text.bat](../install/Instalar-Audio2text.bat) a la PC y ejecutalo con doble clic. Si `install.ps1` no está al lado, el `.bat` lo descarga de `master` en GitHub, junto con sus módulos, en `%LOCALAPPDATA%\Audio2text\installer`. El instalador pide permisos de administrador (UAC) y:
 
-1. Detecta si hay una GPU NVIDIA utilizable (driver ≥ 570) y elige el modo **GPU** o **CPU**, explicando por qué. Si falta el driver, abre la página oficial de NVIDIA u ofrece seguir en CPU.
+1. Detecta si hay una GPU NVIDIA utilizable y elige el modo **GPU** o **CPU**, explicando por qué. La placa tiene que ser de generación Turing o posterior (compute capability ≥ 7.5: RTX 20, GTX 16 y más nuevas), porque la imagen de GPU no trae código para las anteriores (GTX 10 / Pascal, Volta): con una de esas instala para CPU, aunque el driver esté al día. Con una placa compatible hace falta driver ≥ 570; si falta, abre la página oficial de NVIDIA u ofrece seguir en CPU.
 2. Pregunta la carpeta de instalación (sugerida `C:\Audio2text`) y verifica espacio, RAM, virtualización e internet.
 3. Instala WSL2 y Docker Desktop si faltan. Si hace falta reiniciar, sigue solo al volver a iniciar sesión.
 4. Baja el código, construye las imágenes del modo, descarga los modelos, levanta la app en `http://127.0.0.1:8000`, crea la API key y corre una prueba de rendimiento.

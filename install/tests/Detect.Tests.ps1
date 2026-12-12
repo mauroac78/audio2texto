@@ -16,6 +16,20 @@ Describe "ConvertFrom-NvidiaSmiCsv" {
   It "returns null on empty text" {
     ConvertFrom-NvidiaSmiCsv "" | Should BeNullOrEmpty
   }
+  It "reads the compute capability when it was asked for" {
+    $r = ConvertFrom-NvidiaSmiCsv "NVIDIA GeForce RTX 5080 Laptop GPU, 621.47, 16303, 12.0"
+    $r.Name | Should Be "NVIDIA GeForce RTX 5080 Laptop GPU"
+    $r.VramMiB | Should Be 16303
+    $r.ComputeCapability | Should Be ([version]"12.0")
+  }
+  It "leaves the compute capability empty when it was not asked for" {
+    (ConvertFrom-NvidiaSmiCsv "NVIDIA GeForce RTX 3060, 560.94, 12288").ComputeCapability | Should BeNullOrEmpty
+  }
+  It "leaves the compute capability empty when nvidia-smi reports [N/A]" {
+    $r = ConvertFrom-NvidiaSmiCsv "NVIDIA GeForce GTX 1060, 531.79, 6144, [N/A]"
+    $r.Name | Should Be "NVIDIA GeForce GTX 1060"
+    $r.ComputeCapability | Should BeNullOrEmpty
+  }
 }
 
 Describe "ConvertFrom-WslVersionText" {
@@ -92,4 +106,35 @@ Describe "Get-HfTokenAccess" {
   }
   It "no answer (0) -> Unknown" { (Get-HfTokenAccess -StatusCode 0).Result | Should Be 'Unknown' }
   It "500 -> Unknown" { (Get-HfTokenAccess -StatusCode 500).Result | Should Be 'Unknown' }
+}
+
+Describe "Get-SystemFacts with nvidia-smi" {
+  $dir = Join-Path ([IO.Path]::GetTempPath()) ('a2t-smi-' + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Path $dir -Force | Out-Null
+
+  It "asks for the compute capability" {
+    $fake = Join-Path $dir 'nuevo.cmd'
+    Set-Content -Path $fake -Encoding Ascii -Value "@echo NVIDIA GeForce RTX 5080 Laptop GPU, 621.47, 16303, 12.0"
+    $global:A2TFakeSmi = $fake
+    Mock -ModuleName Detect Get-NvidiaSmiPath { $global:A2TFakeSmi }
+    $f = Get-SystemFacts
+    $f.Nvidia.ComputeCapability | Should Be ([version]"12.0")
+  }
+  It "asks again without it when an old driver rejects the field" {
+    $fake = Join-Path $dir 'viejo.cmd'
+    Set-Content -Path $fake -Encoding Ascii -Value @(
+      '@echo off',
+      'echo %* | findstr /c:"compute_cap" >nul && (echo Field "compute_cap" is not a valid field to query.& exit /b 2)',
+      'echo NVIDIA GeForce GTX 1070, 531.79, 8192'
+    )
+    $global:A2TFakeSmi = $fake
+    Mock -ModuleName Detect Get-NvidiaSmiPath { $global:A2TFakeSmi }
+    $f = Get-SystemFacts
+    $f.Nvidia.Name | Should Be "NVIDIA GeForce GTX 1070"
+    $f.Nvidia.DriverVersion | Should Be ([version]"531.79")
+    $f.Nvidia.ComputeCapability | Should BeNullOrEmpty
+  }
+
+  Remove-Variable -Name A2TFakeSmi -Scope Global -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
 }

@@ -5,6 +5,9 @@ Set-StrictMode -Version 2.0
 
 # La imagen worker-gpu usa CUDA 12.8 (necesario para las RTX 50 / Blackwell): driver R570 o más nuevo.
 $script:MinDriver = [version]'570.0'
+# PyTorch para CUDA 12.8 trae código para sm_75 (Turing: RTX 20 / GTX 16) en adelante; las Volta (7.0),
+# Pascal (GTX 10, 6.x) y anteriores no pueden usar la imagen de GPU.
+$script:MinComputeCapability = [version]'7.5'
 $script:LowVramMiB = 6144
 
 # Tamaños aproximados de descarga, para medir el avance de la etapa de modelos.
@@ -40,8 +43,18 @@ function Resolve-InstallMode {
     }
     return @{ Mode = 'Cpu'; Reason = "No se encontró una GPU NVIDIA (encontrada: $found). Se instala para CPU."; Warnings = $warnings }
   }
+  # La generación va antes que el driver: con una placa vieja, actualizar el driver no ayuda.
+  $cap = $null
+  if ($Nvidia -and $Nvidia.ContainsKey('ComputeCapability')) { $cap = $Nvidia.ComputeCapability }
+  if ($cap -and $cap -lt $script:MinComputeCapability) {
+    $old = "La placa $($Nvidia.Name) (compute capability $cap) es anterior a las que puede usar la imagen de GPU, que necesita $($script:MinComputeCapability) o más (desde las RTX 20 y GTX 16)."
+    if ($Requested -eq 'Gpu') {
+      return @{ Mode = 'Error'; Reason = "Se pidió el modo GPU, pero no se puede usar: $old"; Warnings = $warnings }
+    }
+    return @{ Mode = 'Cpu'; Reason = "$old Se instala para CPU."; Warnings = $warnings }
+  }
   if ($null -eq $Nvidia) {
-    $why = if ($NvidiaSmiFound) { 'nvidia-smi no pudo comunicarse con el driver (puede estar dañado)' } else { 'el driver de NVIDIA no está instalado' }
+    $why =if ($NvidiaSmiFound) { 'nvidia-smi no pudo comunicarse con el driver (puede estar dañado)' } else { 'el driver de NVIDIA no está instalado' }
     return @{ Mode = 'DriverNeeded'; Reason = "Hay una placa NVIDIA ($found), pero $why. Se necesita el driver $($script:MinDriver.Major) o más nuevo."; Warnings = $warnings }
   }
   if ($Nvidia.DriverVersion -lt $script:MinDriver) {

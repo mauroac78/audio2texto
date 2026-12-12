@@ -7,13 +7,18 @@ function ConvertFrom-NvidiaSmiCsv {
   [CmdletBinding()]
   param([Parameter(Position = 0)][AllowEmptyString()][AllowNull()][string]$Text)
   if (-not $Text) { return $null }
+  # name, driver_version, memory.total[, compute_cap]. compute_cap puede faltar (no se pidió) o ser [N/A].
   foreach ($line in ($Text -split "`r?`n")) {
-    $m = [regex]::Match($line, '^\s*(.+?)\s*,\s*(\d+(?:\.\d+)+)\s*,\s*(\d+)\s*$')
+    $m = [regex]::Match($line, '^\s*([^,]+?)\s*,\s*(\d+(?:\.\d+)+)\s*,\s*(\d+)\s*(?:,\s*([^,]*?)\s*)?$')
     if ($m.Success) {
+      $cap = $null
+      $capText = $m.Groups[4].Value
+      if ($capText -match '^\d+\.\d+$') { $cap = [version]$capText }
       return @{
-        Name          = $m.Groups[1].Value
-        DriverVersion = [version]$m.Groups[2].Value
-        VramMiB       = [int]$m.Groups[3].Value
+        Name              = $m.Groups[1].Value
+        DriverVersion     = [version]$m.Groups[2].Value
+        VramMiB           = [int]$m.Groups[3].Value
+        ComputeCapability = $cap
       }
     }
   }
@@ -37,8 +42,14 @@ function Get-SystemFacts {
   $nvidia = $null
   if ($smi) {
     try {
-      $smiText = (& $smi --query-gpu=name,driver_version,memory.total --format=csv,noheader,nounits 2>&1 | Out-String)
+      # compute_cap dice la generación de la placa. Los drivers viejos no conocen ese campo y fallan
+      # con toda la consulta: entonces se repite sin él.
+      $smiText = (& $smi --query-gpu=name,driver_version,memory.total,compute_cap --format=csv,noheader,nounits 2>&1 | Out-String)
       $nvidia = ConvertFrom-NvidiaSmiCsv $smiText
+      if (-not $nvidia) {
+        $smiText = (& $smi --query-gpu=name,driver_version,memory.total --format=csv,noheader,nounits 2>&1 | Out-String)
+        $nvidia = ConvertFrom-NvidiaSmiCsv $smiText
+      }
     }
     catch { $smiText = $_.Exception.Message }
   }
