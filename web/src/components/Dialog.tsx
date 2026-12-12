@@ -110,7 +110,7 @@ export const Dialog: React.FC<DialogProps> = ({
         aria-labelledby={labelledBy ?? titleId}
         aria-describedby={description ? descId : undefined}
         tabIndex={-1}
-        className={`max-h-[90vh] overflow-y-auto focus:outline-none ${
+        className={`max-h-[90vh] ${/\boverflow-/.test(panelClassName) ? "" : "overflow-y-auto"} focus:outline-none ${
           surface ? "rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900" : ""
         } ${panelClassName}`}
       >

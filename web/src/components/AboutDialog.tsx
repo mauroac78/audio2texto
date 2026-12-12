@@ -78,7 +78,7 @@ export function AboutDialog({ open, systemStatus, onClose }: AboutDialogProps) {
           </button>
         </div>
 
-        <div role="tablist" aria-label="Secciones" className="mt-4 flex gap-1 overflow-x-auto border-b border-slate-200 px-6 dark:border-slate-800">
+        <div role="tablist" aria-label="Secciones" className="mt-4 flex shrink-0 gap-1 overflow-x-auto overflow-y-hidden border-b border-slate-200 px-6 dark:border-slate-800">
           {TABS.map(([id, label]) => (
             <button
               key={id}
@@ -102,7 +102,7 @@ export function AboutDialog({ open, systemStatus, onClose }: AboutDialogProps) {
         </div>
 
         {/* key remounts the panel so each tab starts scrolled to the top */}
-        <div key={tab} id="about-tabpanel" role="tabpanel" aria-labelledby={`about-tab-${tab}`} tabIndex={0} className="overflow-y-auto px-6 py-5 focus-visible:outline-none">
+        <div key={tab} id="about-tabpanel" role="tabpanel" aria-labelledby={`about-tab-${tab}`} tabIndex={0} className="min-h-0 flex-1 overflow-y-auto px-6 py-5 focus-visible:outline-none">
           {tab === "about" && (
             <>
               <Section title="Qué hace">
