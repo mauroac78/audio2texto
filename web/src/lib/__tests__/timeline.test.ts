@@ -43,7 +43,17 @@ describe("timeline geometry & peak slicing", () => {
     expect(diarTracks).toHaveLength(2);
     expect(diarTracks[0].label).toBe("Ana");
     expect(diarTracks[0].segments).toHaveLength(1);
-    expect(diarTracks[1].label).toBe("SPEAKER_01");
+    expect(diarTracks[1].label).toBe("Voz 2");
+
+    // A voice added by hand with no fragment yet gets no empty track
+    const withEmpty = buildTimelineTracks(
+      [{ id: 0, source_segment_id: 0, start: 0, end: 2, speaker: "SPEAKER_00", text: "Hola", translated_text: null, flags: [] }],
+      [
+        { id: "SPEAKER_00", total_speech_seconds: 2 },
+        { id: "SPEAKER_03", total_speech_seconds: 0 },
+      ]
+    );
+    expect(withEmpty.map((t) => t.id)).toEqual(["SPEAKER_00"]);
 
     const monoTracks = buildTimelineTracks(
       [{ id: 0, source_segment_id: 0, start: 0, end: 4, speaker: null, text: "Texto", translated_text: null, flags: [] }],

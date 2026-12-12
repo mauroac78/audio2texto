@@ -1,12 +1,15 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  ApiClientError,
   Audio2TextClient,
   DedupLookupResponse,
   JobOptionsPayload,
   JobSummary,
   SystemStatus,
 } from "../api/client";
+import { describeError } from "../lib/errors";
+import { formatMegabytes, languageName } from "../lib/format";
+import { btnPrimary, btnSecondarySm, focusRing, hintText, inputBase, labelText } from "../lib/ui";
+import { IconUpload } from "./icons";
 import {
   clearPendingUpload,
   getPendingUpload,
@@ -30,28 +33,62 @@ interface UploadPanelProps {
   client: Audio2TextClient;
   systemStatus: SystemStatus | null;
   onJobCreated: (job: JobSummary) => void;
-  preferredExportFormat: ExportFormat;
-  onPreferredExportFormatChange: (fmt: ExportFormat) => void;
+}
+
+export function setPreferredExportFormat(fmt: ExportFormat): void {
+  localStorage.setItem(EXPORT_PREF_KEY, fmt);
+}
+
+const MAX_BYTES = 5 * 1024 * 1024 * 1024;
+const ACCEPTED_EXTENSIONS = [
+  "mp3", "wav", "m4a", "ogg", "opus", "flac", "aac", "wma", "webm", "mp4", "mkv", "mov", "avi", "m4v",
+];
+
+/** Why a file can't be transcribed, or null when it can. Checked before anything is uploaded. */
+export function validateMediaFile(file: File): string | null {
+  const ext = file.name.includes(".") ? file.name.split(".").pop()!.toLowerCase() : "";
+  const looksLikeMedia =
+    file.type.startsWith("audio/") || file.type.startsWith("video/") || ACCEPTED_EXTENSIONS.includes(ext);
+  if (!looksLikeMedia) {
+    return `${file.name} no parece un audio ni un video. Elegí un archivo MP3, WAV, M4A, MP4, MKV, MOV u otro formato de la lista.`;
+  }
+  if (file.size === 0) return `${file.name} está vacío.`;
+  if (file.size > MAX_BYTES) return `${file.name} pesa ${formatMegabytes(file.size)}; el máximo es 5 GB.`;
+  return null;
+}
+
+/** Plain names for the speech models, fastest to most precise. */
+const MODEL_LABELS: Record<string, string> = {
+  tiny: "Rápida (menos precisa)",
+  base: "Rápida",
+  small: "Equilibrada",
+  medium: "Alta",
+  "large-v2": "Máxima",
+  "large-v3": "Máxima",
+  "large-v3-turbo": "Alta y rápida",
+  turbo: "Alta y rápida",
+};
+
+function modelLabel(m: string): string {
+  return MODEL_LABELS[m] ? `${MODEL_LABELS[m]} · ${m}` : m;
 }
 
 const LANGUAGE_OPTIONS = [
-  { code: "", label: "Automático (detectar idioma)" },
-  { code: "es", label: "Español (es)" },
-  { code: "en", label: "Inglés (en)" },
-  { code: "pt", label: "Portugués (pt)" },
-  { code: "fr", label: "Francés (fr)" },
-  { code: "de", label: "Alemán (de)" },
-  { code: "it", label: "Italiano (it)" },
-  { code: "ja", label: "Japonés (ja)" },
-  { code: "zh", label: "Chino (zh)" },
+  { code: "", label: "Detectar automáticamente" },
+  { code: "es", label: "Español" },
+  { code: "en", label: "Inglés" },
+  { code: "pt", label: "Portugués" },
+  { code: "fr", label: "Francés" },
+  { code: "de", label: "Alemán" },
+  { code: "it", label: "Italiano" },
+  { code: "ja", label: "Japonés" },
+  { code: "zh", label: "Chino" },
 ];
 
 export const UploadPanel: React.FC<UploadPanelProps> = ({
   client,
   systemStatus,
   onJobCreated,
-  preferredExportFormat,
-  onPreferredExportFormatChange,
 }) => {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [pendingUpload, setPendingUpload] = useState<PendingUploadRecord | null>(() =>
@@ -79,7 +116,8 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
   const [stage, setStage] = useState<UploadStage | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [progressPct, setProgressPct] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ message: string; detail: string | null } | null>(null);
+  const cancelRequestedRef = useRef(false);
   const [dedupPrompt, setDedupPrompt] = useState<{
     info: DedupLookupResponse;
     resolve: (choice: "reuse" | "force") => void;
@@ -175,6 +213,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
     setBusy(true);
     setPaused(false);
     setError(null);
+    cancelRequestedRef.current = false;
     setProgressPct(0);
     setStatusMessage(resumeRecord ? "Reanudando subida..." : "Preparando archivo...");
 
@@ -211,16 +250,31 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
       onJobCreated(job);
     } catch (err) {
       setDedupPrompt(null);
-      setPendingUpload(getPendingUpload());
-      if (err instanceof Error && /paused/i.test(err.message)) {
+      if (cancelRequestedRef.current) {
+        // Cancel = stop + discard what already reached the server
+        const pending = getPendingUpload();
+        if (pending) {
+          try {
+            await client.abortUpload(pending.upload_id);
+          } catch {
+            // already gone
+          }
+          clearPendingUpload();
+        }
+        setPendingUpload(null);
+        setPaused(false);
+        setStage(null);
+        setProgressPct(0);
+        setStatusMessage("Subida cancelada. El archivo sigue elegido por si querés volver a intentarlo.");
+      } else if (err instanceof Error && /paused/i.test(err.message)) {
+        setPendingUpload(getPendingUpload());
         setPaused(true);
         setStatusMessage("Subida pausada. Podés reanudarla cuando quieras.");
-      } else if (err instanceof ApiClientError) {
-        setError(`${err.code}: ${err.message}`);
-      } else if (err instanceof Error) {
-        setError(err.message);
       } else {
-        setError("Error inesperado durante la subida.");
+        setPendingUpload(getPendingUpload());
+        setError(
+          describeError(err, "La subida falló. Probá de nuevo; si se cortó a mitad, se reanuda desde donde quedó.")
+        );
       }
     } finally {
       setBusy(false);
@@ -231,6 +285,28 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
 
   const handlePause = () => {
     uploadAbortRef.current?.abort();
+  };
+
+  const handleCancel = () => {
+    cancelRequestedRef.current = true;
+    dedupAbortRef.current?.abort();
+    uploadAbortRef.current?.abort();
+  };
+
+  const pickFile = (f: File | null) => {
+    if (!f) {
+      setSelectedFile(null);
+      return;
+    }
+    const problem = validateMediaFile(f);
+    if (problem) {
+      setSelectedFile(null);
+      setError({ message: problem, detail: null });
+      return;
+    }
+    setSelectedFile(f);
+    setError(null);
+    setStatusMessage(null);
   };
 
   const handleSkipVerification = () => {
@@ -246,9 +322,10 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
       file.size !== pendingUpload.size ||
       file.lastModified !== pendingUpload.lastModified
     ) {
-      setError(
-        `El archivo seleccionado (${file.name}) no coincide con la subida pendiente (${pendingUpload.name}, ${pendingUpload.size} bytes).`
-      );
+      setError({
+        message: `Elegiste ${file.name}, pero la subida pendiente es de ${pendingUpload.name} (${formatMegabytes(pendingUpload.size)}). Elegí ese mismo archivo para reanudar.`,
+        detail: null,
+      });
       return;
     }
     setSelectedFile(file);
@@ -269,53 +346,35 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
     setStatusMessage(null);
   };
 
-  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+  const handleDrop = (e: React.DragEvent<HTMLElement>) => {
     e.preventDefault();
     setDragging(false);
+    if (busy) return;
     const f = e.dataTransfer.files?.[0];
-    if (f) {
-      setSelectedFile(f);
-      setError(null);
-    }
+    if (f) pickFile(f);
   };
 
-  return (
-    <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 p-5 shadow-sm">
-      <div className="mb-4 flex items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Nuevo trabajo</h2>
-        <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-          <label htmlFor="pref-format">Formato preferido:</label>
-          <select
-            id="pref-format"
-            value={preferredExportFormat}
-            onChange={(e) => {
-              const fmt = e.target.value as ExportFormat;
-              localStorage.setItem(EXPORT_PREF_KEY, fmt);
-              onPreferredExportFormatChange(fmt);
-            }}
-            className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-slate-700 dark:text-slate-200"
-          >
-            <option value="txt">.txt</option>
-            <option value="srt">.srt</option>
-            <option value="vtt">.vtt</option>
-            <option value="json">.json</option>
-          </select>
-        </div>
-      </div>
+  const fieldSelect = `${inputBase} mt-1 px-3 py-2`;
 
+  return (
+    <section
+      aria-label="Nueva transcripción"
+      className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900/70 sm:p-5"
+    >
       {pendingUpload && !busy && (
-        <div className="mb-4 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-950/30 p-3.5 text-sm text-amber-900 dark:text-amber-100">
-          <p className="font-medium">Tenés una subida interrumpida pendiente</p>
-          <p className="mt-1 text-xs text-amber-700 dark:text-amber-200/80">
-            Archivo: <strong>{pendingUpload.name}</strong> (
-            {(pendingUpload.size / (1024 * 1024)).toFixed(1)} MB). Seleccioná el mismo archivo para
-            reanudar desde donde quedó.
+        <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-sm text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-100">
+          <p className="font-medium">Tenés una subida a medio terminar</p>
+          <p className="mt-1 text-sm text-amber-900 dark:text-amber-200/90">
+            <strong>{pendingUpload.name}</strong> ({formatMegabytes(pendingUpload.size)}). Elegí el mismo archivo para
+            seguir desde donde quedó.
           </p>
           <div className="mt-2.5 flex flex-wrap gap-2">
             <input
               ref={resumeInputRef}
               type="file"
-              className="hidden"
+              tabIndex={-1}
+              aria-hidden="true"
+              className="sr-only"
               onChange={handleResumeFilePicked}
             />
             {selectedFile &&
@@ -324,7 +383,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
               <button
                 type="button"
                 onClick={() => void runUpload(selectedFile, pendingUpload)}
-                className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+                className={`${btnPrimary} bg-amber-700 hover:bg-amber-800 dark:hover:bg-amber-600`}
               >
                 Reanudar subida
               </button>
@@ -332,15 +391,15 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
               <button
                 type="button"
                 onClick={() => resumeInputRef.current?.click()}
-                className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+                className={`${btnPrimary} bg-amber-700 hover:bg-amber-800 dark:hover:bg-amber-600`}
               >
-                Seleccionar archivo y reanudar
+                Elegir el archivo y reanudar
               </button>
             )}
             <button
               type="button"
               onClick={() => void handleDiscardPending()}
-              className="rounded-lg border border-amber-300 dark:border-amber-400/40 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/40"
+              className={`${btnSecondarySm} border-amber-400 text-amber-950 hover:bg-amber-100 dark:border-amber-400/40 dark:text-amber-100 dark:hover:bg-amber-900/40`}
             >
               Descartar
             </button>
@@ -348,78 +407,89 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
         </div>
       )}
 
-      {/* Drag & drop area */}
-      <div
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragging(true);
+      {/* Drop zone: a label for the file input, so it is reachable and opens with the keyboard */}
+      <input
+        id="upload-file"
+        ref={fileInputRef}
+        type="file"
+        accept="audio/*,video/*,.mp3,.wav,.m4a,.ogg,.opus,.flac,.aac,.wma,.webm,.mp4,.mkv,.mov,.avi,.m4v"
+        className="peer sr-only"
+        disabled={busy}
+        aria-describedby="upload-file-hint"
+        onChange={(e) => {
+          const f = e.target.files?.[0] || null;
+          e.target.value = "";
+          pickFile(f);
         }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={handleDrop}
-        onClick={() => !busy && fileInputRef.current?.click()}
-        className={`cursor-pointer rounded-xl border-2 border-dashed p-6 text-center transition ${
-          dragging
-            ? "border-indigo-400 bg-indigo-50 dark:bg-indigo-950/30"
-            : "border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60 hover:border-indigo-400 dark:hover:border-slate-500"
-        }`}
-      >
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="audio/*,video/*,.mp3,.wav,.m4a,.ogg,.opus,.flac,.aac,.wma,.webm,.mp4,.mkv,.mov,.avi,.m4v"
-          className="hidden"
-          disabled={busy}
-          onChange={(e) => {
-            const f = e.target.files?.[0] || null;
-            e.target.value = "";
-            setSelectedFile(f);
-            setError(null);
-          }}
-        />
-        {selectedFile ? (
-          <div>
-            <p className="font-medium text-indigo-600 dark:text-indigo-300">{selectedFile.name}</p>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB —{" "}
-              {selectedFile.size > 20 * 1024 * 1024
-                ? "Subida por bloques reanudable"
-                : "Subida directa"}
+      />
+      {selectedFile ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-indigo-300 bg-indigo-50/60 p-4 peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-500 dark:border-indigo-500/40 dark:bg-indigo-500/10">
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-medium text-slate-900 dark:text-white" title={selectedFile.name}>
+              {selectedFile.name}
             </p>
-            {!busy && (
+            <p id="upload-file-hint" className={hintText}>
+              {formatMegabytes(selectedFile.size)}
+              {selectedFile.size > 20 * 1024 * 1024 ? " · se sube por partes y se puede pausar" : ""}
+            </p>
+          </div>
+          {!busy && (
+            <div className="flex gap-2">
+              <label htmlFor="upload-file" className={`${btnSecondarySm} cursor-pointer`}>
+                Cambiar
+              </label>
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
+                onClick={() => {
                   setSelectedFile(null);
+                  setStatusMessage(null);
                   if (fileInputRef.current) fileInputRef.current.value = "";
                 }}
-                className="mt-2 rounded border border-slate-300 dark:border-slate-700 px-2.5 py-0.5 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className={btnSecondarySm}
               >
                 Quitar
               </button>
-            )}
-          </div>
-        ) : (
-          <div>
-            <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
-              Arrastrá un audio o video acá, o hacé clic para elegir
-            </p>
-            <p className="mt-1 text-xs text-slate-500">
-              MP3, WAV, M4A, OGG, OPUS, FLAC, MP4, MKV, MOV, WEBM (hasta 5 GB)
-            </p>
-          </div>
-        )}
-      </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <label
+          htmlFor="upload-file"
+          onDragOver={(e) => {
+            e.preventDefault();
+            if (!busy) setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={handleDrop}
+          className={`block cursor-pointer rounded-xl border-2 border-dashed p-8 text-center transition-colors peer-focus-visible:border-indigo-600 peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-500/40 ${
+            dragging
+              ? "border-indigo-600 bg-indigo-50 dark:border-indigo-400 dark:bg-indigo-950/30"
+              : "border-slate-400 bg-slate-50 hover:border-indigo-500 dark:border-slate-600 dark:bg-slate-950/60 dark:hover:border-indigo-400"
+          }`}
+        >
+          <IconUpload className="mx-auto h-6 w-6 text-slate-600 dark:text-slate-300" />
+          <span className="mt-2 block text-sm font-medium text-slate-900 dark:text-slate-100">
+            Arrastrá un audio o video, o{" "}
+            <span className="text-indigo-700 underline underline-offset-2 dark:text-indigo-300">elegí un archivo</span>
+          </span>
+          <span id="upload-file-hint" className={`mt-1 block ${hintText}`}>
+            MP3, WAV, M4A, OGG, OPUS, FLAC, MP4, MKV, MOV o WEBM, hasta 5 GB
+          </span>
+        </label>
+      )}
 
       {/* Options */}
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>
-          <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">Idioma del audio</label>
+          <label htmlFor="upload-language" className={labelText}>
+            Idioma de la grabación
+          </label>
           <select
+            id="upload-language"
             value={language}
             onChange={(e) => setLanguage(e.target.value)}
             disabled={busy}
-            className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+            className={fieldSelect}
           >
             {LANGUAGE_OPTIONS.map((opt) => (
               <option key={opt.code} value={opt.code}>
@@ -430,62 +500,71 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">Modelo Whisper</label>
+          <label htmlFor="upload-model" className={labelText}>
+            Precisión
+          </label>
           <select
+            id="upload-model"
             value={modelSize}
             onChange={(e) => setModelSize(e.target.value)}
             disabled={busy}
-            className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+            aria-describedby="upload-model-hint"
+            className={fieldSelect}
           >
             {allowedModels.map((m) => (
               <option key={m} value={m} disabled={isModelUnavailable(m)}>
-                {m}{" "}
-                {cachedModels.has(m) ? "(descargado)" : isModelUnavailable(m) ? "(no descargado)" : ""}
+                {modelLabel(m)}
+                {isModelUnavailable(m) ? " (no descargada en este servidor)" : ""}
               </option>
             ))}
           </select>
+          <p id="upload-model-hint" className={`mt-1 ${hintText}`}>
+            Más precisión tarda más.
+          </p>
         </div>
 
-        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3">
-          <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-200">
+        <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+          <label className="flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-200">
             <input
               type="checkbox"
               checked={enableDiarization}
               disabled={busy || !diarizationAvailable}
               onChange={(e) => setEnableDiarization(e.target.checked)}
-              className="rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900"
+              aria-describedby="upload-diar-hint"
+              className="h-4 w-4 rounded border-slate-400 text-indigo-600 dark:border-slate-600 dark:bg-slate-900"
             />
-            <span>Identificar hablantes (diarización)</span>
+            <span>Separar quién habla</span>
           </label>
           {!diarizationAvailable ? (
-            <p className="mt-1 text-xs text-slate-500">
-              No disponible en este servidor (requiere pipeline pyannote en caché o HF_TOKEN).
+            <p id="upload-diar-hint" className={`mt-1 ${hintText}`}>
+              No está disponible en este servidor; avisale a quien administra Audio2text.
             </p>
           ) : (
-            enableDiarization && (
-              <div className="mt-2 space-y-2">
+            <>
+            <p id="upload-diar-hint" className={`mt-1 ${hintText}`}>
+              Marca cada fragmento con quién lo dijo.
+            </p>
+            {enableDiarization && (
+              <div className="mt-3 space-y-3">
                 <div>
-                  <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                    Modelo de diarización
+                  <label htmlFor="upload-diar-model" className={labelText}>
+                    Modelo para separar voces
                   </label>
                   <select
+                    id="upload-diar-model"
                     value={effectiveDiarModel}
                     onChange={(e) => setDiarizationModel(e.target.value)}
                     disabled={busy}
-                    className="mt-1 w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs text-slate-900 dark:text-white"
+                    className={fieldSelect}
                   >
                     {diarModelsAvailable.map((dm) => {
                       const baseLabel =
                         dm === "pyannote-community-1"
-                          ? "pyannote-community-1 (más preciso · CC-BY-4.0)"
+                          ? "Más preciso (pyannote community-1)"
                           : dm === "pyannote-3.1"
-                          ? "pyannote-3.1 (clásico · MIT)"
+                          ? "Clásico (pyannote 3.1)"
                           : dm;
-                      const suffix = cachedDiarModels.has(dm)
-                        ? " (descargado)"
-                        : isDiarModelUnavailable(dm)
-                        ? " (no descargado)"
-                        : "";
+                      const suffix = isDiarModelUnavailable(dm) ? " (no descargado)" : "";
                       return (
                         <option key={dm} value={dm} disabled={isDiarModelUnavailable(dm)}>
                           {baseLabel}
@@ -495,41 +574,54 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
                     })}
                   </select>
                 </div>
-                <input
-                  type="number"
-                  min={1}
-                  max={20}
-                  value={numSpeakers}
-                  onChange={(e) => setNumSpeakers(e.target.value)}
-                  placeholder="Nº hablantes (opcional)"
-                  className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-xs text-slate-900 dark:text-white"
-                />
+                <div>
+                  <label htmlFor="upload-num-speakers" className={labelText}>
+                    Cuántas personas hablan{" "}
+                    <span className="font-normal text-slate-600 dark:text-slate-400">(opcional)</span>
+                  </label>
+                  <input
+                    id="upload-num-speakers"
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={20}
+                    value={numSpeakers}
+                    onChange={(e) => setNumSpeakers(e.target.value)}
+                    placeholder="Detectar"
+                    className={`${inputBase} mt-1 px-3 py-2`}
+                  />
+                </div>
               </div>
-            )
+            )}
+            </>
           )}
         </div>
 
-        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3">
-          <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">Traducir salida a</label>
+        <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+          <label htmlFor="upload-translate" className={labelText}>
+            Traducir al
+          </label>
           <select
+            id="upload-translate"
             value={effectiveTranslateTo}
             onChange={(e) => setTranslateTo(e.target.value)}
             disabled={busy || !translationAvailable}
-            className="mt-1 w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-sm text-slate-900 dark:text-slate-100 disabled:opacity-50"
+            aria-describedby="upload-translate-hint"
+            className={fieldSelect}
           >
-            <option value="">Sin traducción</option>
+            <option value="">No traducir</option>
             {availableTargetOptions.map(([tgt, isPivot]) => (
               <option key={tgt} value={tgt}>
-                {tgt}
-                {isPivot ? " (vía en)" : ""}
+                {languageName(tgt)}
+                {isPivot ? " (pasando por inglés)" : ""}
               </option>
             ))}
           </select>
-          {!translationAvailable && (
-            <p className="mt-1 text-xs text-slate-500">
-              Sin pares de traducción instalados en este servidor.
-            </p>
-          )}
+          <p id="upload-translate-hint" className={`mt-1 ${hintText}`}>
+            {translationAvailable
+              ? "El texto original se conserva."
+              : "No hay traducciones instaladas en este servidor."}
+          </p>
         </div>
       </div>
 
@@ -538,46 +630,70 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
         <button
           type="button"
           onClick={() => setShowAdvanced((v) => !v)}
-          className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline"
+          aria-expanded={showAdvanced}
+          aria-controls="upload-advanced"
+          className={`rounded-sm text-sm font-medium text-indigo-700 underline-offset-2 hover:underline dark:text-indigo-300 ${focusRing}`}
         >
-          {showAdvanced ? "Ocultar opciones avanzadas" : "Mostrar opciones avanzadas"}
+          {showAdvanced ? "Ocultar opciones avanzadas" : "Opciones avanzadas"}
         </button>
         {showAdvanced && (
-          <div className="mt-2 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3 sm:grid-cols-3">
+          <div
+            id="upload-advanced"
+            className="mt-2 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/60 sm:grid-cols-3"
+          >
             <div className="sm:col-span-2">
-              <label className="block text-xs text-slate-500 dark:text-slate-400">
-                Prompt inicial (vocabulario o contexto)
+              <label htmlFor="upload-prompt" className={labelText}>
+                Contexto de la grabación
               </label>
               <input
+                id="upload-prompt"
                 type="text"
                 maxLength={500}
                 value={initialPrompt}
                 onChange={(e) => setInitialPrompt(e.target.value)}
-                className="mt-1 w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+                aria-describedby="upload-prompt-hint"
+                placeholder="Ej.: reunión de equipo sobre el presupuesto 2027"
+                className={`${inputBase} mt-1 px-3 py-2`}
               />
+              <p id="upload-prompt-hint" className={`mt-1 ${hintText}`}>
+                Ayuda a reconocer el tema y el estilo.
+              </p>
             </div>
             <div>
-              <label className="block text-xs text-slate-500 dark:text-slate-400">Pista de audio (índice)</label>
+              <label htmlFor="upload-track" className={labelText}>
+                Pista de audio
+              </label>
               <input
+                id="upload-track"
                 type="number"
+                inputMode="numeric"
                 min={0}
                 max={32}
                 value={audioTrack}
                 onChange={(e) => setAudioTrack(Number(e.target.value) || 0)}
-                className="mt-1 w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+                aria-describedby="upload-track-hint"
+                className={`${inputBase} mt-1 px-3 py-2`}
               />
+              <p id="upload-track-hint" className={`mt-1 ${hintText}`}>
+                Para videos con varias; 0 es la primera.
+              </p>
             </div>
             <div className="sm:col-span-3">
-              <label className="block text-xs text-slate-500 dark:text-slate-400">
-                Palabras clave / hotwords (separadas por coma)
+              <label htmlFor="upload-hotwords" className={labelText}>
+                Nombres y términos que deben reconocerse
               </label>
               <input
+                id="upload-hotwords"
                 type="text"
                 value={hotwordsRaw}
                 onChange={(e) => setHotwordsRaw(e.target.value)}
-                placeholder="Audio2text, FastAPI, Whisper"
-                className="mt-1 w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+                aria-describedby="upload-hotwords-hint"
+                placeholder="Ej.: Audio2text, ARCA, Ana Pérez"
+                className={`${inputBase} mt-1 px-3 py-2`}
               />
+              <p id="upload-hotwords-hint" className={`mt-1 ${hintText}`}>
+                Separados por coma.
+              </p>
             </div>
           </div>
         )}
@@ -585,28 +701,30 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
 
       {/* Dedup confirmation prompt */}
       {dedupPrompt && (
-        <div className="mt-4 rounded-xl border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/30 p-3.5 text-sm text-emerald-900 dark:text-emerald-100">
-          <p className="font-medium">
-            Este archivo ya se procesó anteriormente (ahorro estimado:{" "}
-            {Math.round(dedupPrompt.info.saved_seconds_estimate || 0)} s).
-          </p>
-          <p className="mt-1 text-xs text-emerald-700 dark:text-emerald-200/80">
-            Capas reutilizables: {(dedupPrompt.info.reusable_layers || []).join(", ") || "asr"}.
+        <div
+          role="alert"
+          className="mt-4 rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 text-sm text-emerald-950 dark:border-emerald-500/40 dark:bg-emerald-950/30 dark:text-emerald-100"
+        >
+          <p className="font-medium">Este archivo ya se transcribió antes</p>
+          <p className="mt-1 text-sm text-emerald-900 dark:text-emerald-200/90">
+            Podés usar ese resultado y ahorrar unos{" "}
+            {Math.max(1, Math.round((dedupPrompt.info.saved_seconds_estimate || 0) / 60))} min, o procesarlo de nuevo
+            con las opciones elegidas.
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => dedupPrompt.resolve("reuse")}
-              className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+              className={`${btnPrimary} bg-emerald-700 hover:bg-emerald-800 dark:hover:bg-emerald-600`}
             >
-              Usar resultado existente
+              Usar el resultado anterior
             </button>
             <button
               type="button"
               onClick={() => dedupPrompt.resolve("force")}
-              className="rounded-lg border border-emerald-300 dark:border-emerald-400/50 px-3 py-1.5 text-xs text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/40"
+              className={btnSecondarySm}
             >
-              Reprocesar igual
+              Procesar de nuevo
             </button>
           </div>
         </div>
@@ -614,34 +732,53 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
 
       {/* Progress / status */}
       {(busy || paused || statusMessage) && (
-        <div className="mt-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/80 p-3">
-          <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
-            <span>{statusMessage || "Procesando..."}</span>
-            <span>{progressPct}%</span>
+        <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/80">
+          <div className="flex items-center justify-between gap-3 text-sm text-slate-700 dark:text-slate-300">
+            <span role="status">{statusMessage || "Procesando…"}</span>
+            {(busy || paused) && <span className="tabular-nums">{progressPct} %</span>}
           </div>
-          <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+          {(busy || paused) && (
             <div
-              className="h-full bg-indigo-500 transition-all duration-200"
-              style={{ width: `${progressPct}%` }}
-            />
-          </div>
+              role="progressbar"
+              aria-label="Progreso de la subida"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progressPct}
+              className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"
+            >
+              <div
+                className="h-full bg-indigo-600 transition-[width] duration-200 dark:bg-indigo-400"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+          )}
           <div className="mt-2.5 flex flex-wrap gap-2">
             {busy && stage === "hashing_full" && (
               <button
                 type="button"
                 onClick={handleSkipVerification}
-                className="rounded border border-slate-300 dark:border-slate-600 px-2.5 py-1 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                title="Deja de buscar si este archivo ya se transcribió antes y lo sube directamente"
+                className={btnSecondarySm}
               >
-                Omitir verificación
+                Saltear la comprobación de duplicados
               </button>
             )}
             {busy && stage === "uploading" && selectedFile && selectedFile.size > 20 * 1024 * 1024 && (
               <button
                 type="button"
                 onClick={handlePause}
-                className="rounded border border-amber-300 dark:border-amber-500/50 px-2.5 py-1 text-xs text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-950/50"
+                className={btnSecondarySm}
               >
                 Pausar subida
+              </button>
+            )}
+            {busy && (
+              <button
+                type="button"
+                onClick={handleCancel}
+                className={`${btnSecondarySm} border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-500/40 dark:text-rose-300 dark:hover:bg-rose-950/40`}
+              >
+                Cancelar subida
               </button>
             )}
           </div>
@@ -649,8 +786,17 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
       )}
 
       {error && (
-        <div className="mt-4 rounded-lg border border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-950/50 px-3 py-2 text-sm text-rose-800 dark:text-rose-200">
-          {error}
+        <div
+          role="alert"
+          className="mt-4 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-200"
+        >
+          <p>{error.message}</p>
+          {error.detail && (
+            <details className="mt-1 text-xs">
+              <summary className={`cursor-pointer rounded-sm ${focusRing}`}>Detalle técnico</summary>
+              <p className="mt-1 break-all font-mono">{error.detail}</p>
+            </details>
+          )}
         </div>
       )}
 
@@ -659,9 +805,9 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
           type="button"
           disabled={!selectedFile || busy}
           onClick={() => selectedFile && void runUpload(selectedFile, null)}
-          className="rounded-lg bg-slate-900 dark:bg-indigo-600 px-5 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
+          className={`${btnPrimary} px-5`}
         >
-          {busy ? "Subiendo..." : "Transcribir"}
+          {busy ? "Subiendo…" : "Transcribir"}
         </button>
       </div>
     </section>

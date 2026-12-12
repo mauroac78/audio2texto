@@ -11,6 +11,12 @@ export function getInitialTheme(): ThemeMode {
   } catch {
     // Ignore storage read errors
   }
+  // First visit: follow the operating system's preference.
+  try {
+    if (window.matchMedia?.("(prefers-color-scheme: dark)").matches) return "dark";
+  } catch {
+    // matchMedia unavailable
+  }
   return "light";
 }
 

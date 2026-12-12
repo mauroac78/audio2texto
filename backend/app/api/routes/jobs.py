@@ -24,8 +24,17 @@ from app.api.schemas import (
     JobListResponse,
     JobOptions,
     JobSummary,
+    RevisionRequest,
+    SegmentRevertRequest,
+    SegmentSplitRequest,
+    SegmentUpdateRequest,
+    SegmentUpdateResponse,
+    SpeakerCreateRequest,
+    SpeakerMergeRequest,
+    SpeakerMergeUndoRequest,
     SpeakerNamesUpdateRequest,
     SpeakerNamesUpdateResponse,
+    TranscriptChangeResponse,
 )
 from app.core.config import Settings
 from app.core.errors import AppError
@@ -48,6 +57,19 @@ from app.services.jobs import (
     safe_export_filename,
 )
 from app.services.storage import StorageService
+from app.services.transcript_edits import (
+    apply_segment_update,
+    count_edited_segments,
+    create_speaker,
+    delete_speaker,
+    locked_result,
+    merge_speakers,
+    revert_segment_group,
+    split_segment,
+    undo_speaker_merge,
+    segment_response,
+    valid_speaker_ids,
+)
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -178,6 +200,16 @@ def update_job_favorite(
     return job_to_summary(job)
 
 
+def _completed_result_path(job_id: str, job: Any, storage: StorageService) -> Any:
+    if job.status != "completed" or not job.result_relpath:
+        raise AppError(
+            code="JOB_NOT_READY",
+            message=f"Job '{job_id}' is not completed yet (status: {job.status}).",
+            status_code=409,
+        )
+    return storage.from_relpath(job.result_relpath)
+
+
 @router.patch("/{job_id}/speakers", response_model=SpeakerNamesUpdateResponse)
 def update_job_speakers(
     job_id: str,
@@ -188,62 +220,192 @@ def update_job_speakers(
     storage: StorageService = Depends(get_storage),
 ) -> SpeakerNamesUpdateResponse:
     job = get_job_or_404(session, job_id, owner, settings)
-    if job.status != "completed" or not job.result_relpath:
-        raise AppError(
-            code="JOB_NOT_READY",
-            message=f"Job '{job_id}' is not completed yet (status: {job.status}).",
-            status_code=409,
-        )
-    result_path = storage.from_relpath(job.result_relpath)
-    result = read_result_json(result_path)
-    valid_ids = {
-        str(s["id"]) for s in result.speakers if s.get("id")
-    } | {s.speaker for s in result.segments if s.speaker}
-    if not valid_ids:
-        raise AppError(
-            code="VALIDATION_ERROR",
-            message="This job does not contain diarized speakers.",
-            status_code=400,
-        )
-
-    updated_names = dict(result.speaker_names)
-    for spk_id, raw_name in body.speaker_names.items():
-        if spk_id not in valid_ids:
+    result_path = _completed_result_path(job_id, job, storage)
+    with locked_result(result_path, body.base_revision) as result:
+        valid_ids = valid_speaker_ids(result)
+        if not valid_ids:
             raise AppError(
                 code="VALIDATION_ERROR",
-                message=f"Unknown speaker '{spk_id}'.",
-                status_code=422,
+                message="This job does not contain diarized speakers.",
+                status_code=400,
             )
-        cleaned = raw_name.strip()
-        if len(cleaned) > 80:
-            raise AppError(
-                code="VALIDATION_ERROR",
-                message=f"Speaker name for '{spk_id}' exceeds 80 characters.",
-                status_code=422,
-            )
-        if cleaned:
-            updated_names[spk_id] = cleaned
-        else:
-            updated_names.pop(spk_id, None)
 
-    result.speaker_names = updated_names
-    updated_speakers: list[dict[str, Any]] = []
-    for spk in result.speakers:
-        entry = dict(spk)
-        sid = str(entry.get("id") or "")
-        if sid and sid in updated_names:
-            entry["name"] = updated_names[sid]
-        else:
-            entry.pop("name", None)
-        updated_speakers.append(entry)
-    result.speakers = updated_speakers
+        updated_names = dict(result.speaker_names)
+        for spk_id, raw_name in body.speaker_names.items():
+            if spk_id not in valid_ids:
+                raise AppError(
+                    code="VALIDATION_ERROR",
+                    message=f"Unknown speaker '{spk_id}'.",
+                    status_code=422,
+                )
+            cleaned = raw_name.strip()
+            if len(cleaned) > 80:
+                raise AppError(
+                    code="VALIDATION_ERROR",
+                    message=f"Speaker name for '{spk_id}' exceeds 80 characters.",
+                    status_code=422,
+                )
+            if cleaned:
+                updated_names[spk_id] = cleaned
+            else:
+                updated_names.pop(spk_id, None)
 
-    write_result_json(result_path, result)
+        result.speaker_names = updated_names
+        updated_speakers: list[dict[str, Any]] = []
+        for spk in result.speakers:
+            entry = dict(spk)
+            sid = str(entry.get("id") or "")
+            if sid and sid in updated_names:
+                entry["name"] = updated_names[sid]
+            else:
+                entry.pop("name", None)
+            updated_speakers.append(entry)
+        result.speakers = updated_speakers
+
     return SpeakerNamesUpdateResponse(
         job_id=job_id,
         speaker_names=dict(result.speaker_names),
         speakers=updated_speakers,
+        revision=result.revision,
     )
+
+
+def _transcript_change(job_id: str, result: Any, **extra: Any) -> TranscriptChangeResponse:
+    return TranscriptChangeResponse(
+        job_id=job_id, revision=result.revision, result=result.to_dict(include_words=True), **extra
+    )
+
+
+@router.post("/{job_id}/speakers/merge", response_model=TranscriptChangeResponse)
+def merge_job_speakers(
+    job_id: str,
+    body: SpeakerMergeRequest,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    storage: StorageService = Depends(get_storage),
+) -> TranscriptChangeResponse:
+    """Join two voices that the voice separation told apart but are the same person."""
+    job = get_job_or_404(session, job_id, owner, settings)
+    result_path = _completed_result_path(job_id, job, storage)
+    with locked_result(result_path, body.base_revision) as result:
+        moved = merge_speakers(result, body.from_speaker, body.into)
+    return _transcript_change(job_id, result, moved_segments=moved)
+
+
+@router.post("/{job_id}/speakers/merge/undo", response_model=TranscriptChangeResponse)
+def undo_job_speaker_merge(
+    job_id: str,
+    body: SpeakerMergeUndoRequest,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    storage: StorageService = Depends(get_storage),
+) -> TranscriptChangeResponse:
+    job = get_job_or_404(session, job_id, owner, settings)
+    result_path = _completed_result_path(job_id, job, storage)
+    with locked_result(result_path, body.base_revision) as result:
+        moved = undo_speaker_merge(result, body.from_speaker)
+    return _transcript_change(job_id, result, speaker_id=body.from_speaker, moved_segments=moved)
+
+
+@router.post("/{job_id}/speakers", response_model=TranscriptChangeResponse, status_code=201)
+def create_job_speaker(
+    job_id: str,
+    body: SpeakerCreateRequest,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    storage: StorageService = Depends(get_storage),
+) -> TranscriptChangeResponse:
+    """Add a voice by hand, for two people the voice separation heard as one."""
+    job = get_job_or_404(session, job_id, owner, settings)
+    result_path = _completed_result_path(job_id, job, storage)
+    with locked_result(result_path, body.base_revision) as result:
+        new_id = create_speaker(result, body.name)
+    return _transcript_change(job_id, result, speaker_id=new_id)
+
+
+@router.post("/{job_id}/speakers/{speaker_id}/delete", response_model=TranscriptChangeResponse)
+def delete_job_speaker(
+    job_id: str,
+    speaker_id: str,
+    body: RevisionRequest | None = None,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    storage: StorageService = Depends(get_storage),
+) -> TranscriptChangeResponse:
+    """Remove a voice that has no fragments (one added by mistake)."""
+    job = get_job_or_404(session, job_id, owner, settings)
+    result_path = _completed_result_path(job_id, job, storage)
+    with locked_result(result_path, body.base_revision if body else None) as result:
+        delete_speaker(result, speaker_id)
+    return _transcript_change(job_id, result, speaker_id=speaker_id)
+
+
+@router.patch("/{job_id}/segments/{segment_id}", response_model=SegmentUpdateResponse)
+def update_job_segment(
+    job_id: str,
+    segment_id: int,
+    body: SegmentUpdateRequest,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    storage: StorageService = Depends(get_storage),
+) -> SegmentUpdateResponse:
+    """Correct one segment's text, translation or speaker, mark it reviewed, or discard it."""
+    job = get_job_or_404(session, job_id, owner, settings)
+    result_path = _completed_result_path(job_id, job, storage)
+    changes = {k: getattr(body, k) for k in body.model_fields_set if k != "base_revision"}
+    if not changes:
+        raise AppError("VALIDATION_ERROR", "Nothing to change.", status_code=422)
+    with locked_result(result_path, body.base_revision) as result:
+        seg = apply_segment_update(result, segment_id, changes)
+    job.edited_segments = count_edited_segments(result)
+    session.commit()
+    return SegmentUpdateResponse(**segment_response(job_id, result, seg))
+
+
+@router.post("/{job_id}/segments/{segment_id}/revert", response_model=SegmentUpdateResponse)
+def revert_job_segment(
+    job_id: str,
+    segment_id: int,
+    body: SegmentRevertRequest | None = None,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    storage: StorageService = Depends(get_storage),
+) -> SegmentUpdateResponse:
+    """Restore what the pipeline produced for this segment."""
+    job = get_job_or_404(session, job_id, owner, settings)
+    result_path = _completed_result_path(job_id, job, storage)
+    base = body.base_revision if body else None
+    with locked_result(result_path, base) as result:
+        seg, removed = revert_segment_group(result, segment_id)
+    job.edited_segments = count_edited_segments(result)
+    session.commit()
+    return SegmentUpdateResponse(**segment_response(job_id, result, seg), removed_segment_ids=removed)
+
+
+@router.post("/{job_id}/segments/{segment_id}/split", response_model=TranscriptChangeResponse)
+def split_job_segment(
+    job_id: str,
+    segment_id: int,
+    body: SegmentSplitRequest,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    storage: StorageService = Depends(get_storage),
+) -> TranscriptChangeResponse:
+    """Give part of a fragment to another voice: the fragment is cut at the word timings."""
+    job = get_job_or_404(session, job_id, owner, settings)
+    result_path = _completed_result_path(job_id, job, storage)
+    with locked_result(result_path, body.base_revision) as result:
+        parts = split_segment(result, segment_id, body.from_word, body.to_word, body.speaker)
+    job.edited_segments = count_edited_segments(result)
+    session.commit()
+    return _transcript_change(job_id, result, segment_ids=[p.id for p in parts])
 
 
 @router.get("/{job_id}/export")

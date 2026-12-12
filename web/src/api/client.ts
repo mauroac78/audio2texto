@@ -54,12 +54,16 @@ export interface JobSummary {
   completed_at?: string | null;
   duplicate_of_active?: boolean;
   is_favorite: boolean;
+  /** Fragments corrected by hand in the editor. */
+  edited_segments?: number;
   duration_seconds?: number | null;
   has_playback?: boolean;
   word_count?: number | null;
   speaker_count?: number | null;
   rtf?: number | null;
   processing_seconds?: number | null;
+  /** Why it failed (failed jobs). Older servers leave it out. */
+  error?: { code: string; message: string } | null;
 }
 
 export interface JobDetail extends JobSummary {
@@ -114,6 +118,57 @@ export interface SegmentItem {
   translated_text: string | null;
   flags: string[];
   words?: WordTimingItem[];
+  /** What the pipeline produced, kept once the segment is corrected by hand. */
+  original?: {
+    text: string;
+    translated_text: string | null;
+    speaker: string | null;
+    flags?: string[];
+    words?: WordTimingItem[];
+  } | null;
+  edited_at?: string | null;
+  /** Removed as invented: hidden from reading and from every export. */
+  discarded?: boolean;
+  /** Part of a fragment split by hand: the id of the fragment it came from. */
+  split_of?: number | null;
+}
+
+export interface SegmentChanges {
+  text?: string;
+  translated_text?: string;
+  speaker?: string;
+  reviewed?: boolean;
+  discarded?: boolean;
+}
+
+export interface SegmentUpdateResult {
+  job_id: string;
+  revision: number;
+  segment: SegmentItem;
+  full_text: string;
+  translated_full_text: string | null;
+  speakers: SpeakerInfo[];
+  /** Parts of a split fragment that a revert joined back. */
+  removed_segment_ids?: number[];
+}
+
+/** A voice joined into another by hand; kept so it can be separated again. */
+export interface SpeakerMerge {
+  from: string;
+  into: string;
+  name?: string | null;
+  segment_ids: number[];
+  at?: string;
+}
+
+/** Changes that touch many fragments (voices) answer with the whole transcript. */
+export interface TranscriptChangeResult {
+  job_id: string;
+  revision: number;
+  result: JobResult;
+  speaker_id?: string | null;
+  moved_segments?: number | null;
+  segment_ids?: number[] | null;
 }
 
 export interface SpeakerInfo {
@@ -124,6 +179,8 @@ export interface SpeakerInfo {
 
 export interface JobResult {
   schema_version: number;
+  /** Bumped by every manual change; sent back to refuse edits from a stale window. */
+  revision?: number;
   job_id: string;
   detected_language: string;
   language_probability: number;
@@ -134,6 +191,7 @@ export interface JobResult {
   translated_full_text: string | null;
   speakers: SpeakerInfo[];
   speaker_names?: Record<string, string>;
+  speaker_merges?: SpeakerMerge[];
   warnings: Array<{ code: string; message: string }>;
   segments: SegmentItem[];
   options?: Record<string, unknown> | null;
@@ -332,11 +390,76 @@ export class Audio2TextClient {
     job_id: string;
     speaker_names: Record<string, string>;
     speakers: SpeakerInfo[];
+    revision?: number;
   }> {
     return this.request(`/jobs/${jobId}/speakers`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ speaker_names: speakerNames }),
+    });
+  }
+
+  updateSegment(
+    jobId: string,
+    segmentId: number,
+    changes: SegmentChanges,
+    baseRevision?: number
+  ): Promise<SegmentUpdateResult> {
+    return this.request(`/jobs/${jobId}/segments/${segmentId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...changes, base_revision: baseRevision }),
+    });
+  }
+
+  private postJson<T>(path: string, body: unknown): Promise<T> {
+    return this.request(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  mergeSpeakers(jobId: string, from: string, into: string, baseRevision?: number): Promise<TranscriptChangeResult> {
+    return this.postJson(`/jobs/${jobId}/speakers/merge`, { from, into, base_revision: baseRevision });
+  }
+
+  undoSpeakerMerge(jobId: string, from: string, baseRevision?: number): Promise<TranscriptChangeResult> {
+    return this.postJson(`/jobs/${jobId}/speakers/merge/undo`, { from, base_revision: baseRevision });
+  }
+
+  createSpeaker(jobId: string, name: string | null, baseRevision?: number): Promise<TranscriptChangeResult> {
+    return this.postJson(`/jobs/${jobId}/speakers`, { name, base_revision: baseRevision });
+  }
+
+  deleteSpeaker(jobId: string, speakerId: string, baseRevision?: number): Promise<TranscriptChangeResult> {
+    return this.postJson(`/jobs/${jobId}/speakers/${encodeURIComponent(speakerId)}/delete`, {
+      base_revision: baseRevision,
+    });
+  }
+
+  /** "Lo dice…": words fromWord..toWord (inclusive) go to another voice; the fragment is cut there. */
+  splitSegment(
+    jobId: string,
+    segmentId: number,
+    fromWord: number,
+    toWord: number,
+    speaker: string,
+    baseRevision?: number
+  ): Promise<TranscriptChangeResult> {
+    return this.postJson(`/jobs/${jobId}/segments/${segmentId}/split`, {
+      from_word: fromWord,
+      to_word: toWord,
+      speaker,
+      base_revision: baseRevision,
+    });
+  }
+
+  revertSegment(jobId: string, segmentId: number, baseRevision?: number): Promise<SegmentUpdateResult> {
+    return this.request(`/jobs/${jobId}/segments/${segmentId}/revert`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ base_revision: baseRevision }),
     });
   }
 

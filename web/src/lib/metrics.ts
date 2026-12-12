@@ -53,7 +53,13 @@ export function resolveSpeakerDisplayName(
   const mapped = result?.speaker_names?.[speakerId]?.trim();
   if (mapped) return mapped;
   const fromList = result?.speakers?.find((s) => s.id === speakerId)?.name?.trim();
-  return fromList || speakerId;
+  return fromList || voiceLabel(speakerId);
+}
+
+/** "Voz 3" for SPEAKER_02: tied to the id, so joining or adding voices never renumbers the others. */
+export function voiceLabel(speakerId: string): string {
+  const m = speakerId.match(/(\d+)$/);
+  return m ? `Voz ${Number(m[1]) + 1}` : speakerId;
 }
 
 export function computeRunMetrics(

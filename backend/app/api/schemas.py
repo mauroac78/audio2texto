@@ -50,6 +50,11 @@ class JobOptions(BaseModel):
         return self
 
 
+class JobErrorInfo(BaseModel):
+    code: str
+    message: str
+
+
 class JobSummary(BaseModel):
     id: str
     status: str
@@ -71,17 +76,14 @@ class JobSummary(BaseModel):
     completed_at: UtcDatetime | None = None
     duplicate_of_active: bool = False
     is_favorite: bool = False
+    edited_segments: int = 0
     duration_seconds: float | None = None
     has_playback: bool = False
     word_count: int | None = None
     speaker_count: int | None = None
     rtf: float | None = None
     processing_seconds: float | None = None
-
-
-class JobErrorInfo(BaseModel):
-    code: str
-    message: str
+    error: JobErrorInfo | None = None
 
 
 class JobDetail(JobSummary):
@@ -94,7 +96,6 @@ class JobDetail(JobSummary):
     engine: dict[str, Any] | None = None
     metrics: dict[str, Any] | None = None
     warnings: list[dict[str, Any]] = Field(default_factory=list)
-    error: JobErrorInfo | None = None
     input_sha256: str | None = None
     reuse: dict[str, Any] | None = None
     depends_on_job_id: str | None = None
@@ -181,12 +182,84 @@ class FavoriteUpdateRequest(BaseModel):
 
 class SpeakerNamesUpdateRequest(BaseModel):
     speaker_names: dict[str, str] = Field(default_factory=dict)
+    base_revision: int | None = Field(default=None, ge=0)
 
 
 class SpeakerNamesUpdateResponse(BaseModel):
     job_id: str
     speaker_names: dict[str, str]
     speakers: list[dict[str, Any]]
+    revision: int = 0
+
+
+class SegmentUpdateRequest(BaseModel):
+    """Partial correction of one segment; omitted fields stay as they are."""
+
+    text: str | None = Field(default=None, max_length=4000)
+    translated_text: str | None = Field(default=None, max_length=4000)
+    speaker: str | None = Field(default=None, max_length=64)
+    reviewed: bool | None = None
+    discarded: bool | None = None
+    base_revision: int | None = Field(default=None, ge=0)
+
+
+class SpeakerMergeRequest(BaseModel):
+    from_speaker: str = Field(alias="from", min_length=1, max_length=64)
+    into: str = Field(min_length=1, max_length=64)
+    base_revision: int | None = Field(default=None, ge=0)
+
+    model_config = {"populate_by_name": True}
+
+
+class SpeakerMergeUndoRequest(BaseModel):
+    from_speaker: str = Field(alias="from", min_length=1, max_length=64)
+    base_revision: int | None = Field(default=None, ge=0)
+
+    model_config = {"populate_by_name": True}
+
+
+class SpeakerCreateRequest(BaseModel):
+    name: str | None = Field(default=None, max_length=200)
+    base_revision: int | None = Field(default=None, ge=0)
+
+
+class RevisionRequest(BaseModel):
+    base_revision: int | None = Field(default=None, ge=0)
+
+
+class TranscriptChangeResponse(BaseModel):
+    """Changes that touch many fragments answer with the whole transcript."""
+
+    job_id: str
+    revision: int
+    result: dict[str, Any]
+    speaker_id: str | None = None
+    moved_segments: int | None = None
+    segment_ids: list[int] | None = None
+
+
+class SegmentSplitRequest(BaseModel):
+    """Give some words of a fragment to another voice; word indexes are inclusive."""
+
+    from_word: int = Field(ge=0)
+    to_word: int = Field(ge=0)
+    speaker: str = Field(min_length=1, max_length=64)
+    base_revision: int | None = Field(default=None, ge=0)
+
+
+class SegmentRevertRequest(BaseModel):
+    base_revision: int | None = Field(default=None, ge=0)
+
+
+class SegmentUpdateResponse(BaseModel):
+    job_id: str
+    revision: int
+    segment: dict[str, Any]
+    full_text: str
+    translated_full_text: str | None = None
+    speakers: list[dict[str, Any]]
+    # Parts of a split fragment that a revert joined back and that no longer exist
+    removed_segment_ids: list[int] = Field(default_factory=list)
 
 
 class AudioPeaksResponse(BaseModel):

@@ -168,6 +168,12 @@ def _extract_summary_config(job: Job) -> dict[str, Any]:
     }
 
 
+def _job_error_info(job: Job) -> JobErrorInfo | None:
+    if not job.error_code:
+        return None
+    return JobErrorInfo(code=job.error_code, message=job.error_message or "")
+
+
 def job_to_summary(job: Job, duplicate_of_active: bool = False) -> JobSummary:
     return JobSummary(
         id=job.id,
@@ -182,14 +188,14 @@ def job_to_summary(job: Job, duplicate_of_active: bool = False) -> JobSummary:
         completed_at=job.completed_at,
         duplicate_of_active=duplicate_of_active,
         is_favorite=bool(job.is_favorite),
+        edited_segments=int(job.edited_segments or 0),
+        error=_job_error_info(job),
         **_extract_summary_config(job),
     )
 
 
 def job_to_detail(job: Job, queue: JobQueue, session: Session | None = None) -> JobDetail:
-    error_info = None
-    if job.error_code:
-        error_info = JobErrorInfo(code=job.error_code, message=job.error_message or "")
+    error_info = _job_error_info(job)
     qpos = queue.queue_position(job.id) if job.status == "queued" else None
     reuse_info = build_job_reuse_info(session, job.id) if session is not None else None
     cfg = _extract_summary_config(job)
@@ -204,6 +210,7 @@ def job_to_detail(job: Job, queue: JobQueue, session: Session | None = None) -> 
         updated_at=job.updated_at,
         options=dict(job.options or {}),
         is_favorite=bool(job.is_favorite),
+        edited_segments=int(job.edited_segments or 0),
         file_size_bytes=job.file_size_bytes,
         language_probability=job.language_probability,
         queue_position=qpos,
@@ -323,6 +330,7 @@ def create_job_with_dedup(
                     detected_language=plan.source_job.detected_language,
                     language_probability=plan.source_job.language_probability,
                     engine=plan.source_job.engine,
+                    edited_segments=int(plan.source_job.edited_segments or 0),
                     metrics=reuse_metrics,
                     input_relpath=final_input_relpath,
                     result_relpath=result_relpath,
@@ -603,6 +611,7 @@ def create_job_from_existing(
             detected_language=plan.source_job.detected_language,
             language_probability=plan.source_job.language_probability,
             engine=plan.source_job.engine,
+            edited_segments=int(plan.source_job.edited_segments or 0),
             metrics=reuse_metrics,
             input_relpath=None,
             result_relpath=result_relpath,

@@ -1,17 +1,26 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { Audio2TextClient, JobResult } from "../api/client";
+import { describeError } from "../lib/errors";
+import { languageName } from "../lib/format";
 import { resolveSpeakerDisplayName } from "../lib/metrics";
+import { btnPrimary, btnSecondary, focusRing } from "../lib/ui";
 import { IconChevronDown } from "./icons";
-import { ExportFormat } from "./UploadPanel";
+import { ExportFormat, getPreferredExportFormat, setPreferredExportFormat } from "./UploadPanel";
 
 interface ExportMenuProps {
   client: Audio2TextClient;
   jobId: string;
   result: JobResult;
-  preferredExportFormat: ExportFormat;
+  /** Language the editor is showing: the export starts on the same one. */
+  defaultVariant?: "original" | "translated";
 }
 
-const FORMATS: ExportFormat[] = ["txt", "srt", "vtt", "json"];
+const FORMATS: Array<{ fmt: ExportFormat; name: string; use: string }> = [
+  { fmt: "txt", name: "Texto", use: "Para leer o pegar en un documento" },
+  { fmt: "srt", name: "Subtítulos SRT", use: "Para reproductores y editores de video" },
+  { fmt: "vtt", name: "Subtítulos VTT", use: "Para video en la web" },
+  { fmt: "json", name: "Datos JSON", use: "Con tiempos por palabra, para otros programas" },
+];
 
 export function buildCopyText(
   result: JobResult,
@@ -42,30 +51,42 @@ export function buildCopyText(
     .join("\n\n");
 }
 
-export const ExportMenu: React.FC<ExportMenuProps> = ({
-  client,
-  jobId,
-  result,
-  preferredExportFormat,
-}) => {
+const sectionLabel = "mb-1.5 text-sm font-medium text-slate-800 dark:text-slate-200";
+
+/** Export popover (a non-modal dialog: it holds form controls, not menu items). */
+export const ExportMenu: React.FC<ExportMenuProps> = ({ client, jobId, result, defaultVariant = "original" }) => {
   const [open, setOpen] = useState(false);
-  const [variant, setVariant] = useState<"original" | "translated">("original");
+  const [variant, setVariant] = useState<"original" | "translated">(defaultVariant);
   const [includeSpeakers, setIncludeSpeakers] = useState(true);
-  const [copied, setCopied] = useState(false);
-  const [busyFmt, setBusyFmt] = useState<ExportFormat | null>(null);
+  const [format, setFormat] = useState<ExportFormat>(() => getPreferredExportFormat());
+  const [status, setStatus] = useState<string>("");
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const titleId = useId();
 
   const hasTranslation = Boolean(result.translated_full_text || result.translated_to);
   const hasSpeakers = result.speakers.length > 0;
+  const originalName = languageName(result.detected_language) || "Original";
+  const translatedName = languageName(result.translated_to) || "Traducción";
+
+  useEffect(() => {
+    if (open) setVariant(defaultVariant);
+  }, [open, defaultVariant]);
 
   useEffect(() => {
     if (!open) return;
+    panelRef.current?.querySelector<HTMLElement>("input, button")?.focus();
     const onDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
@@ -78,16 +99,12 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({
   const effectiveVariant = hasTranslation ? variant : "original";
   const effectiveSpeakers = hasSpeakers ? includeSpeakers : false;
 
-  const handleDownload = async (fmt: ExportFormat) => {
-    setBusyFmt(fmt);
+  const handleDownload = async () => {
+    setBusy(true);
     setError(null);
+    setStatus("");
     try {
-      const { blob, filename } = await client.exportBlob(
-        jobId,
-        fmt,
-        effectiveVariant,
-        effectiveSpeakers
-      );
+      const { blob, filename } = await client.exportBlob(jobId, format, effectiveVariant, effectiveSpeakers);
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -96,34 +113,34 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
-    } catch {
-      setError("No se pudo exportar el archivo.");
+      setPreferredExportFormat(format);
+      setStatus(`Descargado: ${filename}`);
+    } catch (err) {
+      setError(describeError(err, "No se pudo descargar el archivo. Probá de nuevo.").message);
     } finally {
-      setBusyFmt(null);
+      setBusy(false);
     }
   };
 
   const handleCopy = async () => {
     setError(null);
     try {
-      await navigator.clipboard.writeText(
-        buildCopyText(result, effectiveVariant, effectiveSpeakers)
-      );
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
+      await navigator.clipboard.writeText(buildCopyText(result, effectiveVariant, effectiveSpeakers));
+      setStatus("Texto copiado al portapapeles.");
     } catch {
-      setError("El navegador no permitió copiar al portapapeles.");
+      setError("El navegador no permitió copiar. Usá la descarga en Texto.");
     }
   };
 
   return (
     <div ref={rootRef} className="relative">
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
-        aria-haspopup="menu"
+        aria-haspopup="dialog"
         aria-expanded={open}
-        className="flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-200"
+        className={`${btnPrimary} py-1.5`}
       >
         Exportar
         <IconChevronDown className="h-3.5 w-3.5" />
@@ -131,75 +148,113 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({
 
       {open && (
         <div
-          role="menu"
-          className="absolute right-0 top-full z-40 mt-2 w-72 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+          ref={panelRef}
+          role="dialog"
+          aria-labelledby={titleId}
+          className="absolute right-0 top-full z-40 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-4 shadow-xl dark:border-slate-700 dark:bg-slate-900"
         >
+          <h2 id={titleId} className="sr-only">
+            Exportar transcripción
+          </h2>
+
           {hasTranslation && (
-            <div className="mb-3">
-              <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Idioma a exportar
-              </p>
+            <fieldset className="mb-4">
+              <legend className={sectionLabel}>Idioma</legend>
               <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
                 {(["original", "translated"] as const).map((v) => (
-                  <button
+                  <label
                     key={v}
-                    type="button"
-                    onClick={() => setVariant(v)}
-                    className={`rounded-md px-2 py-1 text-xs font-medium transition ${
+                    className={`flex min-h-8 cursor-pointer items-center justify-center rounded-md px-2 py-1 text-sm font-medium transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-indigo-500 ${
                       variant === v
                         ? "bg-white text-slate-900 shadow-sm dark:bg-slate-950 dark:text-white"
-                        : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                        : "text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
                     }`}
                   >
-                    {v === "original" ? "Original" : `Traducido (${result.translated_to || "?"})`}
-                  </button>
+                    <input
+                      type="radio"
+                      name={`${titleId}-variant`}
+                      value={v}
+                      checked={variant === v}
+                      onChange={() => setVariant(v)}
+                      className="sr-only"
+                    />
+                    {v === "original" ? originalName : translatedName}
+                  </label>
                 ))}
               </div>
-            </div>
+            </fieldset>
           )}
 
+          <fieldset className="mb-4">
+            <legend className={sectionLabel}>Formato</legend>
+            <div className="space-y-1">
+              {FORMATS.map(({ fmt, name, use }) => (
+                <label
+                  key={fmt}
+                  className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-indigo-500 ${
+                    format === fmt
+                      ? "border-indigo-500 bg-indigo-50 dark:border-indigo-400 dark:bg-indigo-500/10"
+                      : "border-slate-200 hover:border-slate-300 dark:border-slate-700 dark:hover:border-slate-600"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name={`${titleId}-format`}
+                    value={fmt}
+                    checked={format === fmt}
+                    onChange={() => setFormat(fmt)}
+                    className="mt-1 h-4 w-4 border-slate-400 text-indigo-600 focus:outline-none dark:border-slate-600"
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-medium text-slate-900 dark:text-white">
+                      {name} <span className="font-mono text-xs font-normal text-slate-600 dark:text-slate-400">.{fmt}</span>
+                    </span>
+                    <span className="block text-xs text-slate-600 dark:text-slate-400">{use}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
           {hasSpeakers && (
-            <label className="mb-3 flex items-center gap-2 text-sm text-slate-700 dark:text-slate-200">
+            <label className="mb-4 flex items-center gap-2 text-sm text-slate-800 dark:text-slate-200">
               <input
                 type="checkbox"
                 checked={includeSpeakers}
                 onChange={(e) => setIncludeSpeakers(e.target.checked)}
-                className="rounded border-slate-300 dark:border-slate-600"
+                className="h-4 w-4 rounded border-slate-400 text-indigo-600 dark:border-slate-600"
               />
-              Incluir nombres de hablantes
+              Incluir quién habla
             </label>
           )}
 
-          <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            Descargar
-          </p>
-          <div className="grid grid-cols-4 gap-1.5">
-            {FORMATS.map((fmt) => (
-              <button
-                key={fmt}
-                type="button"
-                disabled={busyFmt !== null}
-                onClick={() => void handleDownload(fmt)}
-                className={`rounded-md px-2 py-1.5 text-xs font-semibold uppercase transition disabled:opacity-50 ${
-                  fmt === preferredExportFormat
-                    ? "bg-indigo-600 text-white hover:bg-indigo-500"
-                    : "border border-slate-200 text-slate-700 hover:border-indigo-400 dark:border-slate-700 dark:text-slate-200"
-                }`}
-              >
-                {busyFmt === fmt ? "…" : `.${fmt}`}
-              </button>
-            ))}
+          <div className="flex gap-2">
+            <button type="button" disabled={busy} onClick={() => void handleDownload()} className={`${btnPrimary} flex-1`}>
+              {busy ? "Preparando…" : "Descargar"}
+            </button>
+            <button type="button" onClick={() => void handleCopy()} className={btnSecondary}>
+              Copiar texto
+            </button>
           </div>
 
+          <p role="status" className="mt-2 min-h-5 text-xs text-slate-700 dark:text-slate-300">
+            {status}
+          </p>
+          {error && (
+            <p role="alert" className="text-sm text-rose-800 dark:text-rose-300">
+              {error}
+            </p>
+          )}
           <button
             type="button"
-            onClick={() => void handleCopy()}
-            className="mt-3 w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+            onClick={() => {
+              setOpen(false);
+              triggerRef.current?.focus();
+            }}
+            className={`sr-only focus:not-sr-only focus:mt-2 focus:block focus:rounded-sm focus:text-sm focus:text-indigo-700 ${focusRing}`}
           >
-            {copied ? "¡Copiado!" : "Copiar texto al portapapeles"}
+            Cerrar
           </button>
-
-          {error && <p className="mt-2 text-xs text-rose-600 dark:text-rose-300">{error}</p>}
         </div>
       )}
     </div>

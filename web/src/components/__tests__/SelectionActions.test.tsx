@@ -1,0 +1,132 @@
+// @vitest-environment jsdom
+import React, { useRef } from "react";
+import { act } from "react";
+import { createRoot, Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SegmentItem } from "../../api/client";
+import { SelectionActions } from "../SelectionActions";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  window.getSelection()?.removeAllRanges();
+});
+
+const seg: SegmentItem = {
+  id: 4,
+  source_segment_id: 4,
+  start: 0,
+  end: 3,
+  speaker: "SPEAKER_00",
+  text: " sí claro y vos",
+  translated_text: "yes sure and you",
+  flags: [],
+  words: ["sí", "claro", "y", "vos"].map((w, i) => ({ start: i, end: i + 0.8, word: ` ${w}`, probability: 1 })),
+};
+
+function Harness(props: { onCorrect: () => Promise<void>; onAssign: () => Promise<void>; onCreateSpeaker: () => Promise<string> }) {
+  const scope = useRef<HTMLDivElement>(null);
+  return (
+    <div ref={scope}>
+      <p>
+        <span data-sel-seg="4" data-sel-layer="original">
+          {seg.words!.map((w, i) => (
+            <React.Fragment key={i}>
+              {i > 0 ? " " : ""}
+              <span>{w.word.trim()}</span>
+            </React.Fragment>
+          ))}
+        </span>
+      </p>
+      <SelectionActions
+        scopeRef={scope}
+        enabled
+        segById={(id) => (id === 4 ? seg : null)}
+        speakers={[
+          { id: "SPEAKER_00", label: "Ana", dotClass: "" },
+          { id: "SPEAKER_01", label: "Beto", dotClass: "" },
+        ]}
+        originalLangName="Español"
+        {...props}
+      />
+    </div>
+  );
+}
+
+async function selectWords(fromIdx: number, toIdx: number) {
+  const words = host.querySelectorAll('[data-sel-seg="4"] > span');
+  const r = document.createRange();
+  r.setStart(words[fromIdx].firstChild!, 0);
+  r.setEnd(words[toIdx].firstChild!, words[toIdx].textContent!.length);
+  const sel = window.getSelection()!;
+  sel.removeAllRanges();
+  sel.addRange(r);
+  await act(async () => {
+    document.dispatchEvent(new Event("selectionchange"));
+    await new Promise((res) => setTimeout(res, 30));
+  });
+}
+
+const button = (text: string) =>
+  Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.trim() === text) as HTMLButtonElement | undefined;
+
+function render() {
+  const props = {
+    onCorrect: vi.fn().mockResolvedValue(undefined),
+    onAssign: vi.fn().mockResolvedValue(undefined),
+    onCreateSpeaker: vi.fn().mockResolvedValue("SPEAKER_02"),
+  };
+  act(() => root.render(<Harness {...props} />));
+  return props;
+}
+
+describe("SelectionActions", () => {
+  it("offers both actions for words inside one fragment and corrects only them", async () => {
+    const props = render();
+    await selectWords(1, 2);
+    expect(host.querySelector('[role="toolbar"]')?.textContent).toContain("2 palabras");
+    await act(async () => button("Corregir")!.click());
+    const input = host.querySelector<HTMLInputElement>('[role="dialog"] input')!;
+    expect(input.value).toBe("claro y");
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    act(() => {
+      setter.call(input, "claro que sí y");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button("Guardar")!.click());
+    expect(props.onCorrect).toHaveBeenCalledWith(
+      expect.objectContaining({ segId: 4, layer: "original", range: { from: 1, to: 2 } }),
+      "claro que sí y"
+    );
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("gives the selected words to another voice, or to a new one", async () => {
+    const props = render();
+    await selectWords(3, 3);
+    await act(async () => button("Lo dice…")!.click());
+    expect(host.textContent).toContain("«vos» lo dice");
+    // The voice that already says it is shown but cannot be picked
+    expect(button("Anaya lo dice")?.disabled).toBe(true);
+    await act(async () => button("Beto")!.click());
+    expect(props.onAssign).toHaveBeenCalledWith(expect.objectContaining({ range: { from: 3, to: 3 } }), "SPEAKER_01");
+
+    await selectWords(0, 1);
+    await act(async () => button("Lo dice…")!.click());
+    await act(async () => button("Nueva voz…")!.click());
+    await act(async () => button("Crear")!.click());
+    expect(props.onCreateSpeaker).toHaveBeenCalled();
+    expect(props.onAssign).toHaveBeenLastCalledWith(expect.objectContaining({ range: { from: 0, to: 1 } }), "SPEAKER_02");
+  });
+});
