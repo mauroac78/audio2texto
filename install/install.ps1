@@ -60,6 +60,14 @@ param(
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
+# Lanzado desde PowerShell 7, Windows PowerShell hereda su PSModulePath y carga módulos de PowerShell 7
+# (por ejemplo Microsoft.PowerShell.Archive) que no funcionan acá. Se dejan solo las rutas propias.
+if ($PSVersionTable.PSVersion.Major -lt 6 -and $env:PSModulePath) {
+  $env:PSModulePath = (@($env:PSModulePath -split ';' | Where-Object {
+        $_ -and $_ -notmatch '\\PowerShell\\7|\\Documents\\PowerShell\\Modules|\\Program Files\\PowerShell\\'
+      }) -join ';')
+}
+
 foreach ($moduleName in 'Progress', 'Mode', 'Detect', 'State', 'Runner', 'Bench', 'Update') {
   Import-Module (Join-Path $PSScriptRoot "lib\$moduleName.psm1") -Force -DisableNameChecking
 }
@@ -786,10 +794,9 @@ function Invoke-StageCode {
   # Se descomprime en la misma unidad que la carpeta final, para poder moverla sin copiar.
   $staging = Join-Path $script:Dir '.app-nueva'
   if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
-  $oldPref = $ProgressPreference
-  $ProgressPreference = 'SilentlyContinue'
-  try { Expand-Archive -LiteralPath $zip -DestinationPath $staging -Force }
-  finally { $ProgressPreference = $oldPref }
+  # .NET directo y no Expand-Archive: no depende de qué módulo Archive cargue la sesión.
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [IO.Compression.ZipFile]::ExtractToDirectory($zip, $staging)
   Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
   $top = @(Get-ChildItem -LiteralPath $staging -Directory)
   if ($top.Count -ne 1 -or -not (Test-Path -LiteralPath (Join-Path $top[0].FullName 'docker\docker-compose.yml'))) {
