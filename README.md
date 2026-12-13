@@ -4,13 +4,13 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 
 > **Versión 0.3.1** ([registro de cambios](CHANGELOG.md)): actualizador con respaldo y vuelta atrás automática. La 0.2.0 trajo la corrección a mano en el editor, las acciones sobre el texto seleccionado y el cambio de la cantidad de voces.
 >
-> **Estado actual:** **Etapa 1 + Etapa 2 completas (Docker, PostgreSQL, Rate Limiting, Google Colab e instalador de Windows)** — Web + API REST `/api/v1` + Worker local o en contenedores (`SQLite` / `PostgreSQL`) con ASR (`faster-whisper`), diarización (`pyannote-community-1` por defecto, `pyannote-3.1` opcional), traducción (`Argos OPUS-MT` / `CTranslate2`), suite de benchmarks local, notebook GPU en Colab e instalador de un solo archivo para Windows (Docker, GPU NVIDIA o CPU), probado en una RTX 5080.
+> **Estado actual:** **Etapa 1 + Etapa 2 completas (Docker, PostgreSQL, Rate Limiting, Google Colab e instalador de Windows)** — Web + API REST `/api/v1` + Worker local o en contenedores (`SQLite` / `PostgreSQL`) con ASR (`faster-whisper`), diarización (`pyannote-community-1` por defecto, `pyannote-3.1` opcional), traducción (`Argos OPUS-MT` / `CTranslate2`), suite de benchmarks local, notebook GPU en Colab e instalador de un solo archivo para Windows (Docker, GPU NVIDIA o CPU) con actualizador y vuelta atrás, probado en una RTX 5080.
 
 ---
 
 ## Tabla de contenidos
 
-1. [Qué está implementado hoy (versión 0.3.0)](#qué-está-implementado-hoy-versión-030)
+1. [Qué está implementado hoy (versión 0.3.1)](#qué-está-implementado-hoy-versión-031)
 2. [Arquitectura y estructura del proyecto](#arquitectura-y-estructura-del-proyecto)
 3. [Cómo reproducirlo en otra computadora](#cómo-reproducirlo-en-otra-computadora)
    - [Requisitos previos](#requisitos-previos)
@@ -29,7 +29,7 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 
 ---
 
-## Qué está implementado hoy (versión 0.3.0)
+## Qué está implementado hoy (versión 0.3.1)
 
 ### Hito 1A — Núcleo backend y pipeline ASR
 - API REST versionada bajo `/api/v1` (`FastAPI`) con autenticación `X-API-Key` (claves `a2t_...` almacenadas como hash SHA-256), `GET /api/v1/health`, `GET /api/v1/system/status` y manejo uniforme de errores (`VALIDATION_ERROR`, `MODEL_NOT_ALLOWED`, `INSUFFICIENT_STORAGE`, etc.).
@@ -77,6 +77,9 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 ### Versión 0.3.0 — Actualizador
 - **Actualizar Audio2text** (menú Inicio, o [install/Actualizar-Audio2text.bat](install/Actualizar-Audio2text.bat)): pasa la instalación a la última versión publicada en GitHub Releases mostrando qué cambia, después de respaldar la base y guardar la versión actual. Si algo falla, vuelve sola a la versión anterior; también se puede volver a mano con «Volver a la versión anterior». No actualiza mientras una transcripción se está procesando. Detalle en [docs/deployment.md](docs/deployment.md#7-actualizar-una-instalación-y-volver-a-la-versión-anterior).
 - La versión de la app vive en un solo lugar por lado (`backend/pyproject.toml` y `web/package.json`), y `GET /api/v1/health` la informa.
+
+### Versión 0.3.1 — Arreglo del instalador y el actualizador
+- Abiertos desde una terminal de PowerShell 7, el instalador y el actualizador fallaban al descomprimir el código, porque Windows PowerShell cargaba módulos de PowerShell 7. Ahora los `.bat` le pasan su propia lista de módulos y el código se descomprime con .NET. Desde el menú Inicio o con doble clic no pasaba; y como la falla era después del respaldo, el actualizador volvía solo a la versión anterior.
 
 ---
 
@@ -335,6 +338,7 @@ docker compose -f docker/docker-compose.yml --profile gpu --profile https up -d 
 ```
 
 - **Instalador de Windows en un solo archivo:** en una PC nueva alcanza con copiar [install/Instalar-Audio2text.bat](install/Instalar-Audio2text.bat) y ejecutarlo con doble clic. Detecta si hay GPU NVIDIA (o instala para CPU), instala WSL2 y Docker Desktop, construye y levanta la app, descarga los modelos, muestra el avance con tiempo restante y corre una prueba de rendimiento. Detalle en [docs/deployment.md](docs/deployment.md#6-instalador-de-windows-una-pc-nueva-gpu-o-cpu).
+- **Actualizador:** «Actualizar Audio2text» en el menú Inicio (o [install/Actualizar-Audio2text.bat](install/Actualizar-Audio2text.bat)) pasa una instalación a la última versión publicada en GitHub Releases, con respaldo previo y vuelta atrás automática si algo falla; desde el mismo acceso se vuelve a la versión anterior. Detalle en [docs/deployment.md](docs/deployment.md#7-actualizar-una-instalación-y-volver-a-la-versión-anterior).
 - Detalle completo de variables, migración Alembic inicial, VPN privada recomendada (Tailscale / WireGuard), Caddy HTTPS y *rate limiting*: [docs/deployment.md](docs/deployment.md) y [docker/docker-compose.yml](docker/docker-compose.yml).
 - Benchmark GPU remoto en Google Colab: abrí [notebooks/benchmark_colab.ipynb](notebooks/benchmark_colab.ipynb) para medir `medium`, `large-v3` y `large-v3-turbo` en CUDA (`float16` / `int8_float16`, `sequential` / `batched`) y comparar traducción (`argos`, `madlad`, `m2m100`, `translategemma`) por `chrF`.
 
@@ -424,6 +428,7 @@ Todo modelo descargable se declara en [backend/app/models/registry.yaml](backend
   - `docker-compose.yml` con volúmenes `models` (`:ro` offline) y `app_data` (o la carpeta `DATA_HOST_DIR`, si está definida).
   - Acceso remoto seguro: guía VPN privada (Tailscale/WireGuard, recomendado en [docs/deployment.md](docs/deployment.md)) y `Caddyfile` con HTTPS automático.
 - [x] **Instalador de Windows (`install/`)**: un solo `.bat` instala WSL2, Docker Desktop, la app y los modelos en GPU NVIDIA o CPU, con avance, logs, reanudación tras reinicio y prueba de rendimiento. Probado de punta a punta en GPU (RTX 5080); el modo CPU solo pasó por la simulación y los tests.
+- [x] **Actualizador (`install/Actualizar-Audio2text.bat`, `-Update` / `-Rollback`)**: actualiza a una versión publicada en GitHub Releases con respaldo de la base, guarda la versión anterior y vuelve sola si algo falla. Probado en la instalación GPU real: actualización de 0.2.0 a 0.3.0, vuelta atrás manual y vuelta atrás automática.
 - [x] **Google Colab (`notebooks/benchmark_colab.ipynb`)**: batería de benchmarks GPU (T4 / L4 / A100) con `medium`, `large-v3`, `large-v3-turbo` (`float16` / `int8_float16`, `sequential` / `batched`), diarización (DER) y comparación de traductores GPU (`argos`, `madlad`, `m2m100`, `translategemma` por `chrF`) para fijar la configuración de producción.
 
 ### Etapa 3 — App móvil (Android e iOS) *(siguiente paso)*
