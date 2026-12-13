@@ -121,3 +121,38 @@ Describe "Before updating" {
     Get-RollbackWarning -NewJobs 1 -EditedJobs 2 | Should Match '1 transcripción nueva y 2 transcripciones corregidas'
   }
 }
+
+Describe "Update stages and going back" {
+  It "has six stages whose weights add up to 100" {
+    foreach ($mode in 'Gpu', 'Cpu') {
+      $plan = Get-UpdatePlan -Mode $mode
+      $plan.Count | Should Be 6
+      ($plan | Measure-Object -Property Weight -Sum).Sum | Should Be 100
+    }
+  }
+  $backups = @(
+    [pscustomobject]@{ Name = '2026-12-20_0905_0.2.0'; Version = '0.2.0'; UpdatedTo = '0.3.0' },
+    [pscustomobject]@{ Name = '2026-12-28_1800_0.3.0'; Version = '0.3.0'; UpdatedTo = $null },
+    [pscustomobject]@{ Name = '2026-11-01_0800_0.1.0'; Version = '0.1.0'; UpdatedTo = '0.2.0' }
+  )
+  It "goes back to the newest finished update, if the saved code matches it" {
+    (Select-RollbackBackup -Backups $backups -PreviousCodeVersion ([version]'0.2.0')).Name | Should Be '2026-12-20_0905_0.2.0'
+  }
+  It "refuses when the saved code is from another version, or missing" {
+    Select-RollbackBackup -Backups $backups -PreviousCodeVersion ([version]'0.1.0') | Should BeNullOrEmpty
+    Select-RollbackBackup -Backups $backups -PreviousCodeVersion $null | Should BeNullOrEmpty
+    Select-RollbackBackup -Backups @() -PreviousCodeVersion ([version]'0.2.0') | Should BeNullOrEmpty
+  }
+  It "counts transcriptions created or corrected after the backup" {
+    $since = [datetime]::Parse('2026-12-20T12:00:00Z', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
+    $jobs = @(
+      [pscustomobject]@{ created_at = '2026-12-21T10:00:00Z'; updated_at = '2026-12-21T10:00:00Z'; edited_segments = 0 },
+      [pscustomobject]@{ created_at = '2026-12-01T10:00:00Z'; updated_at = '2026-12-22T10:00:00Z'; edited_segments = 3 },
+      [pscustomobject]@{ created_at = '2026-12-01T10:00:00Z'; updated_at = '2026-12-22T10:00:00Z'; edited_segments = 0 },
+      [pscustomobject]@{ created_at = '2026-12-01T10:00:00Z'; updated_at = '2026-12-02T10:00:00Z'; edited_segments = 5 }
+    )
+    $r = Get-JobsChangedSince -Jobs $jobs -Since $since
+    $r.New | Should Be 1
+    $r.Edited | Should Be 1
+  }
+}

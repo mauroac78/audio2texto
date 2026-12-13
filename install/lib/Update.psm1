@@ -127,6 +127,49 @@ function Get-NotesBetween {
   return @($lines)
 }
 
+function Get-UpdatePlan {
+  # Etapas de la actualización, con el mismo formato que Get-StagePlan para reutilizar el avance.
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][ValidateSet('Gpu', 'Cpu')][string]$Mode)
+  $names = @('Verificaciones', 'Respaldo', 'Código', 'Modelos', 'Construcción de imágenes', 'Levantar y verificar')
+  $weights = @{ Gpu = @(5, 5, 10, 5, 65, 10); Cpu = @(5, 5, 10, 5, 60, 15) }
+  $seconds = @{ Gpu = @(60, 60, 90, 30, 600, 120); Cpu = @(60, 60, 90, 30, 400, 120) }
+  $plan = @()
+  for ($i = 0; $i -lt $names.Count; $i++) {
+    $plan += [pscustomobject]@{ Number = $i + 1; Name = $names[$i]; Weight = $weights[$Mode][$i]; ReferenceSeconds = $seconds[$Mode][$i] }
+  }
+  return , $plan
+}
+
+function Select-RollbackBackup {
+  # El respaldo al que se vuelve: el más nuevo de una actualización terminada cuya versión es la del
+  # código guardado en app-anterior. Si no coinciden, no hay vuelta atrás segura.
+  [CmdletBinding()]
+  param([AllowNull()][object[]]$Backups, [AllowNull()][object]$PreviousCodeVersion)
+  if ($null -eq $PreviousCodeVersion) { return $null }
+  $done = @($Backups | Where-Object { $null -ne $_ -and $_.UpdatedTo } | Sort-Object -Property Name -Descending)
+  if ($done.Count -eq 0) { return $null }
+  $newest = $done[0]
+  if ((ConvertTo-AppVersion ([string]$newest.Version)) -ne [version]$PreviousCodeVersion) { return $null }
+  return $newest
+}
+
+function Get-JobsChangedSince {
+  # Para avisar qué se pierde al volver: transcripciones creadas, o corregidas a mano, después del respaldo.
+  [CmdletBinding()]
+  param([AllowNull()][object[]]$Jobs, [Parameter(Mandatory)][datetime]$Since)
+  $new = 0; $edited = 0
+  foreach ($j in @($Jobs)) {
+    if ($null -eq $j) { continue }
+    $created = [datetime]::Parse([string]$j.created_at, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
+    $updated = [datetime]::Parse([string]$j.updated_at, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
+    if ($created.ToUniversalTime() -gt $Since.ToUniversalTime()) { $new++; continue }
+    $hasEdits = ($j.PSObject.Properties.Name -contains 'edited_segments') -and ([int]$j.edited_segments -gt 0)
+    if ($hasEdits -and $updated.ToUniversalTime() -gt $Since.ToUniversalTime()) { $edited++ }
+  }
+  return @{ New = $new; Edited = $edited }
+}
+
 function Get-ReleaseZipUrl {
   [CmdletBinding()]
   param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][string]$Tag)
@@ -201,4 +244,4 @@ function Get-RollbackWarning {
 Export-ModuleMember -Function ConvertTo-AppVersion, Format-AppVersion, Get-PyprojectVersion, Get-ApiReportedVersion,
 Get-PublishedReleases, Select-TargetRelease, Get-UpdateDecision, ConvertTo-ConsoleNotes, Get-NotesBetween,
 Get-ReleaseZipUrl, Get-BackupName, Get-BackupsToPrune, Test-RegistryChanged, Get-RunningJobs, Get-UpdateBlockers,
-Get-RollbackWarning
+Get-RollbackWarning, Get-UpdatePlan, Select-RollbackBackup, Get-JobsChangedSince
