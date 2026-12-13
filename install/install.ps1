@@ -1198,7 +1198,7 @@ function Get-AllJobs {
     $offset += $items.Count
     if ($items.Count -eq 0 -or $offset -ge [int]$page.total) { break }
   }
-  return , $all
+  return $all
 }
 
 function Get-RunningJobCount {
@@ -1341,11 +1341,11 @@ function Restore-PreviousVersion {
     Write-Ok 'Imágenes de la versión anterior'
   }
   if ($Code) {
-    $failed = Join-Path $script:Dir 'app-fallida'
+    $failed = Join-Path $script:Dir 'app-descartada'
     if (Test-Path -LiteralPath $failed) { Remove-Item -LiteralPath $failed -Recurse -Force }
     if (Test-Path -LiteralPath (Join-Path $script:Dir 'app')) { Move-Item -LiteralPath (Join-Path $script:Dir 'app') -Destination $failed }
     Move-Item -LiteralPath (Get-PreviousAppDir) -Destination (Join-Path $script:Dir 'app')
-    Write-Ok "Código de la versión anterior (el que falló quedó en $failed)"
+    Write-Ok "Código de la versión anterior (el que se dejó quedó en $failed)"
   }
   if ($Database) {
     Restore-Database -SqlFile (Join-Path $BackupDir 'db.sql') -StageName $stageName
@@ -1394,10 +1394,10 @@ function Invoke-Update {
   if ($script:RefExplicit) {
     # Solo para pruebas: una rama en lugar de una versión publicada.
     $zipUrl = "https://codeload.github.com/$($script:Repo)/zip/refs/heads/$Ref"
-    $targetLabel = "rama $Ref (la versión se lee del código)"
+    $targetLabel = "rama $Ref"
   }
   elseif ($internet) {
-    $published = Get-PublishedReleaseList
+    $published = @(Get-PublishedReleaseList)
     $release = Select-TargetRelease -Published $published -Wanted $Version
     if (-not $release) {
       $what = if ($Version) { "la versión $Version" } else { 'ninguna versión' }
@@ -1420,7 +1420,7 @@ function Invoke-Update {
         throw (New-ExitError -Code 3 -Message ('La versión instalada ({0}) es más nueva que la {1}. Para volver a una versión anterior usá «Volver a la versión anterior» (-Rollback).' -f (Format-AppVersion $installed), (Format-AppVersion $target)))
       }
     }
-    $notes = Get-NotesBetween -Published $published -From $installed -To $target
+    $notes = @(Get-NotesBetween -Published $published -From $installed -To $target)
     if ($notes.Count -gt 0) {
       Write-Host ''
       Write-Host 'Qué cambia:' -ForegroundColor Cyan
@@ -1433,14 +1433,14 @@ function Invoke-Update {
   if ($null -ne $running) { $runningCount = [int]$running }
   $free = [long]-1
   try { $free = [long](Get-PSDrive -Name ($env:SystemDrive.TrimEnd(':'))).Free } catch { }
-  $blockers = Get-UpdateBlockers -RunningJobs $runningCount -FreeBytes $free -NeededBytes $script:UpdateMinFreeBytes -Internet $internet -DockerReady $dockerReady
+  $blockers = @(Get-UpdateBlockers -RunningJobs $runningCount -FreeBytes $free -NeededBytes $script:UpdateMinFreeBytes -Internet $internet -DockerReady $dockerReady)
   if ($blockers.Count -gt 0) {
     Write-Host ''
     foreach ($b in $blockers) { Write-Bad $b }
     throw (New-ExitError -Code 3 -Message 'No se actualizó nada.')
   }
   $jobsBefore = $null
-  if ($installedInfo.Running) { try { $jobsBefore = (Get-AllJobs).Count } catch { } }
+  if ($installedInfo.Running) { try { $jobsBefore = @(Get-AllJobs).Count } catch { } }
 
   if ($DryRun) {
     Write-Host ''
@@ -1524,7 +1524,7 @@ function Invoke-Update {
 
     if ($null -ne $jobsBefore) {
       Update-StageProgress -Fraction 0.8 -Status 'Verificando las transcripciones…'
-      $jobs = Get-AllJobs
+      $jobs = @(Get-AllJobs)
       if ($jobs.Count -lt $jobsBefore) {
         throw (New-StageError -Stage $stageName -Message ('Antes había {0} transcripciones y ahora la app muestra {1}.' -f $jobsBefore, $jobs.Count))
       }
@@ -1628,7 +1628,7 @@ function Invoke-Rollback {
   Save-InstallState -Path $script:StatePath -State $script:State
   Write-Host ''
   Write-Host ('==================== Audio2text volvió a la versión {0} ====================' -f (Format-AppVersion $previousCode)) -ForegroundColor Green
-  Write-Host ('El código de {0} quedó en {1}, por si hace falta revisarlo.' -f $currentText, (Join-Path $script:Dir 'app-fallida'))
+  Write-Host ('El código de {0} quedó en {1}, por si hace falta revisarlo.' -f $currentText, (Join-Path $script:Dir 'app-descartada'))
   Start-Process $script:AppUrl
 }
 

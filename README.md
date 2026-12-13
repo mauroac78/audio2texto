@@ -2,7 +2,7 @@
 
 Plataforma privada y **100 % operativa offline** (una vez descargados los modelos) para transcribir audio y video local (desde minutos hasta grabaciones de varias horas), detectar automáticamente el idioma, identificar hablantes (diarización), traducir por bloques con contexto y exportar en `.txt`, `.srt`, `.vtt` y `.json`.
 
-> **Versión 0.2.0** ([registro de cambios](CHANGELOG.md)): corrección a mano en el editor, acciones sobre el texto seleccionado y cambio de la cantidad de voces.
+> **Versión 0.3.0** ([registro de cambios](CHANGELOG.md)): actualizador con respaldo y vuelta atrás automática. La 0.2.0 trajo la corrección a mano en el editor, las acciones sobre el texto seleccionado y el cambio de la cantidad de voces.
 >
 > **Estado actual:** **Etapa 1 + Etapa 2 completas (Docker, PostgreSQL, Rate Limiting, Google Colab e instalador de Windows)** — Web + API REST `/api/v1` + Worker local o en contenedores (`SQLite` / `PostgreSQL`) con ASR (`faster-whisper`), diarización (`pyannote-community-1` por defecto, `pyannote-3.1` opcional), traducción (`Argos OPUS-MT` / `CTranslate2`), suite de benchmarks local, notebook GPU en Colab e instalador de un solo archivo para Windows (Docker, GPU NVIDIA o CPU), probado en una RTX 5080.
 
@@ -10,7 +10,7 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 
 ## Tabla de contenidos
 
-1. [Qué está implementado hoy (versión 0.2.0)](#qué-está-implementado-hoy-versión-020)
+1. [Qué está implementado hoy (versión 0.3.0)](#qué-está-implementado-hoy-versión-030)
 2. [Arquitectura y estructura del proyecto](#arquitectura-y-estructura-del-proyecto)
 3. [Cómo reproducirlo en otra computadora](#cómo-reproducirlo-en-otra-computadora)
    - [Requisitos previos](#requisitos-previos)
@@ -29,7 +29,7 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 
 ---
 
-## Qué está implementado hoy (versión 0.2.0)
+## Qué está implementado hoy (versión 0.3.0)
 
 ### Hito 1A — Núcleo backend y pipeline ASR
 - API REST versionada bajo `/api/v1` (`FastAPI`) con autenticación `X-API-Key` (claves `a2t_...` almacenadas como hash SHA-256), `GET /api/v1/health`, `GET /api/v1/system/status` y manejo uniforme de errores (`VALIDATION_ERROR`, `MODEL_NOT_ALLOWED`, `INSUFFICIENT_STORAGE`, etc.).
@@ -72,7 +72,11 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 - **API de edición** (cada cambio lleva `base_revision`; una revisión vieja responde `409 RESULT_CONFLICT`):
   - `PATCH /api/v1/jobs/{id}/segments/{segment_id}`, `POST .../segments/{segment_id}/revert` y `POST .../segments/{segment_id}/split`.
   - `POST /api/v1/jobs/{id}/speakers` (crear), `POST .../speakers/merge`, `POST .../speakers/merge/undo` y `POST .../speakers/{speaker_id}/delete`.
-- **Para actualizar una instalación existente**: respaldá la base antes de reconstruir; la API aplica sola la migración nueva (`alembic upgrade head`) al arrancar.
+- **Para actualizar una instalación existente**: desde la 0.3.0, con el actualizador (ver abajo).
+
+### Versión 0.3.0 — Actualizador
+- **Actualizar Audio2text** (menú Inicio, o [install/Actualizar-Audio2text.bat](install/Actualizar-Audio2text.bat)): pasa la instalación a la última versión publicada en GitHub Releases mostrando qué cambia, después de respaldar la base y guardar la versión actual. Si algo falla, vuelve sola a la versión anterior; también se puede volver a mano con «Volver a la versión anterior». No actualiza mientras una transcripción se está procesando. Detalle en [docs/deployment.md](docs/deployment.md#7-actualizar-una-instalación-y-volver-a-la-versión-anterior).
+- La versión de la app vive en un solo lugar por lado (`backend/pyproject.toml` y `web/package.json`), y `GET /api/v1/health` la informa.
 
 ---
 
@@ -105,7 +109,7 @@ Audio2text/
 │   │   └── benchmark.py          # Batería de rendimiento y calidad
 │   └── tests/                    # unit / contract / integration / slow
 ├── docker/                       # Dockerfile.api, worker-cpu, worker-gpu, docker-compose.yml, Caddyfile, .env.docker.example
-├── install/                      # Instalador de Windows: Instalar-Audio2text.bat, install.ps1, lib/ (módulos) y tests/ (Pester)
+├── install/                      # Instalador y actualizador de Windows: Instalar-/Actualizar-Audio2text.bat, install.ps1, lib/ y tests/ (Pester)
 ├── notebooks/
 │   └── benchmark_colab.ipynb     # Benchmark GPU en Google Colab (Whisper large-v3/turbo, diarización y chrF)
 ├── web/                          # Frontend React 18 + TypeScript + Vite + Tailwind (compila en web/dist)
@@ -436,6 +440,7 @@ Todo modelo descargable se declara en [backend/app/models/registry.yaml](backend
 - [Registro de cambios](CHANGELOG.md)
 - [Especificación de diseño v3](docs/superpowers/specs/2026-12-03-audio2text-design-v2.md)
 - [Guía de despliegue Docker / GPU / HTTPS](docs/deployment.md)
+- [Actualizador: diseño](docs/superpowers/specs/2026-12-13-actualizador-design.md)
 - [Instalador de Windows: diseño](docs/superpowers/specs/2026-12-11-instalador-windows-docker-design.md) y [plan de implementación](docs/superpowers/plans/2026-12-11-instalador-windows-docker.md)
 - Planes del editor: [edición de fragmentos](.impeccable/shape/2026-12-12-edicion-de-fragmentos.md) y [voces y selección](.impeccable/shape/2026-12-12-voces-y-seleccion.md)
 - [Notebook de benchmark GPU en Google Colab](notebooks/benchmark_colab.ipynb)

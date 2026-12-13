@@ -151,3 +151,43 @@ docker compose -p audio2text -f app\docker\docker-compose.yml --env-file app\doc
 ```
 
 > El instalador descarga el código de `master` (o de la rama indicada): los cambios de Docker que necesita tienen que estar en esa rama.
+
+## 7. Actualizar una instalación y volver a la versión anterior
+
+Para pasar una instalación hecha con el instalador a una versión publicada en [GitHub Releases](https://github.com/mauroac78/audio2texto/releases). Diseño completo: [spec del actualizador](superpowers/specs/2026-12-13-actualizador-design.md).
+
+**Uso:** menú Inicio → **Actualizar Audio2text** (o `app\install\Actualizar-Audio2text.bat` en la carpeta de instalación) y elegí:
+
+1. **Actualizar a la última versión.** Muestra la versión instalada, la última publicada y qué cambia entre las dos, y pide confirmación. Después:
+   - Respalda la base de datos y `app\docker\.env` en `respaldos\<fecha>_<versión>\` (se guardan los últimos 3).
+   - Guarda el código actual en `app-anterior\` y las imágenes con la etiqueta `:anterior`.
+   - Baja la versión por su etiqueta (`vX.Y.Z`), baja modelos solo si cambió la lista de modelos y construye las imágenes. La app vieja sigue funcionando mientras tanto; el corte es de menos de un minuto, al final.
+   - Verifica que la app informe la versión nueva, que la base esté en la última migración y que sigan todas las transcripciones.
+   - **Si algo falla después del respaldo, vuelve sola a la versión anterior** (imágenes, código y base) y lo informa.
+2. **Volver a la versión anterior.** Vuelve a la versión que había antes de la última actualización, con la base de ese momento. Antes de confirmar avisa cuántas transcripciones se crearon o corrigieron desde entonces, porque esos cambios dejan de aparecer (los archivos de `data\` no se borran). Se puede usar una vez por actualización.
+
+No actualiza si hay una transcripción procesándose: avisa y termina sin tocar nada (las que están en cola no impiden actualizar). No hace falta ser administrador.
+
+**Opciones** (se pasan al `.bat` o a `install\install.ps1`):
+
+```powershell
+# Ver qué haría, sin cambiar nada
+.\Actualizar-Audio2text.bat -Update -DryRun
+
+# Una versión publicada en particular, sin preguntas
+.\Actualizar-Audio2text.bat -Update -Version 0.3.0 -Yes
+
+# Volver a la versión anterior
+.\Actualizar-Audio2text.bat -Rollback
+
+# Solo para pruebas: instalar una rama en lugar de una versión publicada
+.\Actualizar-Audio2text.bat -Update -Ref mi-rama
+```
+
+> Una instalación 0.2.0 o anterior no tiene el actualizador en su carpeta: bajá [Actualizar-Audio2text.bat](../install/Actualizar-Audio2text.bat) y ejecutalo; descarga el resto de `master`. Desde la 0.3.0, el acceso del menú Inicio queda creado y se mantiene en cada actualización.
+
+**Publicar una versión** (para que el actualizador la ofrezca):
+
+1. Subir el número en `backend/pyproject.toml` y `web/package.json` (la API y la web lo leen de ahí) y agregar la entrada en `CHANGELOG.md`.
+2. Unir a `master`, crear la etiqueta `vX.Y.Z` sobre el commit unido y publicar el release en GitHub con las notas del `CHANGELOG`. Los borradores y las versiones preliminares no se ofrecen.
+

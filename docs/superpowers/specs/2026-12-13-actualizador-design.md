@@ -138,7 +138,7 @@ Queda fuera:
 
 1. Bajar los contenedores de la app (`api` y el worker). La base sigue corriendo.
 2. Volver las imágenes: `:anterior` pasa a `:latest`.
-3. Volver el código: `app\` pasa a `app-fallida\` (se guarda para el diagnóstico) y `app-anterior\` pasa a `app\`.
+3. Volver el código: `app\` pasa a `app-descartada\` (se guarda para el diagnóstico) y `app-anterior\` pasa a `app\`.
 4. Restaurar la base desde el último `db.sql`:
    - Primero se borra y se vuelve a crear el esquema `public`.
    - Después se carga el respaldo.

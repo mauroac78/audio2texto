@@ -3,6 +3,31 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
+## [0.3.0] - 2026-12-13
+
+### Nuevo
+
+- **Actualizador.** «Actualizar Audio2text» en el menú Inicio (o `install/Actualizar-Audio2text.bat`) pasa la instalación a la última versión publicada en GitHub.
+  - Antes de confirmar muestra la versión instalada, la nueva y qué cambia entre las dos.
+  - Respalda la base de datos y la configuración, y guarda el código y las imágenes de la versión actual.
+  - La app sigue funcionando mientras se construye la versión nueva; el corte es de menos de un minuto.
+  - Al terminar verifica la versión, la base de datos y que estén todas las transcripciones. **Si algo falla, vuelve sola a la versión anterior.**
+  - No actualiza mientras una transcripción se está procesando.
+- **Volver a la versión anterior**, desde el mismo acceso, con la base de datos de antes de actualizar. Antes avisa qué cambios posteriores se pierden.
+
+### Cambios
+
+- La versión de la app se define en un solo lugar por lado (`backend/pyproject.toml` y `web/package.json`), y `GET /api/v1/health` la informa.
+- Volver a ejecutar el instalador sobre una instalación terminada ahora ofrece el actualizador, en lugar de bajar otra vez una rama.
+
+### Arreglos
+
+- La opción «Actualizar» del instalador fallaba si la rama con la que se instaló ya no existía en GitHub.
+
+### Para quien actualiza
+
+- Una instalación 0.2.0 no tiene el actualizador: bajá `install/Actualizar-Audio2text.bat` de GitHub y ejecutalo una vez. Desde ahí queda el acceso en el menú Inicio.
+
 ## [0.2.0] - 2026-12-12
 
 ### Nuevo
@@ -43,5 +68,6 @@ Los números siguen [versionado semántico](https://semver.org/lang/es/): el del
 
 Primera versión: transcripción local con Whisper, separación de voces con pyannote, traducción, editor con línea de tiempo, exportaciones e instalador para Windows con GPU.
 
+[0.3.0]: https://github.com/mauroac78/audio2texto/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/mauroac78/audio2texto/compare/2f8c89b...v0.2.0
 [0.1.0]: https://github.com/mauroac78/audio2texto/tree/2f8c89b
