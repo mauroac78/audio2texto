@@ -7,7 +7,7 @@ Los números siguen [versionado semántico](https://semver.org/lang/es/): el del
 
 ### Nuevo
 
-- **Traductor de mejor calidad: Hy-MT3 1.8B** (Tencent, licencia Apache-2.0). Medido en una RTX 5080 con 200 oraciones de noticias por dirección: COMET 86,4 de inglés a español y 87,2 de español a inglés, contra 81,3 y 84,2 de Argos. Usa unos 4 GB de memoria de la placa de video y traduce una hora de audio en 3 a 4 minutos.
+- **Traductor de mejor calidad: Hy-MT3 1.8B** (Tencent, licencia Apache-2.0). Medido en una RTX 5080 con 200 oraciones de noticias por dirección: COMET 86,4 de inglés a español y 87,2 de español a inglés, contra 81,3 y 84,2 de Argos. Usa unos 4 GB de memoria de la placa de video y traduce una hora de audio en 2 a 5 minutos (más medio minuto para cargar el modelo).
 - **Elegir el traductor en cada transcripción.** Al subir un archivo y elegir a qué idioma traducir, aparece «Traductor» con los que están descargados: «Mejor calidad · Hy-MT3» o «Rápida · Argos».
 - El editor muestra con qué traductor se tradujo, por ejemplo «Español → Inglés (Hy-MT3)».
 

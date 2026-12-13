@@ -738,8 +738,11 @@ class HyMT3TranslationEngine:
                 enc = tok(prompts, return_tensors="pt", padding=True, add_special_tokens=False).to(self.device)
                 longest = max(len(tok(texts[i]).input_ids) for i in idxs)
                 with torch.no_grad():
+                    # Only these two: transformers 4.x tokenizers also return token_type_ids,
+                    # which this model's generate() rejects
                     gen = model.generate(
-                        **enc,
+                        input_ids=enc["input_ids"],
+                        attention_mask=enc["attention_mask"],
                         max_new_tokens=min(1024, 2 * longest + 64),
                         do_sample=False,
                         repetition_penalty=1.05,
