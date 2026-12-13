@@ -131,9 +131,11 @@ function Get-UpdatePlan {
   # Etapas de la actualización, con el mismo formato que Get-StagePlan para reutilizar el avance.
   [CmdletBinding()]
   param([Parameter(Mandatory)][ValidateSet('Gpu', 'Cpu')][string]$Mode)
-  $names = @('Verificaciones', 'Respaldo', 'Código', 'Modelos', 'Construcción de imágenes', 'Levantar y verificar')
-  $weights = @{ Gpu = @(5, 5, 10, 5, 65, 10); Cpu = @(5, 5, 10, 5, 60, 15) }
-  $seconds = @{ Gpu = @(60, 60, 90, 30, 600, 120); Cpu = @(60, 60, 90, 30, 400, 120) }
+  # Los modelos se bajan después de construir: la descarga corre en la imagen nueva, que conoce los
+  # modelos agregados en esa versión.
+  $names = @('Verificaciones', 'Respaldo', 'Código', 'Construcción de imágenes', 'Modelos', 'Levantar y verificar')
+  $weights = @{ Gpu = @(5, 5, 10, 65, 5, 10); Cpu = @(5, 5, 10, 60, 5, 15) }
+  $seconds = @{ Gpu = @(60, 60, 90, 600, 30, 120); Cpu = @(60, 60, 90, 400, 30, 120) }
   $plan = @()
   for ($i = 0; $i -lt $names.Count; $i++) {
     $plan += [pscustomobject]@{ Number = $i + 1; Name = $names[$i]; Weight = $weights[$Mode][$i]; ReferenceSeconds = $seconds[$Mode][$i] }

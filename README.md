@@ -2,15 +2,15 @@
 
 Plataforma privada y **100 % operativa offline** (una vez descargados los modelos) para transcribir audio y video local (desde minutos hasta grabaciones de varias horas), detectar automáticamente el idioma, identificar hablantes (diarización), traducir por bloques con contexto y exportar en `.txt`, `.srt`, `.vtt` y `.json`.
 
-> **Versión 0.3.1** ([registro de cambios](CHANGELOG.md)): actualizador con respaldo y vuelta atrás automática. La 0.2.0 trajo la corrección a mano en el editor, las acciones sobre el texto seleccionado y el cambio de la cantidad de voces.
+> **Versión 0.4.0** ([registro de cambios](CHANGELOG.md)): traductor de mejor calidad (Hy-MT3) y elección del traductor en cada transcripción. La 0.3 trajo el actualizador con respaldo y vuelta atrás automática. La 0.2.0 trajo la corrección a mano en el editor, las acciones sobre el texto seleccionado y el cambio de la cantidad de voces.
 >
-> **Estado actual:** **Etapa 1 + Etapa 2 completas (Docker, PostgreSQL, Rate Limiting, Google Colab e instalador de Windows)** — Web + API REST `/api/v1` + Worker local o en contenedores (`SQLite` / `PostgreSQL`) con ASR (`faster-whisper`), diarización (`pyannote-community-1` por defecto, `pyannote-3.1` opcional), traducción (`Argos OPUS-MT` / `CTranslate2`), suite de benchmarks local, notebook GPU en Colab e instalador de un solo archivo para Windows (Docker, GPU NVIDIA o CPU) con actualizador y vuelta atrás, probado en una RTX 5080.
+> **Estado actual:** **Etapa 1 + Etapa 2 completas (Docker, PostgreSQL, Rate Limiting, Google Colab e instalador de Windows)** — Web + API REST `/api/v1` + Worker local o en contenedores (`SQLite` / `PostgreSQL`) con ASR (`faster-whisper`), diarización (`pyannote-community-1` por defecto, `pyannote-3.1` opcional), traducción elegible por transcripción (`Hy-MT3` en GPU, `Argos OPUS-MT` / `CTranslate2`), suite de benchmarks local, notebook GPU en Colab e instalador de un solo archivo para Windows (Docker, GPU NVIDIA o CPU) con actualizador y vuelta atrás, probado en una RTX 5080.
 
 ---
 
 ## Tabla de contenidos
 
-1. [Qué está implementado hoy (versión 0.3.1)](#qué-está-implementado-hoy-versión-031)
+1. [Qué está implementado hoy (versión 0.4.0)](#qué-está-implementado-hoy-versión-040)
 2. [Arquitectura y estructura del proyecto](#arquitectura-y-estructura-del-proyecto)
 3. [Cómo reproducirlo en otra computadora](#cómo-reproducirlo-en-otra-computadora)
    - [Requisitos previos](#requisitos-previos)
@@ -29,7 +29,7 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 
 ---
 
-## Qué está implementado hoy (versión 0.3.1)
+## Qué está implementado hoy (versión 0.4.0)
 
 ### Hito 1A — Núcleo backend y pipeline ASR
 - API REST versionada bajo `/api/v1` (`FastAPI`) con autenticación `X-API-Key` (claves `a2t_...` almacenadas como hash SHA-256), `GET /api/v1/health`, `GET /api/v1/system/status` y manejo uniforme de errores (`VALIDATION_ERROR`, `MODEL_NOT_ALLOWED`, `INSUFFICIENT_STORAGE`, etc.).
@@ -52,6 +52,7 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 - **Traducción offline por bloques con contexto**:
   - Agrupa segmentos respetando puntuación, pausas (`>= 0,7 s`), `TRANSLATION_MAX_TOKENS` y **sin cruzar cambios de hablante**, y reparte la traducción por límites de oración o de forma proporcional por caracteres.
   - Motor por defecto en CPU: `ArgosTranslationEngine` ejecutado directamente sobre paquetes `CTranslate2` (`sentencepiece.model` y SubwordNMT `bpe.model`, incluyendo pivote por inglés y decodificación de entidades/contracciones).
+  - **Hy-MT3 1.8B** (`hymt3`, Tencent, Apache-2.0): traductor de mejor calidad para GPU, elegible por transcripción (ver versión 0.4.0).
   - Adaptadores implementados para GPU/respaldo: `madlad` (`MADLAD-400`), `m2m100`, `translategemma` (condicional) y `nllb` (no comercial, bloqueado por defecto salvo `ALLOW_NONCOMMERCIAL_MODELS=true`).
   - Validación temprana `400 TRANSLATION_PAIR_UNSUPPORTED` cuando idioma origen y destino vienen fijados.
 - **Suite de benchmarks (`backend/scripts/benchmark.py`)**: mide carga fría y caliente separada de la inferencia, RTF, RAM pico, VRAM pico (NVML en GPU), WER, CER, DER (desde RTTM) y chrF, exportando Markdown + CSV en `docs/benchmarks/`.
@@ -81,6 +82,12 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 ### Versión 0.3.1 — Arreglo del instalador y el actualizador
 - Abiertos desde una terminal de PowerShell 7, el instalador y el actualizador fallaban al descomprimir el código, porque Windows PowerShell cargaba módulos de PowerShell 7. Ahora los `.bat` le pasan su propia lista de módulos y el código se descomprime con .NET. Desde el menú Inicio o con doble clic no pasaba; y como la falla era después del respaldo, el actualizador volvía solo a la versión anterior.
 
+### Versión 0.4.0 — Traductor de mejor calidad y elegible
+- **Hy-MT3 1.8B** (Tencent, Apache-2.0) como traductor de mejor calidad. En una prueba con 200 oraciones de noticias por dirección (COMET, RTX 5080) sacó 86,4 en→es y 87,2 es→en, contra 81,3 y 84,2 de Argos; usa ~4 GB de VRAM y traduce una hora de audio en 2 a 5 minutos (más medio minuto para cargar el modelo).
+- **Elegir el traductor en cada transcripción**: al subir, con un idioma de destino elegido, aparece «Traductor» con los descargados en el servidor («Mejor calidad · Hy-MT3» o «Rápida · Argos»). La API lo recibe en `options.translator`, lo valida (`400 TRANSLATOR_UNAVAILABLE`) y lo guarda; `GET /api/v1/system/status` lista los traductores instalados con sus pares en `capabilities.translators`.
+- El editor muestra con qué traductor se tradujo. Traducir de nuevo con otro traductor reutiliza la transcripción y solo traduce.
+- El instalador baja Hy-MT3 y lo deja por defecto en el modo GPU (en CPU sigue Argos). El actualizador lo baja al actualizar.
+
 ---
 
 ## Arquitectura y estructura del proyecto
@@ -108,7 +115,7 @@ Audio2text/
 │   │   ├── cli.py                # CLI de administración
 │   │   └── main.py               # Entrada FastAPI + static SPA + embedded worker opcional
 │   ├── scripts/
-│   │   ├── download_models.py    # Descarga offline controlada por registry.yaml (Whisper, pyannote, Argos)
+│   │   ├── download_models.py    # Descarga offline controlada por registry.yaml (Whisper, pyannote, Argos, Hy-MT3)
 │   │   └── benchmark.py          # Batería de rendimiento y calidad
 │   └── tests/                    # unit / contract / integration / slow
 ├── docker/                       # Dockerfile.api, worker-cpu, worker-gpu, docker-compose.yml, Caddyfile, .env.docker.example
@@ -225,7 +232,7 @@ Ajustá según la PC destino:
 | `HF_HUB_OFFLINE` | `1` | `1` | `1` impide conexiones de red en ejecución |
 | `HF_TOKEN` | `hf_...` | `hf_...` | Solo para descargar los modelos de `pyannote` (no se usa en ejecución) |
 | `DEFAULT_DIARIZATION_MODEL` | `pyannote-community-1` | `pyannote-community-1` | O `pyannote-3.1` |
-| `TRANSLATOR_BACKEND` | `argos` | `argos` (o `madlad` cuando se configure) | Motor de traducción |
+| `TRANSLATOR_BACKEND` | `argos` | `hymt3` (o `argos`) | Traductor elegido por defecto; cada transcripción puede elegir entre los descargados |
 | `KEEP_PLAYBACK_AUDIO` | `false` (o `true` para reproductor web) | `false` / `true` | Guarda copia Opus 32 kbps |
 
 ---

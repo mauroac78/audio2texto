@@ -930,10 +930,14 @@ function Invoke-StageModels {
   $stageName = 'Modelos'
   $modelsDir = Join-Path $script:Dir 'models'
   if (-not (Test-Path -LiteralPath $modelsDir)) { New-Item -ItemType Directory -Path $modelsDir -Force | Out-Null }
-  $token = Read-HfToken
-  $script:HfTokenGiven = [bool]$token
+  # pyannote ya bajado (reinstalación o actualización): no hace falta pedir el token otra vez.
+  $pyannoteDir = Join-Path $modelsDir 'diarization\pyannote-speaker-diarization-community-1'
+  $pyannoteReady = (Test-Path -LiteralPath $pyannoteDir) -and (@(Get-ChildItem -LiteralPath $pyannoteDir -Force -ErrorAction SilentlyContinue).Count -gt 0)
+  $token = if ($pyannoteReady) { '' } else { Read-HfToken }
+  $script:HfTokenGiven = $pyannoteReady -or [bool]$token
   $expected = [long]$script:Prof.ExpectedModelBytes
-  if (-not $token) {
+  if ($pyannoteReady) { Write-Ok 'pyannote (identificación de hablantes) ya está descargado' }
+  elseif (-not $token) {
     $expected -= [long]$script:Prof.ModelSizeBytes['pyannote-community-1']
     Write-Warn 'Sin token de Hugging Face: la identificación de hablantes no va a estar disponible.'
   }
@@ -985,7 +989,19 @@ function Invoke-StageModels {
   $argosArgs = $runBase + @($worker, 'python', 'scripts/download_models.py', '--models', 'argos', '--argos-pairs') + $script:ArgosPairs
   [void](Invoke-Docker -Arguments $argosArgs -StageName $stageName -OnTick $tick)
 
-  Write-Utf8NoBom -Path (Get-ModelsMarkerPath) -Text (($script:Prof.DownloadModels + @('argos')) -join ',')
+  $translators = @($script:Prof.TranslationModels)
+  if ($translators.Count -gt 0) {
+    Write-Host 'Descargando el traductor de mejor calidad (Hy-MT3, ~3,6 GB)…'
+    $trArgs = $runBase + @($worker, 'python', 'scripts/download_models.py', '--models') + $translators
+    $r = Invoke-Docker -Arguments $trArgs -StageName $stageName -OnTick $tick -NoThrow
+    if ($r.ExitCode -ne 0) {
+      # No frena la instalación: la app traduce con Argos y Hy-MT3 se puede bajar después.
+      Write-Warn 'No se pudo descargar Hy-MT3: por ahora se traduce con Argos. Se vuelve a intentar en la próxima actualización.'
+      $translators = @()
+    }
+  }
+
+  Write-Utf8NoBom -Path (Get-ModelsMarkerPath) -Text (($script:Prof.DownloadModels + @('argos') + $translators) -join ',')
   Write-Ok ('Modelos descargados ({0:0.0} GB en {1})' -f ((Get-FolderBytes -Path $modelsDir) / 1GB), $modelsDir)
   if ($startBytes -gt 0) { Write-Host 'Los modelos que ya estaban no se volvieron a descargar.' }
 }
@@ -1491,20 +1507,26 @@ function Invoke-Update {
       throw (New-StageError -Stage 'Código' -Message ('El código bajado dice ser la versión {0} y se pidió la {1}.' -f $newVersion, (Format-AppVersion $target)))
     }
 
-    # --- 4. Modelos ---------------------------------------------------------------------------
+    # --- 4. Construcción ----------------------------------------------------------------------
     Start-Stage 4
+    Write-Host 'La app sigue funcionando mientras se construye la versión nueva.'
+    Invoke-StageBuild
+
+    # --- 5. Modelos ---------------------------------------------------------------------------
+    # Después de construir: la descarga corre en la imagen nueva, que conoce los modelos agregados.
+    Start-Stage 5
     $newRegistry = Join-Path $script:Dir 'app\backend\app\models\registry.yaml'
     $newRegistryText = if (Test-Path -LiteralPath $newRegistry) { [IO.File]::ReadAllText($newRegistry) } else { '' }
+    $missingTranslators = @(Get-MissingTranslationModels -ModelsDir (Join-Path $script:Dir 'models') -Mode $script:State.Mode)
     if (Test-RegistryChanged -Old $oldRegistryText -New $newRegistryText) {
       Write-Host 'La lista de modelos cambió: se bajan los que falten.'
       Invoke-StageModels
     }
+    elseif ($missingTranslators.Count -gt 0) {
+      Write-Host ('Falta descargar: {0}.' -f ($missingTranslators -join ', '))
+      Invoke-StageModels
+    }
     else { Write-Ok 'Los modelos no cambiaron' }
-
-    # --- 5. Construcción ----------------------------------------------------------------------
-    Start-Stage 5
-    Write-Host 'La app sigue funcionando mientras se construye la versión nueva.'
-    Invoke-StageBuild
 
     # --- 6. Levantar y verificar --------------------------------------------------------------
     Start-Stage 6

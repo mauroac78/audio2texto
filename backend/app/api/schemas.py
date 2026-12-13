@@ -24,6 +24,8 @@ class JobOptions(BaseModel):
     min_speakers: int | None = Field(default=None, ge=1, le=20)
     max_speakers: int | None = Field(default=None, ge=1, le=20)
     translate_to: str | None = Field(default=None, max_length=16)
+    # Translator for translate_to (an id from capabilities "translators"); None = the server default
+    translator: str | None = Field(default=None, max_length=32)
     model_size: str | None = Field(default=None, max_length=32)
     initial_prompt: str | None = Field(default=None, max_length=500)
     hotwords: list[str] | None = Field(default=None, max_length=50)
@@ -68,6 +70,7 @@ class JobSummary(BaseModel):
     enable_diarization: bool = False
     diarization_model: str | None = None
     translate_to: str | None = None
+    translator: str | None = None
     device: str | None = None
     compute_type: str | None = None
     created_at: UtcDatetime

@@ -64,7 +64,7 @@ def compute_layer_keys(
         tr_components: dict[str, Any] = {
             "parent_key": parent_key,
             "translate_to": options["translate_to"],
-            "translator_backend": settings.translator_backend,
+            "translator_backend": options.get("translator") or settings.translator_backend,
         }
         tr_key = _hash_canonical(tr_components)
         keys["translation"] = (tr_key, tr_components)

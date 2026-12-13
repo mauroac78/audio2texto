@@ -16,7 +16,7 @@ COPY backend/scripts ./scripts
 RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu \
        "torch>=2.8,<3" "torchaudio>=2.8,<3" \
-    && pip install --no-cache-dir ".[api,postgres,worker-cpu,diarization]" "sentencepiece>=0.2.0,<1.0.0"
+    && pip install --no-cache-dir ".[api,postgres,worker-cpu,diarization,translation-llm]" "sentencepiece>=0.2.0,<1.0.0"
 
 RUN mkdir -p /data /models && chown -R appuser:appuser /data /models /app
 
@@ -24,6 +24,7 @@ ENV PYTHONUNBUFFERED=1 \
     DATA_DIR=/data \
     MODELS_DIR=/models \
     ARGOS_PACKAGES_DIR=/models/translation/argos-opus \
+    USE_HUB_KERNELS=NO \
     DEVICE=cpu \
     COMPUTE_TYPE=int8 \
     ASR_MODE=sequential \

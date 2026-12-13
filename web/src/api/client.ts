@@ -1,3 +1,5 @@
+import type { TranslatorInfo } from "../lib/translators";
+
 export interface ApiErrorEnvelope {
   error: {
     code: string;
@@ -26,6 +28,8 @@ export interface JobOptionsPayload {
   min_speakers?: number | null;
   max_speakers?: number | null;
   translate_to?: string | null;
+  /** Translator id from capabilities.translators; null = the server default. */
+  translator?: string | null;
   model_size?: string | null;
   initial_prompt?: string | null;
   hotwords?: string[] | null;
@@ -46,6 +50,8 @@ export interface JobSummary {
   enable_diarization?: boolean;
   diarization_model?: string | null;
   translate_to?: string | null;
+  /** Translator that translated (or will translate) the job. */
+  translator?: string | null;
   device?: string | null;
   compute_type?: string | null;
   created_at: string;
@@ -221,7 +227,11 @@ export interface SystemStatus {
     diarization_models_cached?: string[];
     default_diarization_model?: string | null;
     translation_backend: string;
+    /** Every pair some installed translator offers. */
     translation_pairs: Array<{ source: string; target: string; pivot?: boolean }>;
+    /** Installed translators a job can pick, the server default first (absent on older servers). */
+    translators?: TranslatorInfo[];
+    default_translator?: string | null;
     allow_noncommercial_models: boolean;
     offline_mode: boolean;
   };

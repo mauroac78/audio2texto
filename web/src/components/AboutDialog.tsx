@@ -3,6 +3,7 @@ import type { SystemStatus } from "../api/client";
 import { APP_NAME, APP_VERSION, CATEGORY_LABEL, commercialUseLabel, THIRD_PARTY_SOFTWARE } from "../lib/legal";
 import { Dialog } from "./Dialog";
 import { IconX } from "./icons";
+import { translatorName } from "../lib/translators";
 import { btnGhostIcon, focusRing } from "../lib/ui";
 
 type Tab = "about" | "licenses" | "legal" | "server";
@@ -249,7 +250,13 @@ export function AboutDialog({ open, systemStatus, onClose }: AboutDialogProps) {
                   ["FFmpeg", systemStatus.ffmpeg_version || "—"],
                   ["Cola", String(systemStatus.queue_length)],
                   ["Diarización", systemStatus.capabilities.diarization ? "Disponible" : "No disponible"],
-                  ["Traducción", systemStatus.capabilities.translation_backend],
+                  [
+                    "Traducción",
+                    systemStatus.capabilities.translators
+                      ? systemStatus.capabilities.translators.map((t) => translatorName(t.id)).join(", ") ||
+                        "No disponible"
+                      : systemStatus.capabilities.translation_backend,
+                  ],
                   ["Modo offline", systemStatus.capabilities.offline_mode ? "Sí" : "No"],
                 ].map(([k, v]) => (
                   <div

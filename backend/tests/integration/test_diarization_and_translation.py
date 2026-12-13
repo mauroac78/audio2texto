@@ -78,6 +78,7 @@ def test_full_pipeline_with_diarization_translation_and_exports(tmp_path):
         detail = client.get(f"/api/v1/jobs/{job_id}", headers=headers).json()
         assert detail["status"] == "completed"
         assert detail["progress_pct"] == 100
+        assert detail["translator"] == "fake"  # the server default, recorded on the job
         assert "extracting_audio" in detail["metrics"]["stage_seconds"]
         assert "transcribing" in detail["metrics"]["stage_seconds"]
         assert "diarizing" in detail["metrics"]["stage_seconds"]

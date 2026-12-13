@@ -27,12 +27,16 @@ Los contenedores montan `MODELS_HOST_DIR` en `/models:ro` (solo lectura) con `HF
 cd backend
 python scripts/download_models.py --models tiny base small medium large-v3-turbo
 python scripts/download_models.py --models argos --argos-pairs es-en en-es es-pt pt-es
+# Traductor de mejor calidad (Hy-MT3 1.8B, Apache-2.0, ~3,6 GB; ~4 GB de VRAM en GPU):
+python scripts/download_models.py --models hymt3
 # Diarización (modelos con acceso restringido): requiere HF_TOKEN en backend/.env tras aceptar sus condiciones en Hugging Face.
 # Por defecto se usa community-1 (pyannote.audio 4, CC-BY-4.0); sus rutas internas son relativas y funcionan en el contenedor sin cambios.
 python scripts/download_models.py --models pyannote-community-1
 # Opcional, modelo anterior (también requiere aceptar segmentation-3.0):
 python scripts/download_models.py --models pyannote-3.1
 ```
+
+**Traductores.** Cada transcripción puede elegir entre los traductores descargados: Argos (rápido, más literal) y Hy-MT3 (más natural, tarda unos minutos por hora de audio; pensado para GPU). `TRANSLATOR_BACKEND` define el que viene elegido; si no está descargado, se usa el primero que sí. El instalador de Windows baja Hy-MT3 y lo deja por defecto en el modo GPU; en CPU queda Argos. Comparación medida en una RTX 5080 (COMET sobre 200 oraciones de noticias por dirección): Argos 81,3 en→es y 84,2 es→en; Hy-MT3 86,4 y 87,2.
 
 > **Nota para diarización en contenedores (solo pyannote-3.1):** `pyannote-speaker-diarization-3.1/config.yaml` referencia rutas locales a `segmentation/pytorch_model.bin` y `embedding/pytorch_model.bin`. Si descargaste los modelos fuera del contenedor, verificá que `embedding:` y `segmentation:` en `config.yaml` apunten a `/models/diarization/pyannote-speaker-diarization-3.1/embedding/pytorch_model.bin` y `/models/diarization/pyannote-speaker-diarization-3.1/segmentation/pytorch_model.bin`.
 
