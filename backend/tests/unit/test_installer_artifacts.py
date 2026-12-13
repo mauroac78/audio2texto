@@ -8,7 +8,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[3]
 INSTALL = REPO_ROOT / "install"
 BAT = INSTALL / "Instalar-Audio2text.bat"
-MODULES = ("Progress", "Mode", "Detect", "State", "Runner", "Bench")
+UPDATER_BAT = INSTALL / "Actualizar-Audio2text.bat"
+MODULES = ("Progress", "Mode", "Detect", "State", "Runner", "Bench", "Update")
 RAW_BASE = "raw.githubusercontent.com/mauroac78/audio2texto/master/install/"
 
 
@@ -71,3 +72,23 @@ def test_powershell_files_start_with_utf8_bom() -> None:
 def test_benchmark_text_has_179_words() -> None:
     text = (INSTALL / "assets" / "benchmark-es.txt").read_text(encoding="utf-8")
     assert len(text.split()) == 179
+
+
+def test_updater_bat_is_ascii_crlf_and_downloads_every_module() -> None:
+    raw = UPDATER_BAT.read_bytes()
+    text = raw.decode("ascii")
+    assert re.search(rb"(?<!\r)\n", raw) is None, "The updater .bat has LF-only lines"
+    assert "'install.ps1'" in text
+    for module in sorted((INSTALL / "lib").glob("*.psm1")):
+        assert f"'lib/{module.name}'" in text, f"The updater .bat does not download lib/{module.name}"
+    assert "'assets/benchmark-es.txt'" in text
+    assert RAW_BASE in text
+
+
+def test_updater_bat_runs_outside_the_folder_it_replaces() -> None:
+    """The update moves app\\ away, so the .bat copies the installer to LOCALAPPDATA first."""
+    text = UPDATER_BAT.read_bytes().decode("ascii")
+    assert "%LOCALAPPDATA%\\Audio2text\\actualizador" in text
+    assert '-File "%A2T_PS1%" -Update' in text
+    assert '-File "%A2T_PS1%" -Rollback' in text
+    assert '-File "%A2T_PS1%" %*' in text

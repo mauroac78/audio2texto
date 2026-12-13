@@ -22,7 +22,19 @@
 .PARAMETER Benchmark
   Vuelve a correr solo la prueba de rendimiento sobre la instalación existente.
 .PARAMETER Ref
-  Rama del repositorio a descargar (por defecto master).
+  Rama del repositorio a descargar (por defecto master). Con -Update, solo para pruebas: instala esa
+  rama en lugar de la última versión publicada.
+.PARAMETER Update
+  Actualiza una instalación existente a la última versión publicada (o a -Version): respalda la base,
+  guarda la versión actual y, si algo falla, vuelve sola a ella.
+.PARAMETER Rollback
+  Vuelve a la versión que había antes de la última actualización, con la base de datos de ese momento.
+.PARAMETER Version
+  Con -Update: la versión publicada a instalar (por ejemplo 0.3.0). Por defecto, la última.
+.PARAMETER Yes
+  Con -Update o -Rollback: no pide confirmación.
+.PARAMETER SimulateFailure
+  Solo para pruebas: con -Update, falla al final para probar la vuelta atrás automática.
 .PARAMETER Launcher
   Ruta del .bat que lanzó el instalador; se usa para retomar después de un reinicio.
 .PARAMETER NoPause
@@ -37,13 +49,18 @@ param(
   [switch]$Benchmark,
   [string]$Ref = 'master',
   [string]$Launcher,
-  [switch]$NoPause
+  [switch]$NoPause,
+  [switch]$Update,
+  [switch]$Rollback,
+  [string]$Version,
+  [switch]$Yes,
+  [switch]$SimulateFailure
 )
 
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
-foreach ($moduleName in 'Progress', 'Mode', 'Detect', 'State', 'Runner', 'Bench') {
+foreach ($moduleName in 'Progress', 'Mode', 'Detect', 'State', 'Runner', 'Bench', 'Update') {
   Import-Module (Join-Path $PSScriptRoot "lib\$moduleName.psm1") -Force -DisableNameChecking
 }
 
@@ -217,7 +234,7 @@ function Start-Stage {
   $script:Stage = $Number
   $script:StageStart = Get-Date
   Write-Host ''
-  Write-Host ('=== Etapa {0}/9: {1} ===' -f $Number, $script:Plan[$Number - 1].Name) -ForegroundColor Cyan
+  Write-Host ('=== Etapa {0}/{1}: {2} ===' -f $Number, $script:Plan.Count, $script:Plan[$Number - 1].Name) -ForegroundColor Cyan
   Update-StageProgress -Fraction 0 -Status 'Empezando…'
 }
 
@@ -230,7 +247,7 @@ function Update-StageProgress {
   $eta = Get-EtaSeconds -Plan $script:Plan -CurrentStage $script:Stage -StageFraction $f -StageElapsedSeconds $elapsed -BytesPerSecond $BytesPerSecond -BytesRemaining $BytesRemaining
   if (-not $Status) { $Status = 'Trabajando…' }
   Write-Progress -Id 1 -Activity $script:Title -Status ('Total {0:0}% · tiempo restante {1}' -f $overall, (Format-Eta $eta)) -PercentComplete ([int][math]::Floor($overall))
-  Write-Progress -Id 2 -ParentId 1 -Activity ('Etapa {0}/9: {1}' -f $script:Stage, $script:Plan[$script:Stage - 1].Name) -Status $Status -PercentComplete ([int][math]::Floor($f * 100))
+  Write-Progress -Id 2 -ParentId 1 -Activity ('Etapa {0}/{1}: {2}' -f $script:Stage, $script:Plan.Count, $script:Plan[$script:Stage - 1].Name) -Status $Status -PercentComplete ([int][math]::Floor($f * 100))
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -754,11 +771,16 @@ function Invoke-StageDockerStart {
 }
 
 function Invoke-StageCode {
+  # Sin -Url baja la rama guardada en el estado. Con -KeepPrevious (actualizador) la carpeta app\
+  # anterior queda en app-anterior\ para poder volver.
+  param([string]$Url, [string]$Label, [switch]$KeepPrevious)
   $stageName = 'Código'
-  $ref = $script:State.Ref
-  $url = "https://codeload.github.com/$($script:Repo)/zip/refs/heads/$ref"
+  if (-not $Url) {
+    $Url = "https://codeload.github.com/$($script:Repo)/zip/refs/heads/$($script:State.Ref)"
+    $Label = $script:State.Ref
+  }
   $zip = Join-Path $env:TEMP 'audio2texto-codigo.zip'
-  Invoke-Download -Url $url -OutFile $zip -StageName $stageName -Label "código ($ref)" -From 0 -To 0.6
+  Invoke-Download -Url $Url -OutFile $zip -StageName $stageName -Label "código ($Label)" -From 0 -To 0.6
 
   Update-StageProgress -Fraction 0.65 -Status 'Descomprimiendo…'
   # Se descomprime en la misma unidad que la carpeta final, para poder moverla sin copiar.
@@ -782,7 +804,15 @@ function Invoke-StageCode {
     # Copia de seguridad: el .env tiene la contraseña de la base de datos.
     Write-Utf8NoBom -Path (Join-Path $script:Dir 'env-respaldo.txt') -Text $oldEnv
   }
-  if (Test-Path -LiteralPath $appDir) { Remove-Item -LiteralPath $appDir -Recurse -Force }
+  if (Test-Path -LiteralPath $appDir) {
+    if ($KeepPrevious) {
+      $previousDir = Join-Path $script:Dir 'app-anterior'
+      if (Test-Path -LiteralPath $previousDir) { Remove-Item -LiteralPath $previousDir -Recurse -Force }
+      Move-Item -LiteralPath $appDir -Destination $previousDir
+      $script:Upd.CodeSwapped = $true
+    }
+    else { Remove-Item -LiteralPath $appDir -Recurse -Force }
+  }
   Move-Item -LiteralPath $top[0].FullName -Destination $appDir
   Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
 
@@ -964,6 +994,24 @@ function Test-AppHealthy {
   finally { $ProgressPreference = $old }
 }
 
+function Set-UpdaterShortcut {
+  # Acceso «Actualizar Audio2text» en el menú Inicio, al actualizador de la versión instalada.
+  $bat = Join-Path $script:Dir 'app\install\Actualizar-Audio2text.bat'
+  if (-not (Test-Path -LiteralPath $bat)) { return }
+  try {
+    $folder = Join-Path ([Environment]::GetFolderPath('Programs')) 'Audio2text'
+    if (-not (Test-Path -LiteralPath $folder)) { New-Item -ItemType Directory -Path $folder -Force | Out-Null }
+    $shell = New-Object -ComObject WScript.Shell
+    $link = $shell.CreateShortcut((Join-Path $folder 'Actualizar Audio2text.lnk'))
+    $link.TargetPath = $bat
+    $link.WorkingDirectory = Split-Path -Parent $bat
+    $link.Description = 'Actualizar Audio2text o volver a la versión anterior'
+    $link.Save()
+    Write-Ok 'Acceso «Actualizar Audio2text» en el menú Inicio'
+  }
+  catch { Write-Warn "No se pudo crear el acceso «Actualizar Audio2text» en el menú Inicio: $($_.Exception.Message)" }
+}
+
 function Invoke-StageStartApp {
   $stageName = 'Levantar la app'
   Update-StageProgress -Fraction 0.1 -Status 'Levantando los contenedores…'
@@ -1002,6 +1050,7 @@ function Invoke-StageStartApp {
     Write-Ok 'Acceso directo "Audio2text" en el escritorio'
   }
   catch { Write-Warn "No se pudo crear el acceso directo en el escritorio: $($_.Exception.Message)" }
+  Set-UpdaterShortcut
   Start-Process $script:AppUrl
 }
 
@@ -1113,6 +1162,495 @@ function Write-FinalSummary {
 }
 
 # ---------------------------------------------------------------------------------------------
+# Actualizar y volver a la versión anterior (-Update / -Rollback)
+# Spec: docs/superpowers/specs/2026-12-13-actualizador-design.md
+# ---------------------------------------------------------------------------------------------
+$script:UpdateMinFreeBytes = 5GB
+$script:KeepBackups = 3
+# Lo hecho por la actualización en curso, para deshacer solo eso si falla.
+$script:Upd = @{ BackupDir = $null; ImagesTagged = $false; CodeSwapped = $false; Started = $false }
+
+function Get-BackupRoot { return (Join-Path $script:Dir 'respaldos') }
+function Get-PreviousAppDir { return (Join-Path $script:Dir 'app-anterior') }
+function Get-AppImages { return @("$($script:ProjectName)-api", "$($script:ProjectName)-$($script:Prof.WorkerService)") }
+
+function Invoke-AppApi {
+  # GET a la app instalada. Con la API key de api-key.txt, salvo -NoKey.
+  param([string]$Path, [switch]$NoKey)
+  $headers = @{}
+  if (-not $NoKey) {
+    $keyFile = Join-Path $script:Dir 'api-key.txt'
+    if (Test-Path -LiteralPath $keyFile) { $headers['X-API-Key'] = ([IO.File]::ReadAllText($keyFile)).Trim() }
+  }
+  $old = $ProgressPreference
+  $ProgressPreference = 'SilentlyContinue'
+  try { return (Invoke-RestMethod -Uri ($script:AppUrl + $Path) -Headers $headers -TimeoutSec 20 -UseBasicParsing) }
+  finally { $ProgressPreference = $old }
+}
+
+function Get-AllJobs {
+  $all = @()
+  $offset = 0
+  while ($true) {
+    $page = Invoke-AppApi -Path ('/api/v1/jobs?limit=100&offset={0}' -f $offset)
+    $items = @($page.items | Where-Object { $null -ne $_ })
+    $all += $items
+    $offset += $items.Count
+    if ($items.Count -eq 0 -or $offset -ge [int]$page.total) { break }
+  }
+  return $all
+}
+
+function Get-RunningJobCount {
+  # $null si la app no responde: entonces nada puede estar procesándose a través de ella.
+  try {
+    $n = 0
+    foreach ($status in 'running', 'cancelling') { $n += [int](Invoke-AppApi -Path "/api/v1/jobs?limit=1&status=$status").total }
+    return $n
+  }
+  catch { return $null }
+}
+
+function Get-InstalledAppVersion {
+  # La versión que informa la app, o la del código instalado si la app no responde.
+  $health = $null
+  try { $health = Invoke-AppApi -Path '/api/v1/health' -NoKey } catch { }
+  if ($health) {
+    $openapi = $null
+    if (-not ($health.PSObject.Properties.Name -contains 'version')) {
+      try { $openapi = Invoke-AppApi -Path '/openapi.json' -NoKey } catch { }
+    }
+    $v = Get-ApiReportedVersion -Health $health -OpenApi $openapi
+    if ($v) { return @{ Version = $v; Running = $true } }
+  }
+  return @{ Version = (Get-CodeVersion (Join-Path $script:Dir 'app')); Running = [bool]$health }
+}
+
+function Get-CodeVersion {
+  param([string]$AppDir)
+  $py = Join-Path $AppDir 'backend\pyproject.toml'
+  if (-not (Test-Path -LiteralPath $py)) { return $null }
+  return (Get-PyprojectVersion ([IO.File]::ReadAllText($py)))
+}
+
+function Get-InstalledMode {
+  # Sin estado guardado: el .env del modo GPU tiene GPU_COMPUTE_TYPE.
+  $envPath = Join-Path $script:Dir 'app\docker\.env'
+  if ((Test-Path -LiteralPath $envPath) -and ([IO.File]::ReadAllText($envPath) -match '(?m)^GPU_COMPUTE_TYPE=')) { return 'Gpu' }
+  return 'Cpu'
+}
+
+function Get-PublishedReleaseList {
+  $old = $ProgressPreference
+  $ProgressPreference = 'SilentlyContinue'
+  try {
+    $raw = Invoke-RestMethod -Uri "https://api.github.com/repos/$($script:Repo)/releases?per_page=50" -UseBasicParsing -TimeoutSec 30 -Headers @{ 'User-Agent' = 'Audio2text-actualizador'; Accept = 'application/vnd.github+json' }
+  }
+  finally { $ProgressPreference = $old }
+  return (Get-PublishedReleases @($raw))
+}
+
+function Read-BackupInfo {
+  param([string]$Dir)
+  $meta = Join-Path $Dir 'respaldo.json'
+  if (-not (Test-Path -LiteralPath $meta)) { return $null }
+  try {
+    $info = [IO.File]::ReadAllText($meta, [Text.Encoding]::UTF8) | ConvertFrom-Json
+    Add-Member -InputObject $info -NotePropertyName 'Name' -NotePropertyValue (Split-Path -Leaf $Dir) -Force
+    Add-Member -InputObject $info -NotePropertyName 'Path' -NotePropertyValue $Dir -Force
+    if (-not ($info.PSObject.Properties.Name -contains 'UpdatedTo')) { Add-Member -InputObject $info -NotePropertyName 'UpdatedTo' -NotePropertyValue $null }
+    return $info
+  }
+  catch { return $null }
+}
+
+function Get-Backups {
+  $root = Get-BackupRoot
+  if (-not (Test-Path -LiteralPath $root)) { return @() }
+  return @(Get-ChildItem -LiteralPath $root -Directory | ForEach-Object { Read-BackupInfo $_.FullName } | Where-Object { $null -ne $_ })
+}
+
+function Save-BackupInfo {
+  param([object]$Info)
+  $copy = [ordered]@{}
+  foreach ($p in $Info.PSObject.Properties) { if (@('Name', 'Path') -notcontains $p.Name) { $copy[$p.Name] = $p.Value } }
+  Write-Utf8NoBom -Path (Join-Path $Info.Path 'respaldo.json') -Text (([pscustomobject]$copy) | ConvertTo-Json)
+}
+
+function Wait-DatabaseReady {
+  param([string]$StageName)
+  [void](Invoke-Docker -Arguments ((Get-ComposeArgs) + @('up', '-d', 'db')) -StageName $StageName -Quiet)
+  $ok = Wait-Until -Quiet -TimeoutSeconds 120 -IntervalSeconds 3 -Condition {
+    (Invoke-Docker -Arguments ((Get-ComposeArgs) + @('exec', '-T', 'db', 'sh', '-c', 'pg_isready -U $POSTGRES_USER -d $POSTGRES_DB')) -StageName $StageName -NoThrow -Quiet).ExitCode -eq 0
+  }
+  if (-not $ok) { throw (New-StageError -Stage $StageName -Message 'La base de datos no respondió en 2 minutos.') }
+}
+
+function Backup-Database {
+  param([string]$OutFile, [string]$StageName)
+  Wait-DatabaseReady -StageName $StageName
+  $inside = '/tmp/a2t-respaldo.sql'
+  # El volcado se escribe dentro del contenedor y se copia: por la consola sería lento y llenaría el log.
+  [void](Invoke-Docker -Arguments ((Get-ComposeArgs) + @('exec', '-T', 'db', 'sh', '-c', "pg_dump -U `$POSTGRES_USER -d `$POSTGRES_DB -f $inside")) -StageName $StageName)
+  [void](Invoke-Docker -Arguments ((Get-ComposeArgs) + @('cp', "db:$inside", $OutFile)) -StageName $StageName)
+  [void](Invoke-Docker -Arguments ((Get-ComposeArgs) + @('exec', '-T', 'db', 'rm', '-f', $inside)) -StageName $StageName -NoThrow -Quiet)
+  if (-not (Test-Path -LiteralPath $OutFile) -or (Get-Item -LiteralPath $OutFile).Length -lt 200) {
+    throw (New-StageError -Stage $StageName -Message "El respaldo de la base de datos quedó vacío ($OutFile).")
+  }
+}
+
+function Restore-Database {
+  param([string]$SqlFile, [string]$StageName)
+  Wait-DatabaseReady -StageName $StageName
+  $inside = '/tmp/a2t-restaurar.sql'
+  [void](Invoke-Docker -Arguments ((Get-ComposeArgs) + @('cp', $SqlFile, "db:$inside")) -StageName $StageName)
+  # Se borra el esquema entero: la versión nueva pudo haber creado tablas que la anterior no conoce.
+  $psql = 'psql -v ON_ERROR_STOP=1 -q -U $POSTGRES_USER -d $POSTGRES_DB'
+  $script = "$psql -c 'DROP SCHEMA public CASCADE' -c 'CREATE SCHEMA public' && $psql -f $inside; r=`$?; rm -f $inside; exit `$r"
+  [void](Invoke-Docker -Arguments ((Get-ComposeArgs) + @('exec', '-T', 'db', 'sh', '-c', $script)) -StageName $StageName)
+}
+
+function Wait-AppVersion {
+  # Espera a que la app responda y verifica la versión que informa.
+  param([object]$Expected, [string]$StageName)
+  $ok = Wait-Until -Condition { Test-AppHealthy } -TimeoutSeconds 180 -IntervalSeconds 3 -Message "Esperando a que la app responda en $($script:AppUrl) …"
+  if (-not $ok) {
+    $logs = Invoke-Docker -Arguments ((Get-ComposeArgs) + @('logs', '--tail', '30', 'api')) -StageName $StageName -NoThrow -Quiet
+    throw (New-StageError -Stage $StageName -Message "La app no respondió en $($script:HealthUrl) después de 3 minutos." -Tail $logs.Tail)
+  }
+  $got = (Get-InstalledAppVersion).Version
+  if ($Expected -and $got -ne [version]$Expected) {
+    throw (New-StageError -Stage $StageName -Message ("La app respondió con la versión {0} y se esperaba la {1}." -f $got, (Format-AppVersion ([version]$Expected))))
+  }
+  return $got
+}
+
+function Restore-PreviousVersion {
+  # Deshace lo indicado: imágenes, código y base. Se usa al fallar una actualización y con -Rollback.
+  param([string]$BackupDir, [bool]$Images, [bool]$Code, [bool]$Database, [object]$ExpectedVersion)
+  $stageName = 'Volver a la versión anterior'
+  Write-Host ''
+  Write-Host "=== $stageName ===" -ForegroundColor Cyan
+  [void](Invoke-Docker -Arguments ((Get-ComposeArgs) + @('stop', 'api', $script:Prof.WorkerService)) -StageName $stageName -NoThrow)
+  if ($Images) {
+    foreach ($img in Get-AppImages) {
+      if ((Invoke-Docker -Arguments @('image', 'inspect', "$($img):anterior") -StageName $stageName -NoThrow -Quiet).ExitCode -eq 0) {
+        [void](Invoke-Docker -Arguments @('tag', "$($img):anterior", "$($img):latest") -StageName $stageName)
+      }
+    }
+    Write-Ok 'Imágenes de la versión anterior'
+  }
+  if ($Code) {
+    $failed = Join-Path $script:Dir 'app-descartada'
+    if (Test-Path -LiteralPath $failed) { Remove-Item -LiteralPath $failed -Recurse -Force }
+    if (Test-Path -LiteralPath (Join-Path $script:Dir 'app')) { Move-Item -LiteralPath (Join-Path $script:Dir 'app') -Destination $failed }
+    Move-Item -LiteralPath (Get-PreviousAppDir) -Destination (Join-Path $script:Dir 'app')
+    Write-Ok "Código de la versión anterior (el que se dejó quedó en $failed)"
+  }
+  if ($Database) {
+    Restore-Database -SqlFile (Join-Path $BackupDir 'db.sql') -StageName $stageName
+    Write-Ok 'Base de datos restaurada desde el respaldo'
+  }
+  [void](Invoke-Docker -Arguments ((Get-ComposeArgs) + @('up', '-d', '--no-build', '--force-recreate', 'api', $script:Prof.WorkerService)) -StageName $stageName)
+  $v = Wait-AppVersion -Expected $ExpectedVersion -StageName $stageName
+  Write-Ok ('La app responde con la versión {0}' -f (Format-AppVersion $v))
+}
+
+function Show-UpdateHeader {
+  param([object]$Installed, [object]$Target, [string]$TargetLabel)
+  $modeText = if ($script:State.Mode -eq 'Gpu') { 'GPU' } else { 'CPU' }
+  $installedText = if ($Installed) { Format-AppVersion $Installed } else { 'desconocida' }
+  Write-Host ''
+  Write-Host ('Audio2text instalado: {0} ({1}, {2})' -f $installedText, $modeText, $script:Dir)
+  if ($Target) { Write-Host ('Versión a instalar:   {0}' -f $TargetLabel) }
+}
+
+function Invoke-Update {
+  $script:Title = 'Actualizando Audio2text'
+  $script:Plan = Get-UpdatePlan -Mode $script:State.Mode
+
+  # --- 1. Verificaciones ----------------------------------------------------------------------
+  Start-Stage 1
+  if ($DryRun) {
+    [void](Update-DockerPaths)
+    Add-DockerToPath
+    $dockerReady = Test-DockerReady
+  }
+  else {
+    Invoke-StageDockerStart -SkipGpuTest
+    $dockerReady = $true
+    Update-StageProgress -Fraction 0.4 -Status 'Esperando a la app…'
+    [void](Wait-Until -Quiet -Condition { Test-AppHealthy } -TimeoutSeconds 120 -IntervalSeconds 3)
+  }
+  $installedInfo = Get-InstalledAppVersion
+  $installed = $installedInfo.Version
+
+  Update-StageProgress -Fraction 0.6 -Status 'Buscando la última versión publicada…'
+  $internet = Test-Internet
+  $published = @()
+  $target = $null
+  $zipUrl = $null
+  $targetLabel = ''
+  if ($script:RefExplicit) {
+    # Solo para pruebas: una rama en lugar de una versión publicada.
+    $zipUrl = "https://codeload.github.com/$($script:Repo)/zip/refs/heads/$Ref"
+    $targetLabel = "rama $Ref"
+  }
+  elseif ($internet) {
+    $published = @(Get-PublishedReleaseList)
+    $release = Select-TargetRelease -Published $published -Wanted $Version
+    if (-not $release) {
+      $what = if ($Version) { "la versión $Version" } else { 'ninguna versión' }
+      throw (New-ExitError -Code 3 -Message "No se encontró $what publicada en https://github.com/$($script:Repo)/releases.")
+    }
+    $target = $release.Version
+    $zipUrl = Get-ReleaseZipUrl -Repo $script:Repo -Tag $release.Tag
+    $targetLabel = Format-AppVersion $target
+  }
+  Show-UpdateHeader -Installed $installed -Target ($target -or $zipUrl) -TargetLabel $targetLabel
+
+  if ($target) {
+    switch (Get-UpdateDecision -Installed $installed -Target $target) {
+      'Same' {
+        Write-Host ''
+        Write-Host ('Ya tenés la última versión ({0}).' -f (Format-AppVersion $target)) -ForegroundColor Green
+        if ($DryRun -or $Yes -or -not (Read-YesNo '¿Reinstalarla igual, por si algo quedó roto?' $false)) { throw (New-ExitError -Code 0 -Message '') }
+      }
+      'Older' {
+        throw (New-ExitError -Code 3 -Message ('La versión instalada ({0}) es más nueva que la {1}. Para volver a una versión anterior usá «Volver a la versión anterior» (-Rollback).' -f (Format-AppVersion $installed), (Format-AppVersion $target)))
+      }
+    }
+    $notes = @(Get-NotesBetween -Published $published -From $installed -To $target)
+    if ($notes.Count -gt 0) {
+      Write-Host ''
+      Write-Host 'Qué cambia:' -ForegroundColor Cyan
+      foreach ($l in $notes) { Write-Host "  $l" }
+    }
+  }
+
+  $running = Get-RunningJobCount
+  $runningCount = 0
+  if ($null -ne $running) { $runningCount = [int]$running }
+  $free = [long]-1
+  try { $free = [long](Get-PSDrive -Name ($env:SystemDrive.TrimEnd(':'))).Free } catch { }
+  $blockers = @(Get-UpdateBlockers -RunningJobs $runningCount -FreeBytes $free -NeededBytes $script:UpdateMinFreeBytes -Internet $internet -DockerReady $dockerReady)
+  if ($blockers.Count -gt 0) {
+    Write-Host ''
+    foreach ($b in $blockers) { Write-Bad $b }
+    throw (New-ExitError -Code 3 -Message 'No se actualizó nada.')
+  }
+  $jobsBefore = $null
+  if ($installedInfo.Running) { try { $jobsBefore = @(Get-AllJobs).Count } catch { } }
+
+  if ($DryRun) {
+    Write-Host ''
+    Write-Host 'Pasos:' -ForegroundColor Cyan
+    foreach ($s in $script:Plan) { Write-Host ('  {0}. {1}' -f $s.Number, $s.Name) }
+    Write-Host ''
+    Write-Host 'Simulación terminada: no se actualizó ni se guardó nada.' -ForegroundColor Cyan
+    throw (New-ExitError -Code 0 -Message '')
+  }
+  Write-Host ''
+  Write-Host 'Antes de actualizar se respalda la base de datos y se guarda la versión actual para poder volver atrás.'
+  Write-Host 'La app va a estar sin servicio menos de un minuto, al final.'
+  if (-not $Yes -and -not (Read-YesNo ('¿Actualizar a {0}?' -f $targetLabel))) { throw (New-ExitError -Code 2 -Message 'Actualización cancelada.') }
+
+  try {
+    # --- 2. Respaldo --------------------------------------------------------------------------
+    Start-Stage 2
+    $backupDir = Join-Path (Get-BackupRoot) (Get-BackupName -Date (Get-Date) -Version $installed)
+    New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
+    $script:Upd.BackupDir = $backupDir
+    $installedText = if ($installed) { Format-AppVersion $installed } else { '' }
+    $info = [pscustomobject]@{ Version = $installedText; CreatedAt = (Get-Date).ToUniversalTime().ToString('o'); Mode = $script:State.Mode; UpdatedTo = $null; Name = (Split-Path -Leaf $backupDir); Path = $backupDir }
+    Save-BackupInfo -Info $info
+    Update-StageProgress -Fraction 0.2 -Status 'Respaldando la base de datos…'
+    Backup-Database -OutFile (Join-Path $backupDir 'db.sql') -StageName 'Respaldo'
+    Copy-Item -LiteralPath $script:EnvFile -Destination (Join-Path $backupDir 'env.txt')
+    Update-StageProgress -Fraction 0.7 -Status 'Guardando las imágenes actuales…'
+    foreach ($img in Get-AppImages) {
+      [void](Invoke-Docker -Arguments @('tag', "$($img):latest", "$($img):anterior") -StageName 'Respaldo')
+    }
+    $script:Upd.ImagesTagged = $true
+    Write-Ok "Respaldo en $backupDir"
+
+    # --- 3. Código ----------------------------------------------------------------------------
+    Start-Stage 3
+    $oldRegistry = Join-Path $script:Dir 'app\backend\app\models\registry.yaml'
+    $oldRegistryText = if (Test-Path -LiteralPath $oldRegistry) { [IO.File]::ReadAllText($oldRegistry) } else { '' }
+    Invoke-StageCode -Url $zipUrl -Label $targetLabel -KeepPrevious
+    $newVersion = Get-CodeVersion (Join-Path $script:Dir 'app')
+    if ($target -and $newVersion -ne $target) {
+      throw (New-StageError -Stage 'Código' -Message ('El código bajado dice ser la versión {0} y se pidió la {1}.' -f $newVersion, (Format-AppVersion $target)))
+    }
+
+    # --- 4. Modelos ---------------------------------------------------------------------------
+    Start-Stage 4
+    $newRegistry = Join-Path $script:Dir 'app\backend\app\models\registry.yaml'
+    $newRegistryText = if (Test-Path -LiteralPath $newRegistry) { [IO.File]::ReadAllText($newRegistry) } else { '' }
+    if (Test-RegistryChanged -Old $oldRegistryText -New $newRegistryText) {
+      Write-Host 'La lista de modelos cambió: se bajan los que falten.'
+      Invoke-StageModels
+    }
+    else { Write-Ok 'Los modelos no cambiaron' }
+
+    # --- 5. Construcción ----------------------------------------------------------------------
+    Start-Stage 5
+    Write-Host 'La app sigue funcionando mientras se construye la versión nueva.'
+    Invoke-StageBuild
+
+    # --- 6. Levantar y verificar --------------------------------------------------------------
+    Start-Stage 6
+    $stageName = 'Levantar y verificar'
+    $now = Get-RunningJobCount
+    if ($now -gt 0) {
+      Write-Warn ('Empezó a procesarse una transcripción durante la construcción.')
+      $wait = $Yes -or (Read-YesNo 'Esperar a que termine (si no, se corta y vuelve a procesarse desde el principio)?')
+      if ($wait) { [void](Wait-Until -Condition { (Get-RunningJobCount) -eq 0 } -TimeoutSeconds 86400 -IntervalSeconds 15 -Message 'Esperando a que termine la transcripción en proceso…') }
+    }
+    $script:Upd.Started = $true
+    Update-StageProgress -Fraction 0.1 -Status 'Levantando la versión nueva…'
+    [void](Invoke-Docker -Arguments ((Get-ComposeArgs) + @('up', '-d')) -StageName $stageName)
+    Update-StageProgress -Fraction 0.3 -Status 'Esperando que la app responda…'
+    [void](Wait-AppVersion -Expected $newVersion -StageName $stageName)
+    Write-Ok ('La app responde con la versión {0}' -f (Format-AppVersion $newVersion))
+
+    Update-StageProgress -Fraction 0.6 -Status 'Verificando la base de datos…'
+    $alembic = Invoke-Docker -Arguments ((Get-ComposeArgs) + @('exec', '-T', 'api', 'alembic', 'current')) -StageName $stageName
+    if (-not (@($alembic.Tail) -match '\(head\)')) {
+      throw (New-StageError -Stage $stageName -Message 'La base de datos no quedó en la última versión del esquema (alembic current no indica head).' -Tail $alembic.Tail)
+    }
+    Write-Ok 'Base de datos al día'
+
+    if ($null -ne $jobsBefore) {
+      Update-StageProgress -Fraction 0.8 -Status 'Verificando las transcripciones…'
+      $jobs = @(Get-AllJobs)
+      if ($jobs.Count -lt $jobsBefore) {
+        throw (New-StageError -Stage $stageName -Message ('Antes había {0} transcripciones y ahora la app muestra {1}.' -f $jobsBefore, $jobs.Count))
+      }
+      $done = @($jobs | Where-Object { $_.status -eq 'completed' } | Select-Object -First 1)
+      if ($done.Count -gt 0) { [void](Invoke-AppApi -Path ("/api/v1/jobs/{0}/result?include_words=false" -f $done[0].id)) }
+      Write-Ok ('Las {0} transcripciones siguen disponibles' -f $jobs.Count)
+    }
+    if ($SimulateFailure) { throw (New-StageError -Stage $stageName -Message 'Falla simulada (-SimulateFailure) para probar la vuelta atrás.') }
+  }
+  catch {
+    $err = $_
+    $ex = $err.Exception
+    if ($ex.Data.Contains('A2TExitCode')) { throw }
+    Write-Host ''
+    Write-Host '==================== LA ACTUALIZACIÓN FALLÓ ====================' -ForegroundColor Red
+    if ($ex -is [A2T.InstallStageException]) {
+      Write-Host ('Etapa: {0}' -f $ex.Stage) -ForegroundColor Red
+      if ($ex.Command) { Write-Host ('Comando: {0}' -f $ex.Command) -ForegroundColor Red }
+    }
+    Write-Host $ex.Message -ForegroundColor Red
+    if ($ex -is [A2T.InstallStageException] -and $ex.Tail) { foreach ($l in $ex.Tail) { Write-Host "  $l" -ForegroundColor Yellow } }
+    if (-not $script:Upd.ImagesTagged) {
+      throw (New-ExitError -Code 1 -Message 'No se llegó a cambiar nada: la app sigue en la versión anterior.')
+    }
+    try {
+      Restore-PreviousVersion -BackupDir $script:Upd.BackupDir -Images $true -Code $script:Upd.CodeSwapped -Database $script:Upd.Started -ExpectedVersion $installed
+    }
+    catch {
+      Write-Bad ('Tampoco se pudo volver a la versión anterior: {0}' -f $_.Exception.Message)
+      throw (New-ExitError -Code 1 -Message ("El respaldo está en $($script:Upd.BackupDir) (db.sql y env.txt). Pedí ayuda con el log a quien administra Audio2text."))
+    }
+    $installedText = if ($installed) { Format-AppVersion $installed } else { 'anterior' }
+    throw (New-ExitError -Code 1 -Message ("Se volvió a la versión $installedText; la app funciona como antes de actualizar."))
+  }
+
+  # --- Listo ------------------------------------------------------------------------------------
+  Set-UpdaterShortcut
+  $info.UpdatedTo = Format-AppVersion $newVersion
+  Save-BackupInfo -Info $info
+  foreach ($name in (Get-BackupsToPrune -Names @(Get-Backups | ForEach-Object { $_.Name }) -Keep $script:KeepBackups)) {
+    Remove-Item -LiteralPath (Join-Path (Get-BackupRoot) $name) -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  $tag = if ($target) { 'v' + (Format-AppVersion $newVersion) } else { $Ref }
+  Add-Member -InputObject $script:State -NotePropertyName 'Ref' -NotePropertyValue $tag -Force
+  Add-Member -InputObject $script:State -NotePropertyName 'AppVersion' -NotePropertyValue (Format-AppVersion $newVersion) -Force
+  Save-InstallState -Path $script:StatePath -State $script:State
+  Write-Progress -Id 2 -Activity 'Listo' -Completed
+  Write-Progress -Id 1 -Activity 'Listo' -Completed
+
+  $fromText = if ($installed) { Format-AppVersion $installed } else { 'la versión anterior' }
+  Write-Host ''
+  Write-Host ('==================== Audio2text actualizado de {0} a {1} ====================' -f $fromText, (Format-AppVersion $newVersion)) -ForegroundColor Green
+  if ($null -ne $jobsBefore) { Write-Host ('Las {0} transcripciones siguen disponibles.' -f $jobsBefore) }
+  Write-Host "Respaldo:  $backupDir"
+  Write-Host ('Para volver a {0}: «Actualizar Audio2text» > Volver a la versión anterior (o -Rollback).' -f $fromText)
+  if ($script:Warnings.Count -gt 0) {
+    Write-Host ''
+    Write-Host 'Avisos:' -ForegroundColor Yellow
+    foreach ($w in $script:Warnings) { Write-Host "  - $w" -ForegroundColor Yellow }
+  }
+  Start-Process $script:AppUrl
+}
+
+function Invoke-Rollback {
+  $script:Title = 'Volviendo a la versión anterior de Audio2text'
+  [void](Update-DockerPaths)
+  Add-DockerToPath
+  if (-not $DryRun) { Invoke-StageDockerStart -SkipGpuTest; [void](Wait-Until -Quiet -Condition { Test-AppHealthy } -TimeoutSeconds 120 -IntervalSeconds 3) }
+  $current = (Get-InstalledAppVersion).Version
+  $previousCode = Get-CodeVersion (Get-PreviousAppDir)
+  $backup = Select-RollbackBackup -Backups (Get-Backups) -PreviousCodeVersion $previousCode
+  $missing = @()
+  foreach ($img in Get-AppImages) {
+    if (-not (Test-DockerReady) -or (Invoke-Docker -Arguments @('image', 'inspect', "$($img):anterior") -StageName 'verificación' -NoThrow -Quiet).ExitCode -ne 0) { $missing += $img }
+  }
+  if (-not $backup -or $missing.Count -gt 0) {
+    throw (New-ExitError -Code 3 -Message 'No hay una versión anterior guardada para volver: solo se guarda la que había antes de la última actualización, y se usa una vez.')
+  }
+  $currentText = if ($current) { Format-AppVersion $current } else { 'desconocida' }
+  Write-Host ''
+  Write-Host ('Versión instalada: {0}' -f $currentText)
+  Write-Host ('Se vuelve a:       {0}  (respaldo del {1})' -f (Format-AppVersion $previousCode), $backup.Name)
+  $since = [datetime]::Parse([string]$backup.CreatedAt, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
+  try {
+    $changed = Get-JobsChangedSince -Jobs (Get-AllJobs) -Since $since
+    $warning = Get-RollbackWarning -NewJobs $changed.New -EditedJobs $changed.Edited
+    if ($warning) { Write-Warn $warning }
+  }
+  catch { Write-Warn 'No se pudo consultar a la app qué cambió desde el respaldo: los cambios posteriores en la base se pierden.' }
+  if ($DryRun) {
+    Write-Host ''
+    Write-Host 'Simulación terminada: no se cambió nada.' -ForegroundColor Cyan
+    throw (New-ExitError -Code 0 -Message '')
+  }
+  if (-not $Yes -and -not (Read-YesNo ('¿Volver a la versión {0}?' -f (Format-AppVersion $previousCode)) $false)) {
+    throw (New-ExitError -Code 2 -Message 'No se cambió nada.')
+  }
+  Restore-PreviousVersion -BackupDir $backup.Path -Images $true -Code $true -Database $true -ExpectedVersion $previousCode
+  Add-Member -InputObject $script:State -NotePropertyName 'Ref' -NotePropertyValue ('v' + (Format-AppVersion $previousCode)) -Force
+  Add-Member -InputObject $script:State -NotePropertyName 'AppVersion' -NotePropertyValue (Format-AppVersion $previousCode) -Force
+  Save-InstallState -Path $script:StatePath -State $script:State
+  Write-Host ''
+  Write-Host ('==================== Audio2text volvió a la versión {0} ====================' -f (Format-AppVersion $previousCode)) -ForegroundColor Green
+  Write-Host ('El código de {0} quedó en {1}, por si hace falta revisarlo.' -f $currentText, (Join-Path $script:Dir 'app-descartada'))
+  Start-Process $script:AppUrl
+}
+
+function Invoke-UpdateMain {
+  # Encuentra la instalación y lanza -Update o -Rollback.
+  $previous = Read-InstallState -Path $script:StatePath
+  $dir = $InstallDir
+  if (-not $dir -and $previous) { $dir = $previous.InstallDir }
+  if (-not $dir -and (Test-Path -LiteralPath 'C:\Audio2text\app\docker\docker-compose.yml')) { $dir = 'C:\Audio2text' }
+  if (-not $dir -or -not (Test-Path -LiteralPath (Join-Path $dir 'app\docker\docker-compose.yml'))) {
+    throw (New-ExitError -Code 3 -Message 'No se encontró una instalación de Audio2text. Indicá la carpeta con -InstallDir, o instalala con Instalar-Audio2text.bat.')
+  }
+  $script:Dir = (Resolve-Path -LiteralPath $dir).Path
+  if ($previous -and $previous.InstallDir -ieq $script:Dir) { $script:State = $previous }
+  else { $script:State = New-InstallState -InstallDir $script:Dir -Mode (Get-InstalledMode) -ModeReason 'Detectado al actualizar.'; 1..9 | ForEach-Object { Complete-Stage -State $script:State -Number $_ } }
+  $facts = $null
+  try { $facts = Get-SystemFacts; if ($facts.Nvidia) { $script:GpuName = $facts.Nvidia.Name } } catch { }
+  Set-InstallContext -InstallMode $script:State.Mode
+  if ($Rollback) { Invoke-Rollback } else { Invoke-Update }
+}
+
+# ---------------------------------------------------------------------------------------------
 # Programa principal
 # ---------------------------------------------------------------------------------------------
 $script:ExitCode = 0
@@ -1121,7 +1659,8 @@ $logPath = $null
 try {
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-  if (-not $DryRun -and -not (Test-IsAdmin)) {
+  # Actualizar y volver atrás no necesitan permisos de administrador: Docker y la carpeta ya son del usuario.
+  if (-not $DryRun -and -not $Update -and -not $Rollback -and -not (Test-IsAdmin)) {
     Write-Host 'El instalador necesita permisos de administrador; Windows te los va a pedir.'
     $argLine = ConvertTo-CommandLine (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath) + $script:ForwardArgs)
     $script:Relaunched = $true   # La ventana elevada hace su propia pausa al final.
@@ -1133,12 +1672,18 @@ try {
   }
 
   if ($DryRun) {
-    Write-Host 'Audio2text: simulación del instalador (no se instala ni se guarda nada).' -ForegroundColor Cyan
+    $what = if ($Update -or $Rollback) { 'del actualizador (no se cambia nada)' } else { 'del instalador (no se instala ni se guarda nada)' }
+    Write-Host "Audio2text: simulación $what." -ForegroundColor Cyan
   }
   else {
     $logPath = Start-InstallLog -LogDir $script:LogDir
     Unregister-Resume
     Write-Host "Audio2text: instalador · $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') · log: $logPath" -ForegroundColor Cyan
+  }
+
+  if ($Update -or $Rollback) {
+    Invoke-UpdateMain
+    throw (New-ExitError -Code 0 -Message '')
   }
 
   $previous = $null
@@ -1278,10 +1823,12 @@ try {
     throw (New-ExitError -Code 3 -Message ("No se puede instalar:`n  - " + ($problems -join "`n  - ")))
   }
 
-  # Si ya estaba todo hecho, se ofrece actualizar.
+  # Si ya estaba todo hecho, se ofrece actualizar con el actualizador (respaldo y vuelta atrás).
   if ((Get-NextStage -State $script:State) -gt 9 -and -not $Resume) {
-    if (Read-YesNo 'Audio2text ya está instalado. ¿Actualizarlo (bajar el código de nuevo, reconstruir y volver a medir)?' $false) {
-      Reset-StagesFrom -State $script:State -Number 5
+    if (Read-YesNo 'Audio2text ya está instalado. ¿Actualizarlo a la última versión publicada?' $false) {
+      Save-InstallState -Path $script:StatePath -State $script:State
+      Invoke-Update
+      throw (New-ExitError -Code 0 -Message '')
     }
   }
 

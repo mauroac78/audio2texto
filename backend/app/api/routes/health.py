@@ -20,13 +20,14 @@ from app.models.manager import ModelManager
 from app.pipeline.media import get_ffmpeg_version
 from app.queue.base import JobQueue
 from app.services.storage import StorageService
+from app.version import app_version
 
 router = APIRouter(tags=["system"])
 
 
 @router.get("/health", response_model=HealthResponse)
 def health() -> HealthResponse:
-    return HealthResponse(status="ok")
+    return HealthResponse(status="ok", version=app_version())
 
 
 @router.get("/system/status")
