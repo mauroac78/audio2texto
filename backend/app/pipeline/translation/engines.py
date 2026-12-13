@@ -641,6 +641,12 @@ class TranslateGemmaEngine:
                 torch.cuda.empty_cache()
 
 
+def transformers_model_complete(path: Path) -> bool:
+    """A transformers snapshot that finished downloading: Hugging Face writes each weights file
+    under .cache first and moves it in only once complete, so a cut download has none."""
+    return (path / "config.json").is_file() and any(path.glob("*.safetensors"))
+
+
 class HyMT3TranslationEngine:
     """Tencent Hy-MT3 1.8B (Apache-2.0): a translation LLM run with transformers (lazy) on GPU or CPU.
 
@@ -662,8 +668,7 @@ class HyMT3TranslationEngine:
         return self.models_dir / "translation" / self.MODEL_ID
 
     def _installed(self) -> bool:
-        mdir = self._model_dir()
-        return mdir.exists() and any(mdir.iterdir())
+        return transformers_model_complete(self._model_dir())
 
     def available_pairs(self) -> list[TranslationPair]:
         if not self._installed():

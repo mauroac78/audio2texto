@@ -135,6 +135,9 @@ Describe "Get-MissingTranslationModels" {
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
     (@(Get-MissingTranslationModels -ModelsDir $models -Mode Gpu) -join " ") | Should Be "hymt3"
     Set-Content -LiteralPath (Join-Path $dir 'config.json') -Value '{}'
+    # Cut download: config but no weights yet
+    (@(Get-MissingTranslationModels -ModelsDir $models -Mode Gpu) -join " ") | Should Be "hymt3"
+    Set-Content -LiteralPath (Join-Path $dir 'model.safetensors') -Value 'weights'
     @(Get-MissingTranslationModels -ModelsDir $models -Mode Gpu).Count | Should Be 0
   }
 }

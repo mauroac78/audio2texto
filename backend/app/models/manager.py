@@ -147,6 +147,10 @@ class ModelManager:
             # fail deep inside the worker; the smallest real Whisper weights are ~75 MB
             weights = path / "model.bin"
             return weights.is_file() and weights.stat().st_size >= MIN_WHISPER_WEIGHTS_BYTES
+        if entry.backend == "hymt3":
+            from app.pipeline.translation.engines import transformers_model_complete
+
+            return transformers_model_complete(path)
         return True
 
     def _assert_commercial_policy(self, entry: ModelEntry) -> None:

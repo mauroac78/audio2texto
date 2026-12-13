@@ -31,6 +31,7 @@ def _install_hymt3(tmp_path) -> None:
     target = tmp_path / "models" / "translation" / "hy-mt3-1.8b"
     target.mkdir(parents=True)
     (target / "config.json").write_text("{}", encoding="utf-8")
+    (target / "model.safetensors").write_bytes(b"weights")
 
 
 @pytest.fixture(autouse=True)
@@ -48,6 +49,17 @@ def test_hymt3_is_registered_as_a_commercial_translator_pinned_to_a_revision():
     assert entry.license == "Apache-2.0"
     assert entry.commercial_use == "true"
     assert len(entry.revision) == 40  # the commit that was measured, not a moving branch
+
+
+def test_a_cut_hymt3_download_does_not_count_as_installed(tmp_path):
+    target = tmp_path / "models" / "translation" / "hy-mt3-1.8b"
+    (target / ".cache" / "huggingface" / "download").mkdir(parents=True)
+    (target / "config.json").write_text("{}", encoding="utf-8")
+    manager = ModelManager(_settings(tmp_path, translator_backend="fake"))
+    assert manager.is_cached(manager.get_translator_entry("hymt3")) is False
+    assert [t["id"] for t in manager.get_capabilities()["translators"]] == ["fake"]
+    (target / "model.safetensors").write_bytes(b"weights")
+    assert manager.is_cached(manager.get_translator_entry("hymt3")) is True
 
 
 def test_hymt3_engine_prompt_pairs_and_factory(tmp_path):

@@ -247,7 +247,8 @@ function Get-MissingTranslationModels {
   $missing = @()
   foreach ($m in @((Get-ModeProfile -Mode $Mode).TranslationModels)) {
     $dir = Join-Path $ModelsDir $script:TranslationModelFolder[$m]
-    $present = (Test-Path -LiteralPath $dir) -and (@(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue).Count -gt 0)
+    # Hugging Face mueve los pesos a la carpeta solo cuando terminan de bajar: sin ellos, la descarga se cortó
+    $present = (Test-Path -LiteralPath (Join-Path $dir 'config.json')) -and (@(Get-ChildItem -LiteralPath $dir -Filter '*.safetensors' -File -ErrorAction SilentlyContinue).Count -gt 0)
     if (-not $present) { $missing += $m }
   }
   return $missing
