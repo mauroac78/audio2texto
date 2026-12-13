@@ -18,6 +18,9 @@ rem  caracteres acentuados y las etiquetas con fin de linea LF.
 rem ===========================================================================================
 setlocal
 
+rem Abierto desde PowerShell 7, Windows PowerShell heredaria sus modulos y fallaria al cargarlos.
+set "PSModulePath=%ProgramFiles%\WindowsPowerShell\Modules;%SystemRoot%\system32\WindowsPowerShell\v1.0\Modules"
+
 set "A2T_CACHE=%LOCALAPPDATA%\Audio2text\actualizador"
 set "A2T_PS1=%A2T_CACHE%\install.ps1"
 if not exist "%~dp0install.ps1" goto download

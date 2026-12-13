@@ -3,6 +3,12 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
+## [0.3.1] - 2026-12-13
+
+### Arreglos
+
+- El instalador y el actualizador fallaban al descomprimir el código si se abrían desde una terminal de PowerShell 7: Windows PowerShell cargaba módulos de PowerShell 7 que no funcionan en él. Con la falla, el actualizador volvía solo a la versión anterior, así que no se perdía nada. Desde el menú Inicio o con doble clic no pasaba.
+
 ## [0.3.0] - 2026-12-13
 
 ### Nuevo
@@ -68,6 +74,7 @@ Los números siguen [versionado semántico](https://semver.org/lang/es/): el del
 
 Primera versión: transcripción local con Whisper, separación de voces con pyannote, traducción, editor con línea de tiempo, exportaciones e instalador para Windows con GPU.
 
+[0.3.1]: https://github.com/mauroac78/audio2texto/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/mauroac78/audio2texto/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/mauroac78/audio2texto/compare/2f8c89b...v0.2.0
 [0.1.0]: https://github.com/mauroac78/audio2texto/tree/2f8c89b
