@@ -2,13 +2,15 @@
 
 Plataforma privada y **100 % operativa offline** (una vez descargados los modelos) para transcribir audio y video local (desde minutos hasta grabaciones de varias horas), detectar automáticamente el idioma, identificar hablantes (diarización), traducir por bloques con contexto y exportar en `.txt`, `.srt`, `.vtt` y `.json`.
 
+> **Versión 0.2.0** ([registro de cambios](CHANGELOG.md)): corrección a mano en el editor, acciones sobre el texto seleccionado y cambio de la cantidad de voces.
+>
 > **Estado actual:** **Etapa 1 + Etapa 2 completas (Docker, PostgreSQL, Rate Limiting, Google Colab e instalador de Windows)** — Web + API REST `/api/v1` + Worker local o en contenedores (`SQLite` / `PostgreSQL`) con ASR (`faster-whisper`), diarización (`pyannote-community-1` por defecto, `pyannote-3.1` opcional), traducción (`Argos OPUS-MT` / `CTranslate2`), suite de benchmarks local, notebook GPU en Colab e instalador de un solo archivo para Windows (Docker, GPU NVIDIA o CPU), probado en una RTX 5080.
 
 ---
 
 ## Tabla de contenidos
 
-1. [Qué está implementado hoy (Etapas 1 y 2)](#qué-está-implementado-hoy-etapas-1-y-2)
+1. [Qué está implementado hoy (versión 0.2.0)](#qué-está-implementado-hoy-versión-020)
 2. [Arquitectura y estructura del proyecto](#arquitectura-y-estructura-del-proyecto)
 3. [Cómo reproducirlo en otra computadora](#cómo-reproducirlo-en-otra-computadora)
    - [Requisitos previos](#requisitos-previos)
@@ -27,7 +29,7 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 
 ---
 
-## Qué está implementado hoy (Etapas 1 y 2)
+## Qué está implementado hoy (versión 0.2.0)
 
 ### Hito 1A — Núcleo backend y pipeline ASR
 - API REST versionada bajo `/api/v1` (`FastAPI`) con autenticación `X-API-Key` (claves `a2t_...` almacenadas como hash SHA-256), `GET /api/v1/health`, `GET /api/v1/system/status` y manejo uniforme de errores (`VALIDATION_ERROR`, `MODEL_NOT_ALLOWED`, `INSUFFICIENT_STORAGE`, etc.).
@@ -61,6 +63,17 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 - **Notebook GPU en Google Colab ([notebooks/benchmark_colab.ipynb](notebooks/benchmark_colab.ipynb))**: automatiza la evaluación en GPU (T4 / L4 / A100) de Whisper `medium`, `large-v3` y `large-v3-turbo` (`float16` / `int8_float16`, `sequential` / `batched`), diarización (`pyannote-3.1`) y comparación de traducción offline por `chrF` (`argos`, `madlad`, `m2m100`, `translategemma`).
 - **Instalador de Windows ([install/Instalar-Audio2text.bat](install/Instalar-Audio2text.bat))**: un solo archivo deja la app funcionando en Docker en una PC nueva. Elige GPU NVIDIA (RTX 20 / GTX 16 o posterior, driver ≥ 570) o CPU, instala WSL2 y Docker Desktop, descarga el código, construye las imágenes, descarga los modelos (revisando el token de Hugging Face al pegarlo), crea la API key y un acceso directo, y corre una prueba de rendimiento. Muestra avance con tiempo estimado, guarda un log por ejecución y retoma sola tras un reinicio. Detalle en [docs/deployment.md](docs/deployment.md#6-instalador-de-windows-una-pc-nueva-gpu-o-cpu).
 
+### Versión 0.2.0 — Revisión y corrección en el editor
+- **Corrección a mano de fragmentos**: doble clic (o `E`) abre un formulario para cambiar el texto, la traducción y quién habla, o para quitar el fragmento. El original se guarda en el propio `result.json`, así que todo se puede volver a como lo transcribió la app; `Ctrl+Z` / `Ctrl+Mayús+Z` deshacen y rehacen. Al cambiar el texto solo se recalculan los tiempos de las palabras que cambiaron.
+- **Acciones sobre el texto seleccionado**: al seleccionar palabras aparece una barra con «Corregir» (también entre varios fragmentos, con un campo por fragmento y un solo deshacer) y «Lo dice…», que parte el fragmento en los tiempos de las palabras y le da esa parte a otra voz. La parte más larga conserva la traducción; las demás quedan en «para revisar» con «Falta traducir esta parte».
+- **Cantidad de voces**: «Unir con…» junta una voz con otra (se deshace con «Separar de nuevo»), «Agregar voz» / «Nueva voz…» crean voces, incluso en transcripciones hechas sin separar voces, y una voz sin fragmentos se puede quitar. Las voces sin nombre se muestran como «Voz 1», «Voz 2»…
+- **Lista de transcripciones**: un lápiz indica cuántos fragmentos se corrigieron a mano (columna `edited_segments`, migración Alembic `0003`).
+- **Pantalla de ingreso** con ayuda para quien no tiene clave y opción «Recordar en este equipo»; mejor manejo con teclado y lector de pantalla en toda la app.
+- **API de edición** (cada cambio lleva `base_revision`; una revisión vieja responde `409 RESULT_CONFLICT`):
+  - `PATCH /api/v1/jobs/{id}/segments/{segment_id}`, `POST .../segments/{segment_id}/revert` y `POST .../segments/{segment_id}/split`.
+  - `POST /api/v1/jobs/{id}/speakers` (crear), `POST .../speakers/merge`, `POST .../speakers/merge/undo` y `POST .../speakers/{speaker_id}/delete`.
+- **Para actualizar una instalación existente**: respaldá la base antes de reconstruir; la API aplica sola la migración nueva (`alembic upgrade head`) al arrancar.
+
 ---
 
 ## Arquitectura y estructura del proyecto
@@ -68,6 +81,8 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 ```text
 Audio2text/
 ├── README.md
+├── CHANGELOG.md                  # Registro de cambios por versión
+├── PRODUCT.md                    # Para quién es la app y cómo debe sentirse (guía de diseño)
 ├── start_audio2text.bat          # Lanzador todo-en-uno para Windows
 ├── backend/
 │   ├── pyproject.toml            # Extras: api, worker-cpu, worker-gpu, postgres, diarization, translation, alignment, bench, dev
@@ -81,7 +96,7 @@ Audio2text/
 │   │   ├── models/               # registry.yaml (licencias) y ModelManager (capacidades)
 │   │   ├── pipeline/             # media, asr, diarization, alignment, translation/, subtitles, exporters, result_store
 │   │   ├── queue/                # JobQueue, SQLiteJobQueue, PostgresJobQueue y factory
-│   │   ├── services/             # uploads, jobs, dedup, hashing, retention, storage
+│   │   ├── services/             # uploads, jobs, dedup, hashing, retention, storage, transcript_edits
 │   │   ├── worker/               # Supervisor, worker.lock, child runner, IPC
 │   │   ├── cli.py                # CLI de administración
 │   │   └── main.py               # Entrada FastAPI + static SPA + embedded worker opcional
@@ -94,6 +109,7 @@ Audio2text/
 ├── notebooks/
 │   └── benchmark_colab.ipynb     # Benchmark GPU en Google Colab (Whisper large-v3/turbo, diarización y chrF)
 ├── web/                          # Frontend React 18 + TypeScript + Vite + Tailwind (compila en web/dist)
+├── .impeccable/shape/            # Planes de diseño de las funciones del editor
 └── docs/
     ├── compat-matrix.md          # Matriz de versiones fijadas
     ├── deployment.md             # Guía Docker (CPU/GPU), PostgreSQL, VPN privada, Caddy HTTPS e instalador de Windows
@@ -417,9 +433,11 @@ Todo modelo descargable se declara en [backend/app/models/registry.yaml](backend
 
 ## Documentación relacionada
 
+- [Registro de cambios](CHANGELOG.md)
 - [Especificación de diseño v3](docs/superpowers/specs/2026-12-03-audio2text-design-v2.md)
 - [Guía de despliegue Docker / GPU / HTTPS](docs/deployment.md)
 - [Instalador de Windows: diseño](docs/superpowers/specs/2026-12-11-instalador-windows-docker-design.md) y [plan de implementación](docs/superpowers/plans/2026-12-11-instalador-windows-docker.md)
+- Planes del editor: [edición de fragmentos](.impeccable/shape/2026-12-12-edicion-de-fragmentos.md) y [voces y selección](.impeccable/shape/2026-12-12-voces-y-seleccion.md)
 - [Notebook de benchmark GPU en Google Colab](notebooks/benchmark_colab.ipynb)
 - [Matriz de compatibilidad](docs/compat-matrix.md)
 - [Inventario y licencias de datasets](docs/benchmarks/DATASETS.md)
