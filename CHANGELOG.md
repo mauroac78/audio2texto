@@ -20,6 +20,7 @@ Los números siguen [versionado semántico](https://semver.org/lang/es/): el del
 ### Para quien actualiza
 
 - Al actualizar una instalación GPU se bajan unos 3,6 GB más (Hy-MT3).
+- El actualizador de la 0.3 todavía no conoce Hy-MT3. Al pasar a la 0.4.0 puede pedir el token de Hugging Face: presioná Enter y la identificación de hablantes sigue funcionando. Se sigue traduciendo con Argos hasta que se baje Hy-MT3: abrí otra vez «Actualizar Audio2text» y aceptá reinstalar la 0.4.0, o esperá a la próxima actualización.
 - Volver a la 0.3 con «Volver a la versión anterior» funciona; las transcripciones traducidas con Hy-MT3 conservan su traducción.
 
 ## [0.3.1] - 2026-12-13
