@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from app.api.routes import auth, dedup, health, jobs, uploads
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError, register_error_handlers
+from app.version import app_version
 from app.core.logging import configure_logging, get_logger
 from app.core.rate_limit import (
     SlidingWindowRateLimiter,
@@ -86,7 +87,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 supervisor.stop()
             engine.dispose()
 
-    app = FastAPI(title="Audio2text API", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="Audio2text API", version=app_version(), lifespan=lifespan)
     register_error_handlers(app)
 
     if cfg.cors_origins_list:

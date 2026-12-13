@@ -43,7 +43,7 @@ param(
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
-foreach ($moduleName in 'Progress', 'Mode', 'Detect', 'State', 'Runner', 'Bench') {
+foreach ($moduleName in 'Progress', 'Mode', 'Detect', 'State', 'Runner', 'Bench', 'Update') {
   Import-Module (Join-Path $PSScriptRoot "lib\$moduleName.psm1") -Force -DisableNameChecking
 }
 

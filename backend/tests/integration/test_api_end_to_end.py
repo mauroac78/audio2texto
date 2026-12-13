@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.main import create_app
+from app.version import app_version
 
 
 def _make_wav_bytes(tmp_path) -> bytes:
@@ -96,7 +97,7 @@ def test_api_health_auth_system_status_and_ml_isolation(tmp_path):
         # Health is public and minimal
         h = client.get("/api/v1/health")
         assert h.status_code == 200
-        assert h.json() == {"status": "ok"}
+        assert h.json() == {"status": "ok", "version": app_version()}
 
         # Protected endpoints reject missing/bad key
         r_unauth = client.get("/api/v1/system/status")

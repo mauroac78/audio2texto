@@ -108,6 +108,8 @@ class JobListResponse(BaseModel):
 
 class HealthResponse(BaseModel):
     status: str = "ok"
+    # Lets the updater check which version answered without an API key
+    version: str
 
 
 class AuthVerifyResponse(BaseModel):

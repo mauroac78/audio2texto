@@ -8,7 +8,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[3]
 INSTALL = REPO_ROOT / "install"
 BAT = INSTALL / "Instalar-Audio2text.bat"
-MODULES = ("Progress", "Mode", "Detect", "State", "Runner", "Bench")
+MODULES = ("Progress", "Mode", "Detect", "State", "Runner", "Bench", "Update")
 RAW_BASE = "raw.githubusercontent.com/mauroac78/audio2texto/master/install/"
 
 
