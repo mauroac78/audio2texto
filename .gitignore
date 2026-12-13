@@ -48,3 +48,13 @@ __pycache__/
 # Entornos virtuales
 venv/
 .venv/
+
+# Claude Code: configuración de cada equipo (permisos, servidores de prueba)
+.claude/settings.local.json
+.claude/launch.json
+# Herramienta de diseño impeccable: se reinstala con la herramienta
+.claude/skills/
+.claude/agents/
+# impeccable: consentimiento local y caché
+.impeccable/config.local.json
+.impeccable/hook.cache.json
