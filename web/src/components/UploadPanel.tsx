@@ -8,6 +8,7 @@ import {
 } from "../api/client";
 import { describeError } from "../lib/errors";
 import { formatMegabytes, languageName } from "../lib/format";
+import { pickTranslator, translatorHint, translatorLabel, translatorsFor } from "../lib/translators";
 import { btnPrimary, btnSecondarySm, focusRing, hintText, inputBase, labelText } from "../lib/ui";
 import { IconUpload } from "./icons";
 import {
@@ -105,6 +106,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
   const [diarizationModel, setDiarizationModel] = useState("");
   const [numSpeakers, setNumSpeakers] = useState("");
   const [translateTo, setTranslateTo] = useState("");
+  const [translator, setTranslator] = useState("");
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [initialPrompt, setInitialPrompt] = useState("");
   const [hotwordsRaw, setHotwordsRaw] = useState("");
@@ -172,6 +174,10 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
   const effectiveTranslateTo = availableTargetOptions.some(([tgt]) => tgt === translateTo)
     ? translateTo
     : "";
+  // Translators able to do this language pair; the picker shows only when there is a choice
+  const translatorOptions = translatorsFor(capabilities?.translators || [], language, effectiveTranslateTo);
+  const effectiveTranslator = pickTranslator(translatorOptions, translator, capabilities?.default_translator);
+  const effectiveTranslatorHint = effectiveTranslator ? translatorHint(effectiveTranslator) : null;
   const allowedModels = systemStatus?.allowed_models || ["small"];
   const cachedModels = new Set(capabilities?.asr_models_cached || []);
   // Offline server: a model that is not downloaded would fail inside the worker, so it can't be picked
@@ -202,6 +208,8 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
           ? Number(numSpeakers)
           : null,
       translate_to: translationAvailable && effectiveTranslateTo ? effectiveTranslateTo : null,
+      translator:
+        translationAvailable && effectiveTranslateTo && effectiveTranslator ? effectiveTranslator : null,
       initial_prompt: initialPrompt.trim() || null,
       hotwords: hotwords.length > 0 ? hotwords : null,
       audio_track: audioTrack,
@@ -622,6 +630,32 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
               ? "El texto original se conserva."
               : "No hay traducciones instaladas en este servidor."}
           </p>
+          {translatorOptions.length > 1 && (
+            <div className="mt-3">
+              <label htmlFor="upload-translator" className={labelText}>
+                Traductor
+              </label>
+              <select
+                id="upload-translator"
+                value={effectiveTranslator}
+                onChange={(e) => setTranslator(e.target.value)}
+                disabled={busy}
+                aria-describedby={effectiveTranslatorHint ? "upload-translator-hint" : undefined}
+                className={fieldSelect}
+              >
+                {translatorOptions.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {translatorLabel(t.id)}
+                  </option>
+                ))}
+              </select>
+              {effectiveTranslatorHint && (
+                <p id="upload-translator-hint" className={`mt-1 ${hintText}`}>
+                  {effectiveTranslatorHint}
+                </p>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

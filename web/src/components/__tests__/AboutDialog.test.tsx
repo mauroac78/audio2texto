@@ -102,6 +102,30 @@ describe("AboutDialog", () => {
     expect(host.textContent).toContain("NVIDIA GeForce RTX 5080 Laptop GPU");
   });
 
+  it("lists the installed translators on the Server tab", () => {
+    act(() => {
+      root.render(
+        <AboutDialog
+          open
+          systemStatus={{
+            ...status,
+            capabilities: {
+              ...status.capabilities,
+              translators: [
+                { id: "hymt3", pairs: [{ source: "es", target: "en" }] },
+                { id: "argos", pairs: [{ source: "es", target: "en" }] },
+              ],
+              default_translator: "hymt3",
+            },
+          }}
+          onClose={vi.fn()}
+        />,
+      );
+    });
+    act(() => tab("Servidor").click());
+    expect(host.textContent).toContain("Hy-MT3, Argos");
+  });
+
   it("names the CPU plainly when there is no GPU", () => {
     render();
     act(() => tab("Servidor").click());

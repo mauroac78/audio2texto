@@ -3,6 +3,25 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
+## [0.4.0] - 2026-12-13
+
+### Nuevo
+
+- **Traductor de mejor calidad: Hy-MT3 1.8B** (Tencent, licencia Apache-2.0). Medido en una RTX 5080 con 200 oraciones de noticias por dirección: COMET 86,4 de inglés a español y 87,2 de español a inglés, contra 81,3 y 84,2 de Argos. Usa unos 4 GB de memoria de la placa de video y traduce una hora de audio en 3 a 4 minutos.
+- **Elegir el traductor en cada transcripción.** Al subir un archivo y elegir a qué idioma traducir, aparece «Traductor» con los que están descargados: «Mejor calidad · Hy-MT3» o «Rápida · Argos».
+- El editor muestra con qué traductor se tradujo, por ejemplo «Español → Inglés (Hy-MT3)».
+
+### Cambios
+
+- En el modo GPU, el instalador baja Hy-MT3 y lo deja elegido por defecto. En CPU se sigue traduciendo con Argos, porque Hy-MT3 tarda demasiado sin placa de video.
+- Si la descarga de Hy-MT3 falla, la instalación sigue y se traduce con Argos; el actualizador lo vuelve a intentar la próxima vez.
+- El actualizador construye las imágenes antes de bajar modelos, así la descarga usa la versión nueva, y no vuelve a pedir el token de Hugging Face si pyannote ya está descargado.
+
+### Para quien actualiza
+
+- Al actualizar una instalación GPU se bajan unos 3,6 GB más (Hy-MT3).
+- Volver a la 0.3 con «Volver a la versión anterior» funciona; las transcripciones traducidas con Hy-MT3 conservan su traducción.
+
 ## [0.3.1] - 2026-12-13
 
 ### Arreglos
@@ -74,6 +93,7 @@ Los números siguen [versionado semántico](https://semver.org/lang/es/): el del
 
 Primera versión: transcripción local con Whisper, separación de voces con pyannote, traducción, editor con línea de tiempo, exportaciones e instalador para Windows con GPU.
 
+[0.4.0]: https://github.com/mauroac78/audio2texto/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/mauroac78/audio2texto/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/mauroac78/audio2texto/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/mauroac78/audio2texto/compare/2f8c89b...v0.2.0

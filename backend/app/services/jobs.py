@@ -101,34 +101,55 @@ def validate_job_options(
                     status_code=400,
                     details={"diarization_model": effective_diar_model},
                 )
+    effective_translator: str | None = None
     if options.translate_to:
-        translator = model_manager.get_translator_entry()
+        translators = {str(t["id"]): t for t in capabilities.get("translators", [])}
+        requested = (options.translator or "").strip().lower() or None
+        if requested is not None and requested not in translators:
+            raise AppError(
+                code="TRANSLATOR_UNAVAILABLE",
+                message=f"El traductor '{requested}' no está instalado en este servidor.",
+                status_code=400,
+                details={"translator": requested, "available": sorted(translators)},
+            )
+        effective_translator = (
+            requested
+            or capabilities.get("default_translator")
+            or settings.translator_backend.strip().lower()
+        )
+        translator = model_manager.get_translator_entry(effective_translator)
         if translator is not None:
             model_manager._assert_commercial_policy(translator)
+        chosen_pairs = (
+            translators[effective_translator]["pairs"]
+            if effective_translator in translators
+            else capabilities.get("translation_pairs", [])
+        )
         tgt = options.translate_to.strip().lower()
         if options.language is not None:
             src = options.language.strip().lower()
             if src != tgt:
                 supported_pairs = {
                     (str(p["source"]).lower(), str(p["target"]).lower())
-                    for p in capabilities.get("translation_pairs", [])
+                    for p in chosen_pairs
                 }
                 if (src, tgt) not in supported_pairs:
                     raise AppError(
                         code="TRANSLATION_PAIR_UNSUPPORTED",
                         message=(
                             f"Translation pair '{src} -> {tgt}' is not supported by "
-                            f"backend '{capabilities.get('translation_backend')}'."
+                            f"backend '{effective_translator}'."
                         ),
                         status_code=400,
                         details={
                             "source": src,
                             "target": tgt,
-                            "backend": capabilities.get("translation_backend"),
+                            "backend": effective_translator,
                         },
                     )
     data = options.model_dump()
     data["diarization_model"] = effective_diar_model
+    data["translator"] = effective_translator
     if data.get("hotwords") is not None:
         data["hotwords"] = " ".join(data["hotwords"])
     return data
@@ -157,6 +178,7 @@ def _extract_summary_config(job: Job) -> dict[str, Any]:
             or opts.get("diarization_model")
         ),
         "translate_to": opts.get("translate_to"),
+        "translator": eng.get("translation") or opts.get("translator"),
         "device": eng.get("device") or eff.get("device"),
         "compute_type": eng.get("compute_type") or eff.get("compute_type"),
         "duration_seconds": job.duration_seconds,

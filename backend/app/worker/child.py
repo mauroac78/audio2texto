@@ -446,7 +446,9 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
             else:
                 t_tr = time.perf_counter()
                 try:
-                    tr_backend = str(payload.get("translator_backend", "argos"))
+                    tr_backend = str(
+                        options.get("translator") or payload.get("translator_backend", "argos")
+                    )
                     tr_engine = create_translation_engine(
                         tr_backend,
                         models_dir=models_dir,

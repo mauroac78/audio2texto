@@ -13,6 +13,9 @@ from app.core.errors import AppError
 
 _CORE_MULTILINGUAL_CODES: tuple[str, ...] = ("es", "en", "pt", "fr", "de", "it", "ja", "zh")
 _FAKE_CODES: tuple[str, ...] = ("es", "en", "pt", "fr")
+# Translators that work as downloaded and can be offered side by side for each job. The configured
+# TRANSLATOR_BACKEND is always offered too (and is the default), as before.
+SELECTABLE_TRANSLATORS: tuple[str, ...] = ("argos", "hymt3")
 
 
 def discover_argos_pairs(search_dirs: list[Path]) -> list[dict[str, Any]]:
@@ -178,8 +181,8 @@ class ModelManager:
         self._assert_commercial_policy(entry)
         return entry
 
-    def get_translator_entry(self) -> ModelEntry | None:
-        return self.registry.by_alias("translation", self.settings.translator_backend)
+    def get_translator_entry(self, alias: str | None = None) -> ModelEntry | None:
+        return self.registry.by_alias("translation", alias or self.settings.translator_backend)
 
     def get_diarization_entries(self) -> list[ModelEntry]:
         return [
@@ -221,6 +224,11 @@ class ModelManager:
             translator.commercial_use != "false" or self.settings.allow_noncommercial_models
         ):
             entries.append(translator)
+        # Plus any other translator installed for jobs to pick
+        for translator_info in self.get_translators():
+            other = self.get_translator_entry(translator_info["id"])
+            if other and other not in entries:
+                entries.append(other)
         for diar in self.get_diarization_entries():
             if self.is_cached(diar) or self.settings.hf_token:
                 entries.append(diar)
@@ -243,15 +251,11 @@ class ModelManager:
         ]
 
     def _discover_translation_pairs(self) -> list[dict[str, Any]]:
-        backend = self.settings.translator_backend.strip().lower()
-        if backend == "fake":
-            return [
-                {"source": s, "target": t, "pivot": False}
-                for s in _FAKE_CODES
-                for t in _FAKE_CODES
-                if s != t
-            ]
-        if backend == "fake_fail":
+        return self._translation_pairs_for(self.settings.translator_backend)
+
+    def _translation_pairs_for(self, backend: str) -> list[dict[str, Any]]:
+        backend = backend.strip().lower()
+        if backend in {"fake", "fake_fail"}:
             return [
                 {"source": s, "target": t, "pivot": False}
                 for s in _FAKE_CODES
@@ -269,7 +273,7 @@ class ModelManager:
             dirs.append(Path.home() / ".local" / "share" / "argos-translate" / "packages")
             return discover_argos_pairs(dirs)
 
-        entry = self.get_translator_entry()
+        entry = self.get_translator_entry(backend)
         if entry is None:
             return []
         if entry.commercial_use == "false" and not self.settings.allow_noncommercial_models:
@@ -282,6 +286,17 @@ class ModelManager:
             for t in _CORE_MULTILINGUAL_CODES
             if s != t
         ]
+
+    def get_translators(self) -> list[dict[str, Any]]:
+        """Installed translators a job can pick, the configured default first; each with its pairs."""
+        default = self.settings.translator_backend.strip().lower()
+        aliases = [default, *(a for a in SELECTABLE_TRANSLATORS if a != default)]
+        translators: list[dict[str, Any]] = []
+        for alias in aliases:
+            pairs = self._translation_pairs_for(alias)
+            if pairs:
+                translators.append({"id": alias, "pairs": pairs})
+        return translators
 
     def get_capabilities(self) -> dict[str, Any]:
         cached_asr = [
@@ -311,6 +326,17 @@ class ModelManager:
                 default_diar = diar_models_cached[0]
             else:
                 default_diar = self.settings.default_diarization_model
+        translators = self.get_translators()
+        default_translator = translators[0]["id"] if translators else None
+        # Every pair some installed translator offers (each translator lists its own in "translators")
+        pair_pivot: dict[tuple[str, str], bool] = {}
+        for t in translators:
+            for p in t["pairs"]:
+                key = (str(p["source"]), str(p["target"]))
+                pair_pivot[key] = pair_pivot.get(key, True) and bool(p.get("pivot", False))
+        translation_pairs = [
+            {"source": s, "target": t, "pivot": pivot} for (s, t), pivot in pair_pivot.items()
+        ]
         return {
             "asr_models_allowed": self.settings.allowed_models_list,
             "asr_models_cached": cached_asr,
@@ -318,8 +344,10 @@ class ModelManager:
             "diarization_models_available": diar_models_available,
             "diarization_models_cached": diar_models_cached,
             "default_diarization_model": default_diar,
-            "translation_backend": self.settings.translator_backend,
-            "translation_pairs": self._discover_translation_pairs(),
+            "translation_backend": default_translator or self.settings.translator_backend,
+            "translation_pairs": translation_pairs,
+            "translators": translators,
+            "default_translator": default_translator,
             "allow_noncommercial_models": self.settings.allow_noncommercial_models,
             "offline_mode": self.settings.hf_hub_offline,
         }

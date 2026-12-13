@@ -20,6 +20,12 @@ $script:ModelSizeBytes = @{
   'large-v3-turbo'       = 1620MB
   'pyannote-community-1' = 35MB
   'argos'                = 400MB
+  'hymt3'                = 3650MB
+}
+
+# Carpeta (dentro de models) donde download_models.py deja cada traductor que se baja aparte.
+$script:TranslationModelFolder = @{
+  'hymt3' = 'translation\hy-mt3-1.8b'
 }
 
 function Resolve-InstallMode {
@@ -87,7 +93,9 @@ function Get-ModeProfile {
       BenchmarkArgs    = @('--device', 'cuda', '--compute-type', 'float16')
       BenchmarkModels  = @('small', 'medium', 'large-v3-turbo', 'large-v3')
       LongSample       = $true
-      ModeEnv          = [ordered]@{ GPU_COMPUTE_TYPE = 'float16' }
+      # Traductor de mejor calidad (Hy-MT3 1.8B, ~4 GB de VRAM); Argos queda para elegir en cada transcripción.
+      TranslationModels = @('hymt3')
+      ModeEnv          = [ordered]@{ GPU_COMPUTE_TYPE = 'float16'; TRANSLATOR_BACKEND = 'hymt3' }
     }
   }
   else {
@@ -103,12 +111,14 @@ function Get-ModeProfile {
       BenchmarkArgs    = @('--device', 'cpu', '--compute-type', 'int8')
       BenchmarkModels  = @('tiny', 'base', 'small', 'large-v3-turbo')
       LongSample       = $false
+      # Hy-MT3 en CPU tarda demasiado: se traduce con Argos.
+      TranslationModels = @()
       ModeEnv          = [ordered]@{}
     }
   }
   $p.ModelSizeBytes = $script:ModelSizeBytes.Clone()
   $total = [long]0
-  foreach ($m in ($p.DownloadModels + @('pyannote-community-1', 'argos'))) { $total += $script:ModelSizeBytes[$m] }
+  foreach ($m in ($p.DownloadModels + @('pyannote-community-1', 'argos') + $p.TranslationModels)) { $total += $script:ModelSizeBytes[$m] }
   $p.ExpectedModelBytes = $total
   return $p
 }
@@ -149,7 +159,7 @@ function Merge-DockerEnv {
   foreach ($k in $common.Keys) { $managed[$k] = $common[$k] }
   foreach ($k in $prof.ModeEnv.Keys) { $managed[$k] = $prof.ModeEnv[$k] }
   # Claves que pertenecen a un modo: se quitan si el modo actual no las usa.
-  $modeOnly = @('GPU_COMPUTE_TYPE')
+  $modeOnly = @('GPU_COMPUTE_TYPE', 'TRANSLATOR_BACKEND')
 
   $lines = New-Object System.Collections.Generic.List[string]
   $seen = @{}
@@ -230,4 +240,17 @@ function Get-SpaceShortfall {
   return $out
 }
 
-Export-ModuleMember -Function Resolve-InstallMode, Get-ModeProfile, Merge-DockerEnv, Test-InstallDirCandidate, Get-SpaceShortfall, New-RandomPassword
+function Get-MissingTranslationModels {
+  # Traductores del modo que todavía no están en la carpeta de modelos (por ejemplo, si falló la descarga).
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][string]$ModelsDir, [Parameter(Mandatory)][ValidateSet('Gpu', 'Cpu')][string]$Mode)
+  $missing = @()
+  foreach ($m in @((Get-ModeProfile -Mode $Mode).TranslationModels)) {
+    $dir = Join-Path $ModelsDir $script:TranslationModelFolder[$m]
+    $present = (Test-Path -LiteralPath $dir) -and (@(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue).Count -gt 0)
+    if (-not $present) { $missing += $m }
+  }
+  return $missing
+}
+
+Export-ModuleMember -Function Resolve-InstallMode, Get-ModeProfile, Merge-DockerEnv, Get-MissingTranslationModels, Test-InstallDirCandidate, Get-SpaceShortfall, New-RandomPassword

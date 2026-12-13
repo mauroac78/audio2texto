@@ -115,15 +115,38 @@ Describe "Get-ModeProfile" {
   It "expected bytes add up whisper models, pyannote and argos" {
     (Get-ModeProfile -Mode Cpu).ExpectedModelBytes | Should Be ((75 + 145 + 484 + 1620 + 35 + 400) * 1MB)
   }
+  It "GPU also downloads Hy-MT3 and makes it the default translator; CPU stays on Argos" {
+    $gpu = Get-ModeProfile -Mode Gpu
+    ($gpu.TranslationModels -join " ") | Should Be "hymt3"
+    $gpu.ModeEnv['TRANSLATOR_BACKEND'] | Should Be "hymt3"
+    $gpu.ExpectedModelBytes | Should Be ((484 + 1530 + 3090 + 1620 + 35 + 400 + 3650) * 1MB)
+    $cpu = Get-ModeProfile -Mode Cpu
+    @($cpu.TranslationModels).Count | Should Be 0
+    $cpu.ModeEnv.Contains('TRANSLATOR_BACKEND') | Should Be $false
+  }
+}
+
+Describe "Get-MissingTranslationModels" {
+  It "lists Hy-MT3 for GPU until its folder has files, and nothing for CPU" {
+    $models = Join-Path $TestDrive 'models-tr'
+    (@(Get-MissingTranslationModels -ModelsDir $models -Mode Gpu) -join " ") | Should Be "hymt3"
+    @(Get-MissingTranslationModels -ModelsDir $models -Mode Cpu).Count | Should Be 0
+    $dir = Join-Path $models 'translation\hy-mt3-1.8b'
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    (@(Get-MissingTranslationModels -ModelsDir $models -Mode Gpu) -join " ") | Should Be "hymt3"
+    Set-Content -LiteralPath (Join-Path $dir 'config.json') -Value '{}'
+    @(Get-MissingTranslationModels -ModelsDir $models -Mode Gpu).Count | Should Be 0
+  }
 }
 
 Describe "Merge-DockerEnv" {
   It "keeps the password and unknown keys, switches mode keys, uses forward slashes with spaces/accents" {
-    $old = "POSTGRES_PASSWORD=keepme`nCUSTOM=1`nGPU_COMPUTE_TYPE=float16`nALLOWED_MODELS=x"
+    $old = "POSTGRES_PASSWORD=keepme`nCUSTOM=1`nGPU_COMPUTE_TYPE=float16`nTRANSLATOR_BACKEND=hymt3`nALLOWED_MODELS=x"
     $t = Merge-DockerEnv -ExistingText $old -Mode Cpu -ModelsDir "D:\Mis Apps\Martín\models"
     $t | Should Match "(?m)^POSTGRES_PASSWORD=keepme$"
     $t | Should Match "(?m)^CUSTOM=1$"
     $t | Should Not Match "GPU_COMPUTE_TYPE"
+    $t | Should Not Match "TRANSLATOR_BACKEND"
     $t | Should Match "(?m)^ALLOWED_MODELS=tiny,base,small,large-v3-turbo$"
     $t | Should Match "(?m)^DEFAULT_WHISPER_MODEL=small$"
     $t | Should Match "(?m)^MODELS_HOST_DIR=D:/Mis Apps/Martín/models$"
@@ -132,6 +155,7 @@ Describe "Merge-DockerEnv" {
   It "writes the GPU keys and common keys" {
     $t = Merge-DockerEnv -ExistingText $null -Mode Gpu -ModelsDir "C:\A\models"
     $t | Should Match "(?m)^GPU_COMPUTE_TYPE=float16$"
+    $t | Should Match "(?m)^TRANSLATOR_BACKEND=hymt3$"
     $t | Should Match "(?m)^DEFAULT_WHISPER_MODEL=large-v3-turbo$"
     $t | Should Match "(?m)^DEFAULT_DIARIZATION_MODEL=pyannote-community-1$"
     $t | Should Match "(?m)^KEEP_PLAYBACK_AUDIO=true$"

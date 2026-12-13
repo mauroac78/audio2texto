@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "audio2text-backend"
-version = "0.3.1"
+version = "0.4.0"
 description = "Audio2text modular backend API and worker"
 requires-python = ">=3.11"
 dependencies = []
@@ -45,6 +45,10 @@ translation = [
     "argostranslate>=1.9.6,<2.0.0",
     "ctranslate2>=4.5.0,<5.0.0",
     "sentencepiece>=0.2.0,<1.0.0",
+]
+# Translation LLMs run with transformers (Hy-MT3). <5 keeps huggingface-hub below 1.0 like the rest.
+translation-llm = [
+    "transformers>=4.57,<5",
 ]
 alignment = [
     "whisperx>=3.1.0,<4.0.0",

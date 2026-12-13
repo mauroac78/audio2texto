@@ -44,6 +44,7 @@ import {
   SelectionLayer,
 } from "../lib/selection";
 import { ThemeMode } from "../lib/theme";
+import { translatorName } from "../lib/translators";
 import { btnGhostIcon, btnSecondarySm, focusRing, inputBase, toggleOff, toggleOn } from "../lib/ui";
 import { Dialog } from "./Dialog";
 import { ExportMenu } from "./ExportMenu";
@@ -1045,7 +1046,11 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   const metaParts = [
     kind === "video" ? "Video" : "Audio",
     durationLabel,
-    detectedName && result?.translated_to ? `${detectedName} → ${translatedLangName}` : detectedName || null,
+    detectedName && result?.translated_to
+      ? `${detectedName} → ${translatedLangName}${
+          result.translation_backend ? ` (${translatorName(result.translation_backend)})` : ""
+        }`
+      : detectedName || null,
     speakerCount > 0 ? `${speakerCount} ${speakerCount === 1 ? "voz" : "voces"}` : null,
   ].filter(Boolean);
 
