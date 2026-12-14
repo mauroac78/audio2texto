@@ -234,6 +234,7 @@ export const SegmentEditor: React.FC<SegmentEditorProps> = ({
     <div
       ref={boxRef}
       role="group"
+      data-segment-editor=""
       aria-label={`Corregir el fragmento de ${formatClock(segment.start)}`}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}

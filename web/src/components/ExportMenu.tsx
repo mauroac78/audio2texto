@@ -98,7 +98,9 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    panelRef.current?.querySelector<HTMLElement>("input, button")?.focus();
+    // Start on the chosen format, not on the summary's "Ir a revisar" above it
+    const panel = panelRef.current;
+    (panel?.querySelector<HTMLElement>("input:checked") ?? panel?.querySelector<HTMLElement>("input, button"))?.focus();
     const onDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
     };

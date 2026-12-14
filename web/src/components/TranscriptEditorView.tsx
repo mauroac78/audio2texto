@@ -148,7 +148,7 @@ const SHORTCUT_GROUPS: Array<{ title: string; items: Array<[string, string]> }> 
   {
     title: "Corregir",
     items: [
-      ["Lápiz, doble clic o E", "Corregir el fragmento (con E: el buscado, el que revisás o el que suena)"],
+      ["Lápiz, doble clic o E", "Corregir el fragmento (con E: el del párrafo enfocado, el buscado, el que revisás o el que suena)"],
       ["Seleccionar palabras", "Corregir solo esas palabras o elegir quién las dice (parte el fragmento)"],
       ["Mayús+flechas en el formulario", "Seleccionar palabras para pasárselas a otra voz"],
       ["Ctrl+Z / Ctrl+Mayús+Z", "Deshacer o rehacer la última corrección, partición o unión de voces"],
@@ -167,6 +167,7 @@ const SHORTCUT_GROUPS: Array<{ title: string; items: Array<[string, string]> }> 
   {
     title: "En todo el editor",
     items: [
+      ["Tab al entrar al texto", "Aparece «Saltar al reproductor»"],
       ["Esc", "Limpiar la búsqueda o cerrar un panel"],
       ["?", "Mostrar esta ayuda"],
     ],
@@ -247,6 +248,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   const undoRef = useRef<EditEntry[]>([]);
   const redoRef = useRef<EditEntry[]>([]);
   const returnFocusRef = useRef<HTMLElement | null>(null);
+  const lastEditedIdRef = useRef<number | null>(null);
   const followBeforeEditRef = useRef<boolean | null>(null);
 
   // Load detail / result, polling while the job is active; "Reintentar" bumps the attempt
@@ -507,6 +509,19 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   };
   useEffect(() => setPen(null), [segments, effLang, wideBoth, editingSegId, keyIdeasOpen]);
   useEffect(() => cancelPenHide, []);
+  const placePen = (span: HTMLElement | null) => {
+    const scroller = docScrollRef.current;
+    if (editingSegId !== null || !span || !scroller) return;
+    cancelPenHide();
+    const first = span.getClientRects()[0];
+    if (!first) return;
+    const box = scroller.getBoundingClientRect();
+    const left = first.left - box.left + scroller.scrollLeft - 32;
+    if (left < 8) return; // no gutter (phones): selecting words or "Ver por fragmentos" corrects there
+    const segId = Number(span.getAttribute("data-seg-id"));
+    const top = first.top - box.top + scroller.scrollTop + first.height / 2;
+    setPen((prev) => (prev && prev.segId === segId && prev.top === top && prev.left === left ? prev : { segId, top, left }));
+  };
 
   const paragraphCache = useMemo(
     () => new Map<number, React.ReactNode>(),
@@ -791,6 +806,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       setAutoFollow(false);
       setEditedInfoId(null);
       returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      lastEditedIdRef.current = id;
       setEditingSegId(id);
     },
     []
@@ -804,7 +820,17 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     }
     window.requestAnimationFrame(() => {
       const el = returnFocusRef.current;
-      if (el && el.isConnected && el.offsetParent !== null && !el.closest('[role="group"]')) el.focus();
+      // Back to what opened the form (the review's "Corregir", a pencil…), unless it was inside the form itself
+      if (el && el.isConnected && el.offsetParent !== null && !el.closest("[data-segment-editor]")) {
+        el.focus();
+        return;
+      }
+      // The control was re-rendered while the form was open: its new copy, or the paragraph's time
+      const holders = Array.from(document.querySelectorAll<HTMLElement>(`[data-seg-id="${lastEditedIdRef.current}"]`));
+      const again =
+        holders.map((h) => h.querySelector<HTMLElement>("button")).find(Boolean) ??
+        holders[0]?.closest("article section")?.querySelector<HTMLElement>('button[aria-label^="Reproducir desde"]');
+      if (again && el && el.tagName === "BUTTON" && !el.closest("[data-segment-editor]")) again.focus();
       else sectionRef.current?.focus();
     });
   }, []);
@@ -884,12 +910,23 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
 
   /** The fragment E acts on: the current search match, the one under review, or the one playing. */
   const editFocusedSegment = () => {
+    // What has keyboard focus wins: a fragment's own control, or the paragraph whose time is focused
+    const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const inDoc = focused && docScrollRef.current?.contains(focused) ? focused : null;
+    const holder =
+      inDoc?.closest<HTMLElement>("[data-seg-id]") ??
+      inDoc?.closest("article section")?.querySelector<HTMLElement>("[data-seg-id]") ??
+      null;
+    if (holder) {
+      openEditor(Number(holder.getAttribute("data-seg-id")));
+      return;
+    }
     let idx = -1;
     if (q && matchCount > 0) idx = currentMatchSeg;
     else if (reviewCursor >= 0 && reviewIndices[reviewCursor] !== undefined) idx = reviewIndices[reviewCursor];
     else if (activePos.segmentIndex >= 0) idx = activePos.segmentIndex;
     if (idx < 0 || !segments[idx]) {
-      showNotice("Para corregir con el teclado, buscá un texto, recorré los fragmentos para revisar o reproducí el audio.");
+      showNotice("Para corregir con el teclado, llegá con Tab a la hora de un párrafo, buscá un texto, recorré los fragmentos para revisar o reproducí el audio.");
       return;
     }
     revealSegment(idx);
@@ -1077,6 +1114,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     return (
       <span
         data-seg={withAnchor ? segIdx : undefined}
+        data-seg-id={seg.id}
         onDoubleClick={(e) => {
           e.preventDefault();
           window.getSelection()?.removeAllRanges();
@@ -1100,7 +1138,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             }}
             aria-label={`Corregido a mano, ${formatClock(seg.start)}: ver el original`}
             title="Corregido a mano · ver el original"
-            className={`mx-0.5 inline-flex h-5 w-5 items-center justify-center rounded align-text-bottom text-indigo-700 hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-500/15 ${focusRing}`}
+            className={`mx-0.5 -my-1 inline-flex h-6 w-6 items-center justify-center rounded align-middle text-indigo-700 hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-500/15 ${focusRing}`}
           >
             <IconPencil className="h-3.5 w-3.5" />
           </button>
@@ -1207,9 +1245,10 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             <button
               type="button"
               onClick={() => requestRename(grp.speaker as string)}
+              tabIndex={-1}
               title="Cambiar el nombre"
               aria-label={`${label}: cambiar el nombre`}
-              className={`flex min-w-0 items-center gap-1.5 rounded-sm text-left text-sm font-semibold hover:underline ${palette.textClass} ${focusRing}`}
+              className={`flex min-h-6 min-w-0 items-center gap-1.5 rounded-sm text-left text-sm font-semibold hover:underline ${palette.textClass} ${focusRing}`}
             >
               <span aria-hidden="true" className={`h-2.5 w-2.5 shrink-0 rounded-full ${palette.dotClass}`} />
               <span className="truncate">{label}</span>
@@ -1220,7 +1259,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             onClick={() => seekTo(firstStart, true)}
             disabled={!playbackUrl}
             aria-label={`Reproducir desde ${formatClock(firstStart)}`}
-            className={`rounded-sm font-mono text-xs text-slate-600 enabled:hover:text-indigo-700 dark:text-slate-400 dark:enabled:hover:text-indigo-300 sm:pl-4 ${focusRing}`}
+            className={`inline-flex min-h-6 items-center rounded-sm font-mono text-xs text-slate-600 enabled:hover:text-indigo-700 dark:text-slate-400 dark:enabled:hover:text-indigo-300 sm:pl-4 ${focusRing}`}
           >
             {formatClock(firstStart)}
           </button>
@@ -1355,7 +1394,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
         <span
           aria-hidden="true"
           className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 ${
-            segmentMode ? "bg-indigo-600" : "bg-slate-400 dark:bg-slate-600"
+            segmentMode ? "bg-indigo-600" : "bg-slate-500"
           }`}
         >
           <span
@@ -1985,23 +2024,34 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             <div
               ref={docScrollRef}
               onPointerOver={(e) => {
-                if (editingSegId !== null) return;
-                const span = (e.target as HTMLElement).closest<HTMLElement>(`[${SEL_SEG_ATTR}]`);
-                const scroller = docScrollRef.current;
-                if (!span || !scroller) return; // between fragments the pencil stays on the last one
-                cancelPenHide();
-                const first = span.getClientRects()[0];
-                if (!first) return;
-                const box = scroller.getBoundingClientRect();
-                const left = first.left - box.left + scroller.scrollLeft - 32;
-                if (left < 8) return; // no gutter (phones): selecting words or "Ver por fragmentos" corrects there
-                const segId = Number(span.getAttribute(SEL_SEG_ATTR));
-                const top = first.top - box.top + scroller.scrollTop + first.height / 2;
-                setPen((prev) => (prev && prev.segId === segId && prev.top === top && prev.left === left ? prev : { segId, top, left }));
+                // Between fragments the pencil stays on the last one
+                placePen((e.target as HTMLElement).closest<HTMLElement>("[data-seg-id]"));
               }}
               onPointerLeave={schedulePenHide}
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) schedulePenHide();
+              }}
+              onFocus={(e) => {
+                // Keyboard focus on a paragraph's time shows the pencil on its first fragment (E opens it)
+                const t = e.target as HTMLElement;
+                if (!t.matches(":focus-visible")) return;
+                placePen(
+                  t.closest<HTMLElement>("[data-seg-id]") ??
+                    t.closest("article section")?.querySelector<HTMLElement>("[data-seg-id]") ??
+                    null
+                );
+              }}
               className="relative min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
             >
+              {playbackUrl && (
+                <button
+                  type="button"
+                  onClick={() => controlsRef.current?.focusPlay()}
+                  className={`sr-only left-4 top-2 z-20 focus:not-sr-only focus:absolute ${btnSecondarySm}`}
+                >
+                  Saltar al reproductor
+                </button>
+              )}
               <article className={`mx-auto space-y-5 px-4 pb-20 pt-6 sm:px-6 ${wideBoth ? "max-w-6xl" : "max-w-4xl"}`}>
                 {wideBoth && paragraphs.length > 0 && (
                   <div className="grid grid-cols-[150px_1fr_1fr] gap-5 border-b border-slate-200 pb-2 text-sm font-medium text-slate-700 dark:border-slate-800 dark:text-slate-300">
@@ -2377,7 +2427,10 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             <IconPencil className="inline h-3.5 w-3.5 text-indigo-700 dark:text-indigo-300" /> Corregido a mano: tocalo
             para ver lo que había generado el sistema o volver a eso.
           </li>
-          <li>En la línea de tiempo, las marcas amarillas y ámbar señalan coincidencias y fragmentos para revisar.</li>
+          <li>
+            En la regla de la línea de tiempo, los triángulos ámbar señalan fragmentos para revisar y las barritas
+            amarillas, coincidencias de la búsqueda.
+          </li>
         </ul>
         <div className="mt-5 flex justify-end">
           <button type="button" onClick={() => setShortcutsOpen(false)} className={btnSecondarySm}>

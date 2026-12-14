@@ -168,7 +168,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, theme = "light", 
                 className={`w-full rounded-lg border bg-white py-2.5 pl-3.5 pr-12 font-mono text-base text-slate-900 placeholder-slate-500 transition-colors focus:outline-none focus:ring-2 sm:text-sm dark:bg-slate-950 dark:text-slate-100 dark:placeholder-slate-400 ${
                   error
                     ? "border-rose-600 focus:border-rose-600 focus:ring-rose-500/30 dark:border-rose-400 dark:focus:border-rose-400"
-                    : "border-slate-500 focus:border-indigo-600 focus:ring-indigo-500/30 dark:border-slate-500 dark:focus:border-indigo-400"
+                    : "border-slate-500 focus:border-indigo-600 focus:ring-indigo-500 dark:border-slate-500 dark:focus:border-indigo-400"
                 }`}
               />
               <button

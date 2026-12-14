@@ -19,6 +19,8 @@ export interface TimelineControls {
   pause: () => void;
   /** Plays [start, end] once and stops (used to listen to one fragment while correcting it). */
   playRange: (start: number, end: number) => void;
+  /** Moves keyboard focus to the play button ("Saltar al reproductor"). */
+  focusPlay: () => void;
 }
 
 export interface SeekRequest {
@@ -282,6 +284,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     if (!controlRef) return;
     controlRef.current = {
       togglePlay,
+      focusPlay: () => playBtnRef.current?.focus(),
       skip: (delta) => seekAudio((audioRef.current?.currentTime ?? 0) + delta, false),
       pause: () => {
         stopAtRef.current = null;
@@ -435,7 +438,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
           ctx.rect(x + 4, cy, w - 8, ch);
           ctx.clip();
           ctx.fillStyle = colors.snippet;
-          ctx.font = "500 10px ui-sans-serif, system-ui, sans-serif";
+          ctx.font = "500 11px ui-sans-serif, system-ui, sans-serif";
           ctx.textBaseline = "top";
           ctx.fillText(seg.text.trim(), x + 6, cy + 3);
           ctx.restore();
@@ -471,7 +474,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     const step = chooseRulerStepSeconds(pxPerSec);
     const minor = step / 5;
     ctx.fillStyle = colors.rulerText;
-    ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
     ctx.textBaseline = "middle";
     const firstMinor = Math.floor(visStart / minor) * minor;
     for (let t = firstMinor; t <= visEnd + minor; t += minor) {
@@ -513,18 +516,28 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       ctx.restore();
     }
 
-    // Search matches (yellow) and fragments to review (amber): short ticks on the ruler's bottom edge
-    const drawTicks = (times: number[] | undefined, color: string) => {
+    // On the ruler's bottom edge, told apart by shape and not only by color:
+    // fragments to review are triangles (amber), search matches are bars (yellow)
+    const drawTicks = (times: number[] | undefined, color: string, shape: "triangle" | "bar") => {
       if (!times || times.length === 0) return;
       ctx.fillStyle = color;
       for (const t of times) {
         if (t < visStart - 1 || t > visEnd + 1) continue;
         const x = Math.round(timeToPx(t, pxPerSec) - left);
-        ctx.fillRect(x - 1, RULER_H - 6, 3, 6);
+        if (shape === "bar") {
+          ctx.fillRect(x - 1, RULER_H - 7, 3, 7);
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(x - 4, RULER_H - 7);
+          ctx.lineTo(x + 4, RULER_H - 7);
+          ctx.lineTo(x, RULER_H);
+          ctx.closePath();
+          ctx.fill();
+        }
       }
     };
-    drawTicks(reviewTimes, dark ? "#FBBF24" : "#B45309");
-    drawTicks(matchTimes, dark ? "#FDE047" : "#A16207");
+    drawTicks(reviewTimes, dark ? "#FBBF24" : "#B45309", "triangle");
+    drawTicks(matchTimes, dark ? "#FDE047" : "#A16207", "bar");
 
     // Playhead
     const px = timeToPx(currentTime, pxPerSec) - left;
@@ -536,7 +549,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       ctx.lineTo(px, H);
       ctx.stroke();
       const label = formatClock(currentTime);
-      ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, monospace";
       const tw = ctx.measureText(label).width + 10;
       const pillX = Math.max(0, Math.min(W - tw, px - tw / 2));
       roundRect(ctx, pillX, 3, tw, 16, 8);
@@ -624,6 +637,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
   const zoomBtn = `flex h-8 w-8 items-center justify-center rounded-md border border-slate-300 bg-white font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 ${focusRing}`;
 
   // Publish the panel height (the sidebar footer matches it so their top borders align)
+  const playBtnRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const onHeightChangeRef = useRef(onHeightChange);
   onHeightChangeRef.current = onHeightChange;
@@ -650,6 +664,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
   return (
     <div
       ref={panelRef}
+      role="region"
+      aria-label="Reproductor"
       className="shrink-0 border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
     >
       <audio
@@ -739,6 +755,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             5s
           </button>
           <button
+            ref={playBtnRef}
             type="button"
             onClick={togglePlay}
             aria-label={isPlaying ? "Pausar" : "Reproducir"}

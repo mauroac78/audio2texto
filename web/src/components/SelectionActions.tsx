@@ -148,8 +148,28 @@ export const SelectionActions: React.FC<SelectionActionsProps> = ({
     return () => document.removeEventListener("keydown", onKey, true);
   }, [mode.kind, close]);
 
+  // Keyboard focus goes into each step and, when the bar closes, back to where it was
+  const openerRef = useRef<HTMLElement | null>(null);
+  const wasIdleRef = useRef(true);
   useEffect(() => {
-    if (mode.kind === "correct" || mode.kind === "correctMany" || (mode.kind === "assign" && mode.newVoice !== null)) {
+    const idle = mode.kind === "idle";
+    if (wasIdleRef.current && !idle) {
+      const el = document.activeElement;
+      openerRef.current = el instanceof HTMLElement && el !== document.body ? el : null;
+    } else if (!wasIdleRef.current && idle) {
+      const el = openerRef.current;
+      openerRef.current = null;
+      if (el && el.isConnected && el.offsetParent !== null && !boxRef.current?.contains(document.activeElement)) el.focus();
+    }
+    wasIdleRef.current = idle;
+  }, [mode.kind]);
+
+  useEffect(() => {
+    if (mode.kind === "assign" && mode.newVoice === null) {
+      window.requestAnimationFrame(() => {
+        boxRef.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+      });
+    } else if (mode.kind === "correct" || mode.kind === "correctMany" || (mode.kind === "assign" && mode.newVoice !== null)) {
       window.requestAnimationFrame(() => {
         const first = mode.kind === "correctMany" ? boxRef.current?.querySelector("textarea") : inputRef.current;
         first?.focus();
