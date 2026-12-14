@@ -569,6 +569,33 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     overscan: 8,
   });
 
+  // The row holding the form measures itself. The list library keeps a row's first height and only
+  // learns of a change from its own resize notice, which it drops in some cases (a scroll in flight, a
+  // jump): the next fragments then sat over the form. While the form is open its row reports every
+  // change of height, and once more when it goes back to being a card.
+  const editorRowWatch = useRef<{ node: HTMLElement; ro: ResizeObserver } | null>(null);
+  const editorRowRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      virtualizer.measureElement(node);
+      const resize = (el: HTMLElement) => {
+        const index = Number(el.getAttribute("data-index"));
+        if (el.isConnected && Number.isInteger(index)) virtualizer.resizeItem(index, el.offsetHeight);
+      };
+      const prev = editorRowWatch.current;
+      if (prev) {
+        prev.ro.disconnect();
+        editorRowWatch.current = null;
+        window.requestAnimationFrame(() => resize(prev.node));
+      }
+      if (!node) return;
+      const ro = new ResizeObserver(() => resize(node));
+      ro.observe(node);
+      editorRowWatch.current = { node, ro };
+      resize(node);
+    },
+    [virtualizer]
+  );
+
   useEffect(() => {
     pendingScrollRef.current = null;
     if (tab === "segments" && !keyIdeasOpen && segments.length > 0) virtualizer.measure();
@@ -993,6 +1020,14 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       null;
     if (holder) {
       openEditor(Number(holder.getAttribute("data-seg-id")));
+      return;
+    }
+    // Fragments view: the card whose control has focus
+    const inSegs = focused && segScrollRef.current?.contains(focused) ? focused : null;
+    const row = inSegs?.closest<HTMLElement>("[data-index]");
+    const rowSeg = row ? segments[Number(row.getAttribute("data-index"))] : undefined;
+    if (rowSeg) {
+      openEditor(rowSeg.id);
       return;
     }
     let idx = -1;
@@ -2240,7 +2275,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                       <div
                         key={seg.id}
                         data-index={vRow.index}
-                        ref={virtualizer.measureElement}
+                        ref={editorRowRef}
                         style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vRow.start}px)` }}
                         className="pb-2"
                       >
