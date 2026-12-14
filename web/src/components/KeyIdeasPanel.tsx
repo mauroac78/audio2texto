@@ -21,7 +21,7 @@ export const KeyIdeasPanel: React.FC<KeyIdeasPanelProps> = ({ result, canPlay, a
   const ideas = useMemo(() => extractKeyIdeas(result.segments), [result.segments]);
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
+    <div className="relative min-h-0 flex-1 overflow-y-auto">
       <section className="mx-auto max-w-4xl space-y-4 px-6 py-6">
         <header>
           <h2 className="flex items-center gap-2 text-lg font-semibold text-slate-900 dark:text-white">

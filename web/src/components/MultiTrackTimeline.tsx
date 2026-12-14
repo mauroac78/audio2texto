@@ -59,6 +59,7 @@ const RULER_H = 24;
 const TRACK_H_FULL = 44;
 const TRACK_H_COMPACT = 26;
 const COMPACT_KEY = "a2t_timeline_compact";
+const TRACKS_KEY = "a2t_timeline_tracks";
 const TRACKS_MAX_H = 190;
 const BAR_STEP_PX = 3;
 const MARKER_HIT_PX = 6;
@@ -136,6 +137,25 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       return false;
     }
   });
+  // The tracks can be hidden to give the text the height; phones start without them
+  const [tracksShown, setTracksShown] = useState(() => {
+    try {
+      const saved = localStorage.getItem(TRACKS_KEY);
+      if (saved !== null) return saved === "1";
+    } catch {
+      // private mode: fall through to the screen size
+    }
+    return typeof window === "undefined" || !window.matchMedia || window.matchMedia("(min-width: 640px)").matches;
+  });
+  const toggleTracks = () =>
+    setTracksShown((shown) => {
+      try {
+        localStorage.setItem(TRACKS_KEY, shown ? "0" : "1");
+      } catch {
+        // private mode: the choice lasts for this visit
+      }
+      return !shown;
+    });
   const toggleCompact = () =>
     setCompact((c) => {
       try {
@@ -620,6 +640,13 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     };
   }, []);
 
+  const pill = (on: boolean) =>
+    `min-h-8 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${focusRing} ${
+      on
+        ? "border-indigo-400 bg-white text-indigo-800 dark:border-indigo-500/50 dark:bg-indigo-500/15 dark:text-indigo-100"
+        : "border-slate-300 bg-white/60 text-slate-700 hover:text-slate-900 dark:border-slate-700 dark:bg-transparent dark:text-slate-300 dark:hover:text-white"
+    }`;
+
   return (
     <div
       ref={panelRef}
@@ -663,27 +690,30 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             onClick={() => onAutoFollowChange(!autoFollow)}
             aria-pressed={autoFollow}
             title="Desplazar el texto y la línea de tiempo mientras se reproduce"
-            className={`min-h-8 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${focusRing} ${
-              autoFollow
-                ? "border-indigo-400 bg-white text-indigo-800 dark:border-indigo-500/50 dark:bg-indigo-500/15 dark:text-indigo-100"
-                : "border-slate-300 bg-white/60 text-slate-700 hover:text-slate-900 dark:border-slate-700 dark:bg-transparent dark:text-slate-300 dark:hover:text-white"
-            }`}
+            className={pill(autoFollow)}
           >
             Seguir el audio
           </button>
           <button
             type="button"
-            onClick={toggleCompact}
-            aria-pressed={compact}
-            title={compact ? "Mostrar una pista por hablante" : "Juntar las voces en una sola pista"}
-            className={`min-h-8 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${focusRing} ${
-              compact
-                ? "border-indigo-400 bg-white text-indigo-800 dark:border-indigo-500/50 dark:bg-indigo-500/15 dark:text-indigo-100"
-                : "border-slate-300 bg-white/60 text-slate-700 hover:text-slate-900 dark:border-slate-700 dark:bg-transparent dark:text-slate-300 dark:hover:text-white"
-            }`}
+            onClick={toggleTracks}
+            aria-pressed={tracksShown}
+            title={tracksShown ? "Ocultar la línea de tiempo y dejarle el lugar al texto" : "Mostrar la línea de tiempo con las voces"}
+            className={pill(tracksShown)}
           >
-            Compacta
+            Pistas
           </button>
+          {tracksShown && (
+            <button
+              type="button"
+              onClick={toggleCompact}
+              aria-pressed={compact}
+              title={compact ? "Mostrar una pista por hablante" : "Juntar las voces en una sola pista"}
+              className={pill(compact)}
+            >
+              Compacta
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -731,7 +761,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
           </span>
         </div>
 
-        <div className="hidden items-center justify-end gap-1.5 text-xs text-slate-700 dark:text-slate-300 sm:flex">
+        <div className={`hidden items-center justify-end gap-1.5 text-xs text-slate-700 dark:text-slate-300 ${tracksShown ? "sm:flex" : ""}`}>
           <button
             type="button"
             onClick={() => setZoom((z) => Math.max(1, z - 0.5))}
@@ -763,8 +793,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
         </div>
       </div>
 
-      {/* Multi-track timeline */}
-      <div className="relative flex border-t border-slate-200 dark:border-slate-800">
+      {/* Multi-track timeline (hidden with CSS so the canvas keeps its size observer) */}
+      <div className={`relative border-t border-slate-200 dark:border-slate-800 ${tracksShown ? "flex" : "hidden"}`}>
         {hoverMarker && frameMarkerTimes && (
           <div
             className="pointer-events-none absolute bottom-full z-20 mb-1 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg dark:border-slate-700 dark:bg-slate-900"

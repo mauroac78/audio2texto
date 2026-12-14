@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Audio2TextClient,
@@ -160,6 +160,8 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   const [error, setError] = useState<{ message: string; detail: string | null } | null>(null);
 
   const isLarge = useMediaQuery("(min-width: 1024px)");
+  // The speakers panel opens by itself only when the text keeps a comfortable width beside it
+  const isXLarge = useMediaQuery("(min-width: 1280px)");
   const [segmentMode, setSegmentMode] = useState(false);
   const [langMode, setLangMode] = useState<LangMode>("both");
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -266,7 +268,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   // The speakers panel opens by itself only on wide screens and when there are voices to name
   const speakerTotal = result?.speakers.length ?? 0;
   useEffect(() => {
-    if (result) setDrawerOpen(isLarge && speakerTotal > 0);
+    if (result) setDrawerOpen(isXLarge && speakerTotal > 0);
     // Only when a result arrives; later the user decides
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result?.job_id]);
@@ -447,10 +449,25 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   // Rendered paragraphs that are not playing. The playhead moves ~60 times a second; on a long meeting
   // re-rendering every paragraph each frame is what made the karaoke stutter, so only the paragraph that
   // holds the active (or edited) fragment is rebuilt. Anything else a paragraph shows starts a new cache.
+  // "Ambos" goes side by side only when the transcript pane (not the window) fits two readable columns
+  const [wideText, setWideText] = useState(false);
+  const hasDetail = detail !== null;
+  useLayoutEffect(() => {
+    const el = sectionRef.current;
+    if (!el) return;
+    const fits = (w: number) => w >= 880;
+    setWideText(fits(el.getBoundingClientRect().width));
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(([entry]) => setWideText(fits(entry.contentRect.width)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [hasDetail]);
+  const wideBoth = effLang === "both" && wideText;
+
   const paragraphCache = useMemo(
     () => new Map<number, React.ReactNode>(),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [paragraphs, effLang, q, currentMatchSeg, editingSegId, playbackUrl, result, frameCache, paragraphFrames, frames, hasSegmentTranslation]
+    [paragraphs, effLang, wideBoth, q, currentMatchSeg, editingSegId, playbackUrl, result, frameCache, paragraphFrames, frames, hasSegmentTranslation]
   );
   const frameMarkerTimes = useMemo(() => frames.map((f) => f.time), [frames]);
   const matchTimes = useMemo(() => matchIndices.map((i) => segments[i].start), [matchIndices, segments]);
@@ -1072,7 +1089,9 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
         lang={result.translated_to || undefined}
         className={`text-base leading-7 text-slate-700 dark:text-slate-300 ${
           effLang === "both"
-            ? "border-t border-slate-200 pt-2 dark:border-slate-800 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0"
+            ? wideBoth
+              ? "border-l border-slate-200 pl-5 dark:border-slate-800"
+              : "border-t border-slate-200 pt-2 dark:border-slate-800"
             : ""
         }`}
       >
@@ -1117,7 +1136,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     );
     const textBlock = (items: Item[]) =>
       effLang === "both" ? (
-        <div className="grid grid-cols-1 gap-2 lg:grid-cols-2 lg:gap-5">
+        <div className={wideBoth ? "grid grid-cols-2 gap-5" : "grid grid-cols-1 gap-2"}>
           {originalTextFor(items)}
           {translatedTextFor(items)}
         </div>
@@ -1132,7 +1151,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
         key={`p-${gIdx}`}
         aria-label={label ? `${label}, ${formatClock(firstStart)}` : formatClock(firstStart)}
         className={`grid grid-cols-1 gap-1.5 sm:gap-5 ${
-          effLang === "both" ? "sm:grid-cols-[150px_1fr] lg:grid-cols-[150px_1fr_1fr]" : "sm:grid-cols-[150px_1fr]"
+          wideBoth ? "sm:grid-cols-[150px_1fr_1fr]" : "sm:grid-cols-[150px_1fr]"
         }`}
       >
         <div className="flex flex-wrap items-start gap-2 pt-1 sm:flex-col sm:flex-nowrap sm:gap-0.5">
@@ -1179,7 +1198,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             </div>
           )}
         </div>
-        <div className={effLang === "both" ? "min-w-0 sm:col-span-1 lg:col-span-2" : "min-w-0"}>
+        <div className={wideBoth ? "col-span-2 min-w-0" : "min-w-0"}>
           {editAt < 0 ? (
             textBlock(grp.items)
           ) : (
@@ -1484,6 +1503,12 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       : null;
   const failure = detail.error ? describeCodedMessage(detail.error.code, detail.error.message, "La transcripción falló.") : null;
   const drawerOverlay = !isLarge;
+  // The view toolbar uses the same column as the text below it, so its controls sit over what they change
+  const column = keyIdeasOpen
+    ? { outer: "", inner: "max-w-4xl px-6" }
+    : tab === "segments"
+    ? { outer: "px-3 sm:px-6", inner: "max-w-4xl" }
+    : { outer: "", inner: `px-4 sm:px-6 ${wideBoth ? "max-w-6xl" : "max-w-4xl"}` };
 
   return (
     <div className="flex h-full min-w-0 flex-col">
@@ -1500,7 +1525,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             <IconChevronLeft />
           </button>
           <FavoriteButton isFavorite={detail.is_favorite} onToggle={() => void toggleFavorite()} />
-          <div className="min-w-[11rem] flex-1">
+          <div className="min-w-[11rem] flex-1 basis-0">
             <h1 title={detail.original_filename} className="truncate text-base font-semibold text-slate-900 dark:text-white">
               {detail.original_filename}
             </h1>
@@ -1509,7 +1534,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
 
           {result && (
             <div role="search" className="order-last flex w-full items-center gap-1 md:order-none md:w-auto">
-              <div className="relative flex-1 md:w-64 md:flex-none">
+              <div className="relative flex-1 md:w-52 md:flex-none xl:w-64">
                 <label htmlFor="editor-search" className="sr-only">
                   Buscar en la transcripción
                 </label>
@@ -1636,93 +1661,6 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           </div>
         </div>
 
-        {/* View toolbar: language, layout, review navigation, resume */}
-        {result && (
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-slate-100 px-3 py-1.5 dark:border-slate-800 sm:px-4">
-            {viewControls}
-            {reviewIndices.length > 0 && (
-              <div className="flex items-center gap-1" role="group" aria-label="Fragmentos para revisar">
-                <span className="flex items-center gap-1.5 text-sm text-amber-900 dark:text-amber-200" title="Podrían no coincidir con el audio o tener la traducción incompleta; aparecen con subrayado ondulado">
-                  <IconFlag className="h-4 w-4 text-amber-700 dark:text-amber-400" />
-                  {reviewCursor >= 0
-                    ? `Revisando ${reviewCursor + 1} de ${reviewIndices.length}`
-                    : `${reviewIndices.length} para revisar`}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => stepReview(-1)}
-                  aria-label="Fragmento para revisar anterior"
-                  aria-keyshortcuts="Shift+N"
-                  title="Anterior (Mayús+N)"
-                  className={btnGhostIcon}
-                >
-                  <IconArrowUp />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => stepReview(1)}
-                  aria-label="Fragmento para revisar siguiente"
-                  aria-keyshortcuts="N"
-                  title="Siguiente (N)"
-                  className={btnGhostIcon}
-                >
-                  <IconArrowDown />
-                </button>
-                {reviewCursor >= 0 && reviewIndices[reviewCursor] !== undefined && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => void markReviewed()}
-                      title="El texto coincide con el audio: sacarlo de la lista"
-                      className={btnSecondarySm}
-                    >
-                      <IconCheck className="h-3.5 w-3.5" />
-                      Está bien
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openEditor(segments[reviewIndices[reviewCursor]].id)}
-                      aria-keyshortcuts="E"
-                      className={btnSecondarySm}
-                    >
-                      <IconPencil className="h-3.5 w-3.5" />
-                      Corregir
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
-            {discardedSegments.length > 0 && (
-              <button type="button" onClick={() => setDiscardedOpen(true)} className={btnSecondarySm}>
-                <IconTrash className="h-3.5 w-3.5" />
-                {discardedSegments.length === 1 ? "1 fragmento quitado" : `${discardedSegments.length} fragmentos quitados`}
-              </button>
-            )}
-            {resumeAt !== null && playbackUrl && (
-              <div className="ml-auto flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    seekTo(resumeAt, true);
-                    setResumeAt(null);
-                  }}
-                  className={btnSecondarySm}
-                >
-                  Seguir desde {formatClock(resumeAt)}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setResumeAt(null)}
-                  aria-label="Descartar y empezar desde el principio"
-                  title="Empezar desde el principio"
-                  className={btnGhostIcon}
-                >
-                  <IconX className="h-4 w-4" />
-                </button>
-              </div>
-            )}
-          </div>
-        )}
       </header>
 
       {/* Body */}
@@ -1786,6 +1724,107 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
               </div>
             )}
           </div>
+          {/* View toolbar: in the transcript pane, lined up with the text column it controls */}
+          {result && (
+            <div
+              className={`shrink-0 overflow-hidden border-b border-slate-200 bg-white [scrollbar-gutter:stable] dark:border-slate-800 dark:bg-slate-900 ${column.outer}`}
+            >
+              <div className={`mx-auto flex min-h-11 items-center gap-x-4 gap-y-2 overflow-x-auto py-1.5 [&>*]:shrink-0 sm:flex-wrap sm:overflow-visible ${column.inner}`}>
+                {keyIdeasOpen ? (
+                  <button type="button" onClick={() => setKeyIdeasOpen(false)} className={btnSecondarySm}>
+                    <IconChevronLeft className="h-3.5 w-3.5" />
+                    Volver al texto
+                  </button>
+                ) : (
+                  <>
+                {viewControls}
+                {reviewIndices.length > 0 && (
+                  <div className="flex items-center gap-1" role="group" aria-label="Fragmentos para revisar">
+                    <span className="flex items-center gap-1.5 text-sm text-amber-900 dark:text-amber-200" title="Podrían no coincidir con el audio o tener la traducción incompleta; aparecen con subrayado ondulado">
+                      <IconFlag className="h-4 w-4 text-amber-700 dark:text-amber-400" />
+                      {reviewCursor >= 0
+                        ? `Revisando ${reviewCursor + 1} de ${reviewIndices.length}`
+                        : `${reviewIndices.length} para revisar`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => stepReview(-1)}
+                      aria-label="Fragmento para revisar anterior"
+                      aria-keyshortcuts="Shift+N"
+                      title="Anterior (Mayús+N)"
+                      className={btnGhostIcon}
+                    >
+                      <IconArrowUp />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => stepReview(1)}
+                      aria-label="Fragmento para revisar siguiente"
+                      aria-keyshortcuts="N"
+                      title="Siguiente (N)"
+                      className={btnGhostIcon}
+                    >
+                      <IconArrowDown />
+                    </button>
+                    {reviewCursor >= 0 && reviewIndices[reviewCursor] !== undefined && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void markReviewed()}
+                          title="El texto coincide con el audio: sacarlo de la lista"
+                          className={btnSecondarySm}
+                        >
+                          <IconCheck className="h-3.5 w-3.5" />
+                          Está bien
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditor(segments[reviewIndices[reviewCursor]].id)}
+                          aria-keyshortcuts="E"
+                          className={btnSecondarySm}
+                        >
+                          <IconPencil className="h-3.5 w-3.5" />
+                          Corregir
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+                {discardedSegments.length > 0 && (
+                  <button type="button" onClick={() => setDiscardedOpen(true)} className={btnSecondarySm}>
+                    <IconTrash className="h-3.5 w-3.5" />
+                    {discardedSegments.length === 1 ? "1 fragmento quitado" : `${discardedSegments.length} fragmentos quitados`}
+                  </button>
+                )}
+                {resumeAt !== null && playbackUrl && (
+                  <div className="ml-auto flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        seekTo(resumeAt, true);
+                        setResumeAt(null);
+                      }}
+                      className={btnSecondarySm}
+                    >
+                      Seguir desde {formatClock(resumeAt)}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setResumeAt(null)}
+                      aria-label="Descartar y empezar desde el principio"
+                      title="Empezar desde el principio"
+                      className={btnGhostIcon}
+                    >
+                      <IconX className="h-4 w-4" />
+                    </button>
+                  </div>
+                )}
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Banners */}
           {(failure || detail.warnings.length > 0 || (detail.status === "completed" && !detail.has_playback)) && (
             <div className="space-y-1.5 px-4 pt-4 sm:px-6">
@@ -1897,10 +1936,10 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
 
           {/* Document view: paragraphs per speaker, original / translation / both side by side */}
           {result && !keyIdeasOpen && tab === "document" && (
-            <div ref={docScrollRef} className="min-h-0 flex-1 overflow-y-auto">
-              <article className={`mx-auto space-y-5 px-4 py-6 sm:px-6 ${effLang === "both" ? "max-w-6xl" : "max-w-4xl"}`}>
-                {effLang === "both" && paragraphs.length > 0 && (
-                  <div className="hidden grid-cols-[150px_1fr_1fr] gap-5 border-b border-slate-200 pb-2 text-sm font-medium text-slate-700 dark:border-slate-800 dark:text-slate-300 lg:grid">
+            <div ref={docScrollRef} className="relative min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+              <article className={`mx-auto space-y-5 px-4 pb-20 pt-6 sm:px-6 ${wideBoth ? "max-w-6xl" : "max-w-4xl"}`}>
+                {wideBoth && paragraphs.length > 0 && (
+                  <div className="grid grid-cols-[150px_1fr_1fr] gap-5 border-b border-slate-200 pb-2 text-sm font-medium text-slate-700 dark:border-slate-800 dark:text-slate-300">
                     <span />
                     <span>{originalLangName}</span>
                     <span className="pl-5">{translatedLangName}</span>
@@ -1934,7 +1973,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
 
           {/* Segments view: every fragment stays; search moves between matches instead of hiding the rest */}
           {result && !keyIdeasOpen && tab === "segments" && (
-            <div ref={segScrollRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6">
+            <div ref={segScrollRef} className="relative min-h-0 flex-1 overflow-y-auto px-3 pb-20 pt-4 [scrollbar-gutter:stable] sm:px-6">
               <div className="mx-auto max-w-4xl" style={{ height: `${virtualizer.getTotalSize()}px`, position: "relative" }}>
                 {virtualizer.getVirtualItems().map((vRow) => {
                   const seg = segments[vRow.index];
@@ -2070,9 +2109,9 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                           if (effLang === "original") return <div className="mt-1">{original}</div>;
                           if (effLang === "translation") return <div className="mt-1">{translated}</div>;
                           return (
-                            <div className="mt-1 grid grid-cols-1 gap-1 lg:grid-cols-2 lg:gap-5">
+                            <div className={`mt-1 grid gap-1 ${wideText ? "grid-cols-2 gap-5" : "grid-cols-1"}`}>
                               {original}
-                              <div className="border-t border-slate-100 pt-1 dark:border-slate-800 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
+                              <div className={wideText ? "border-l border-slate-100 pl-5 dark:border-slate-800" : "border-t border-slate-100 pt-1 dark:border-slate-800"}>
                                 {translated}
                               </div>
                             </div>
