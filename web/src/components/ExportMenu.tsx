@@ -4,7 +4,7 @@ import { describeError } from "../lib/errors";
 import { languageName } from "../lib/format";
 import { resolveSpeakerDisplayName } from "../lib/metrics";
 import { btnPrimary, btnSecondary, focusRing } from "../lib/ui";
-import { IconChevronDown } from "./icons";
+import { IconCheck, IconChevronDown, IconFlag } from "./icons";
 import { ExportFormat, getPreferredExportFormat, setPreferredExportFormat } from "./UploadPanel";
 
 interface ExportMenuProps {
@@ -13,6 +13,18 @@ interface ExportMenuProps {
   result: JobResult;
   /** Language the editor is showing: the export starts on the same one. */
   defaultVariant?: "original" | "translated";
+  /** The editor shows both languages: the export has to pick one, so say it. */
+  viewingBoth?: boolean;
+  /** What the file will carry: hand corrections, fragments still to review, parts without translation. */
+  summary?: ExportSummary;
+  /** Close the panel and go to the first fragment still to review. */
+  onReview?: () => void;
+}
+
+export interface ExportSummary {
+  edited: number;
+  toReview: number;
+  untranslated: number;
 }
 
 const FORMATS: Array<{ fmt: ExportFormat; name: string; use: string }> = [
@@ -54,7 +66,15 @@ export function buildCopyText(
 const sectionLabel = "mb-1.5 text-sm font-medium text-slate-800 dark:text-slate-200";
 
 /** Export popover (a non-modal dialog: it holds form controls, not menu items). */
-export const ExportMenu: React.FC<ExportMenuProps> = ({ client, jobId, result, defaultVariant = "original" }) => {
+export const ExportMenu: React.FC<ExportMenuProps> = ({
+  client,
+  jobId,
+  result,
+  defaultVariant = "original",
+  viewingBoth = false,
+  summary,
+  onReview,
+}) => {
   const [open, setOpen] = useState(false);
   const [variant, setVariant] = useState<"original" | "translated">(defaultVariant);
   const [includeSpeakers, setIncludeSpeakers] = useState(true);
@@ -98,6 +118,7 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({ client, jobId, result, d
 
   const effectiveVariant = hasTranslation ? variant : "original";
   const effectiveSpeakers = hasSpeakers ? includeSpeakers : false;
+  const untranslated = effectiveVariant === "translated" ? summary?.untranslated ?? 0 : 0;
 
   const handleDownload = async () => {
     setBusy(true);
@@ -157,9 +178,51 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({ client, jobId, result, d
             Exportar transcripción
           </h2>
 
+          {summary && (summary.edited > 0 || summary.toReview > 0 || untranslated > 0) && (
+            <div className="mb-4 space-y-1 text-xs">
+              {summary.edited > 0 && (
+                <p className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
+                  <IconCheck className="h-3.5 w-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" />
+                  {summary.edited === 1 ? "Incluye tu corrección a mano." : `Incluye tus ${summary.edited} correcciones a mano.`}
+                </p>
+              )}
+              {summary.toReview > 0 && (
+                <p className="flex flex-wrap items-center gap-x-1.5 text-amber-900 dark:text-amber-200">
+                  <IconFlag className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
+                  {summary.toReview === 1 ? "1 fragmento sigue para revisar." : `${summary.toReview} fragmentos siguen para revisar.`}
+                  {onReview && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpen(false);
+                        onReview();
+                      }}
+                      className={`rounded-sm font-medium underline underline-offset-2 hover:text-amber-950 dark:hover:text-amber-100 ${focusRing}`}
+                    >
+                      Ir a revisar
+                    </button>
+                  )}
+                </p>
+              )}
+              {untranslated > 0 && (
+                <p className="flex items-center gap-1.5 text-amber-900 dark:text-amber-200">
+                  <IconFlag className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
+                  {untranslated === 1
+                    ? "1 parte no tiene traducción y no va a aparecer."
+                    : `${untranslated} partes no tienen traducción y no van a aparecer.`}
+                </p>
+              )}
+            </div>
+          )}
+
           {hasTranslation && (
             <fieldset className="mb-4">
               <legend className={sectionLabel}>Idioma</legend>
+              {viewingBoth && (
+                <p className="-mt-1 mb-1.5 text-xs text-slate-600 dark:text-slate-400">
+                  Estás viendo los dos: el archivo lleva uno solo.
+                </p>
+              )}
               <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
                 {(["original", "translated"] as const).map((v) => (
                   <label

@@ -6,6 +6,7 @@ from app.core.errors import AppError
 from app.pipeline.exporters import export_result
 from app.pipeline.types import JobResultPayload, Segment, WordTiming
 from app.services.transcript_edits import (
+    TRANSLATION_CHECK_FLAG,
     TRANSLATION_PENDING_FLAG,
     apply_segment_update,
     count_edited_segments,
@@ -122,6 +123,25 @@ def test_split_keeps_the_translation_on_the_longest_part() -> None:
     assert TRANSLATION_PENDING_FLAG not in parts[0].flags
     body, _ = export_result(result, "txt", variant="translated")
     assert "yes, sure" in body
+
+
+def test_the_part_that_keeps_the_translation_goes_to_review() -> None:
+    result = _result()
+    parts = split_segment(result, 0, 0, 1, "SPEAKER_01")
+    # It still holds the translation of the words that moved, so it is listed for review
+    assert TRANSLATION_CHECK_FLAG in parts[1].flags
+    assert TRANSLATION_CHECK_FLAG not in parts[0].flags
+    # Fixing its translation clears it
+    apply_segment_update(result, parts[1].id, {"translated_text": "and what do you think about it"})
+    assert TRANSLATION_CHECK_FLAG not in parts[1].flags
+    # "Está bien" clears it too
+    result = _result()
+    parts = split_segment(result, 0, 0, 1, "SPEAKER_01")
+    apply_segment_update(result, parts[1].id, {"reviewed": True})
+    assert TRANSLATION_CHECK_FLAG not in parts[1].flags
+    # Splitting a part again does not pile up stale reminders
+    parts = split_segment(result, parts[1].id, 0, 0, "SPEAKER_00")
+    assert all(p.flags.count(TRANSLATION_CHECK_FLAG) <= 1 for p in parts)
 
 
 def test_revert_any_part_rejoins_the_original_fragment() -> None:

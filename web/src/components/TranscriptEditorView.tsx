@@ -94,10 +94,17 @@ const SEARCH_MARK_CURRENT =
 const UPCOMING_WORD = "text-slate-600 dark:text-slate-400";
 const POS_KEY = (jobId: string) => `a2t_pos_${jobId}`;
 
-/** In the review list: may not match the audio, or a split part still waiting for its translation. */
+/** In the review list: may not match the audio, or a split part whose translation needs a person. */
 function needsReview(seg: SegmentItem): boolean {
-  return seg.flags.includes("possible_hallucination") || seg.flags.includes("translation_pending");
+  return (
+    seg.flags.includes("possible_hallucination") ||
+    seg.flags.includes("translation_pending") ||
+    seg.flags.includes("translation_check")
+  );
 }
+
+/** Split part that kept the whole translation: it still says what the other parts say. */
+const TRANSLATION_CHECK_HINT = "Esta traducción también dice lo de las partes que separaste: ajustala";
 
 function matchesQuery(text: string, q: string): boolean {
   return q.length > 0 && text.toLowerCase().includes(q);
@@ -210,7 +217,8 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const followBeforeEditRef = useRef<boolean | null>(null);
 
-  // Load detail / result, polling while the job is active
+  // Load detail / result, polling while the job is active; "Reintentar" bumps the attempt
+  const [loadAttempt, setLoadAttempt] = useState(0);
   useEffect(() => {
     setDetail(null);
     setResult(null);
@@ -253,7 +261,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [client, jobId]);
+  }, [client, jobId, loadAttempt]);
 
   // The speakers panel opens by itself only on wide screens and when there are voices to name
   const speakerTotal = result?.speakers.length ?? 0;
@@ -356,6 +364,15 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   const segments = useMemo(() => allSegments.filter((sg) => !sg.discarded), [allSegments]);
   const discardedSegments = useMemo(() => allSegments.filter((sg) => sg.discarded), [allSegments]);
   const visibleResult = useMemo(() => (result ? { ...result, segments } : null), [result, segments]);
+  // What an export carries: split parts count once, like in the jobs list
+  const exportSummary = useMemo(
+    () => ({
+      edited: new Set(segments.filter((sg) => sg.original).map((sg) => sg.split_of ?? sg.id)).size,
+      toReview: segments.filter(needsReview).length,
+      untranslated: segments.filter((sg) => !sg.translated_text && sg.flags.includes("translation_pending")).length,
+    }),
+    [segments]
+  );
   const q = query.trim().toLowerCase();
   const tab: "document" | "segments" = segmentMode ? "segments" : "document";
   const hasSegmentTranslation = segments.some((sg) => Boolean(sg.translated_text));
@@ -974,9 +991,17 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   };
 
   // Segment wrapper for the document view: exact range on hover, wavy underline when suspect
-  const segmentSpan = (seg: SegmentItem, segIdx: number, content: React.ReactNode, withAnchor: boolean) => {
-    const suspect = seg.flags.includes("possible_hallucination");
+  const segmentSpan = (
+    seg: SegmentItem,
+    segIdx: number,
+    content: React.ReactNode,
+    withAnchor: boolean,
+    layer: "original" | "translation" = "original"
+  ) => {
+    const checkTranslation = layer === "translation" && seg.flags.includes("translation_check");
+    const suspect = seg.flags.includes("possible_hallucination") || checkTranslation;
     const range = `${formatClock(seg.start)} a ${formatClock(seg.end)}`;
+    const why = checkTranslation ? TRANSLATION_CHECK_HINT.toLowerCase() : "podría no coincidir con el audio: revisalo";
     const isCurrentMatch = segIdx === currentMatchSeg;
     return (
       <span
@@ -986,11 +1011,11 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           window.getSelection()?.removeAllRanges();
           openEditor(seg.id);
         }}
-        title={`${suspect ? `${range} · podría no coincidir con el audio: revisalo` : range} · doble clic para corregir`}
+        title={`${suspect ? `${range} · ${why}` : range} · doble clic para corregir`}
         className={`${suspect ? SUSPECT_MARK : ""} ${isCurrentMatch ? "rounded-sm bg-amber-100 [box-decoration-break:clone] dark:bg-amber-400/15" : ""}`}
       >
         {content}
-        {suspect && <span className="sr-only"> (para revisar)</span>}
+        {suspect && <span className="sr-only">{checkTranslation ? ` (${TRANSLATION_CHECK_HINT})` : " (para revisar)"}</span>}
         {withAnchor && seg.original && (
           <button
             type="button"
@@ -1022,9 +1047,14 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
               <p className="mt-1 break-all font-mono">{error.detail}</p>
             </details>
           )}
-          <button type="button" onClick={onBackToJobs} className={`${btnSecondarySm} mt-3`}>
-            Volver a Transcripciones
-          </button>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" onClick={() => setLoadAttempt((n) => n + 1)} className={btnSecondarySm}>
+              Reintentar
+            </button>
+            <button type="button" onClick={onBackToJobs} className={btnSecondarySm}>
+              Volver a Transcripciones
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -1165,7 +1195,13 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     if (!next.trim()) throw new Error("El fragmento no puede quedar vacío.");
     await commitChange(seg.id, sel.layer === "original" ? { text: next } : { translated_text: next });
     keepReviewCursor(seg.id);
-    showNotice("Corrección guardada", "Deshacer", () => void undo());
+    showNotice(
+      sel.layer === "original" && seg.translated_text
+        ? "Corrección guardada. La traducción no cambia sola: revisala en Ambos"
+        : "Corrección guardada",
+      "Deshacer",
+      () => void undo()
+    );
   };
 
   /** "Corregir" across fragments: each one keeps its voice and timings; one Ctrl+Z undoes them all. */
@@ -1204,8 +1240,11 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       );
       return;
     }
+    const staleTranslation = planned.some(({ seg, changes }) => "text" in changes && seg.translated_text);
     showNotice(
-      done.length === 1 ? "Corrección guardada" : `${done.length} fragmentos corregidos`,
+      `${done.length === 1 ? "Corrección guardada" : `${done.length} fragmentos corregidos`}${
+        staleTranslation ? ". La traducción no cambia sola: revisala en Ambos" : ""
+      }`,
       "Deshacer",
       () => void undo()
     );
@@ -1427,8 +1466,11 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
               <ExportMenu
                 client={client}
                 jobId={detail.id}
-                result={result}
+                result={visibleResult ?? result}
                 defaultVariant={effLang === "translation" ? "translated" : "original"}
+                viewingBoth={effLang === "both"}
+                summary={exportSummary}
+                onReview={() => stepReview(1)}
               />
             )}
           </div>
@@ -1440,7 +1482,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             {viewControls}
             {reviewIndices.length > 0 && (
               <div className="flex items-center gap-1" role="group" aria-label="Fragmentos para revisar">
-                <span className="flex items-center gap-1.5 text-sm text-amber-900 dark:text-amber-200" title="Podrían no coincidir con el audio; aparecen con subrayado ondulado">
+                <span className="flex items-center gap-1.5 text-sm text-amber-900 dark:text-amber-200" title="Podrían no coincidir con el audio o tener la traducción incompleta; aparecen con subrayado ondulado">
                   <IconFlag className="h-4 w-4 text-amber-700 dark:text-amber-400" />
                   {reviewCursor >= 0
                     ? `Revisando ${reviewCursor + 1} de ${reviewIndices.length}`
@@ -1763,7 +1805,8 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                                     segIdx === currentMatchSeg,
                                     effLang === "translation"
                                   ),
-                                  !showsOriginal
+                                  !showsOriginal,
+                                  "translation"
                                 )}
                               </span>
                             </React.Fragment>
@@ -1873,7 +1916,8 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                   const isCurrent = activePos.segmentIndex === vRow.index;
                   const isCurrentMatch = vRow.index === currentMatchSeg;
                   const palette = getSpeakerPalette(seg.speaker);
-                  const suspect = seg.flags.includes("possible_hallucination");
+                  const checkTranslation = effLang !== "original" && seg.flags.includes("translation_check");
+                  const suspect = seg.flags.includes("possible_hallucination") || checkTranslation;
                   const label = seg.speaker ? resolveSpeakerDisplayName(seg.speaker, result) : null;
                   if (editingSegId === seg.id) {
                     return (
@@ -1944,9 +1988,12 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                           </span>
                           <span className="flex items-center gap-1.5">
                             {suspect && (
-                              <span className="flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">
+                              <span
+                                title={checkTranslation ? TRANSLATION_CHECK_HINT : "Podría no coincidir con el audio"}
+                                className="flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-500/20 dark:text-amber-200"
+                              >
                                 <IconFlag className="h-3 w-3" />
-                                Revisar
+                                {seg.flags.includes("possible_hallucination") ? "Revisar" : "Revisar la traducción"}
                               </span>
                             )}
                             {seg.original && (
