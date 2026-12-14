@@ -44,7 +44,6 @@ import {
   SelectionLayer,
 } from "../lib/selection";
 import { ThemeMode } from "../lib/theme";
-import { translatorName } from "../lib/translators";
 import { btnGhostIcon, btnSecondarySm, focusRing, inputBase, toggleOff, toggleOn } from "../lib/ui";
 import { Dialog } from "./Dialog";
 import { ExportMenu } from "./ExportMenu";
@@ -129,19 +128,49 @@ function useMediaQuery(query: string): boolean {
   return matches;
 }
 
-const SHORTCUTS: Array<[string, string]> = [
-  ["Espacio o K", "Reproducir o pausar"],
-  ["← / →", "Retroceder o adelantar 5 segundos"],
-  ["J / L", "Retroceder o adelantar 5 segundos"],
-  ["/ o Ctrl+F", "Buscar en el texto"],
-  ["Enter / Mayús+Enter", "Siguiente o anterior coincidencia (en la búsqueda)"],
-  ["N / Mayús+N", "Siguiente o anterior fragmento para revisar"],
-  ["E o doble clic", "Corregir el fragmento (el buscado, el que revisás o el que suena)"],
-  ["Seleccionar palabras", "Corregir solo esas palabras o elegir quién las dice (parte el fragmento)"],
-  ["Mayús+flechas en el formulario", "Seleccionar palabras para pasárselas a otra voz"],
-  ["Ctrl+Z / Ctrl+Mayús+Z", "Deshacer o rehacer la última corrección, partición o unión de voces"],
-  ["Esc", "Limpiar la búsqueda o cerrar un panel"],
-  ["?", "Mostrar esta ayuda"],
+const SHORTCUT_GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
+  {
+    title: "Escuchar",
+    items: [
+      ["Espacio o K", "Reproducir o pausar"],
+      ["← / → o J / L", "Retroceder o adelantar 5 segundos"],
+      ["Clic en una palabra", "Escuchar desde ahí"],
+    ],
+  },
+  {
+    title: "Buscar y revisar",
+    items: [
+      ["/ o Ctrl+F", "Buscar en el texto"],
+      ["Enter / Mayús+Enter", "Siguiente o anterior coincidencia"],
+      ["N / Mayús+N", "Siguiente o anterior fragmento para revisar"],
+    ],
+  },
+  {
+    title: "Corregir",
+    items: [
+      ["Lápiz, doble clic o E", "Corregir el fragmento (con E: el buscado, el que revisás o el que suena)"],
+      ["Seleccionar palabras", "Corregir solo esas palabras o elegir quién las dice (parte el fragmento)"],
+      ["Mayús+flechas en el formulario", "Seleccionar palabras para pasárselas a otra voz"],
+      ["Ctrl+Z / Ctrl+Mayús+Z", "Deshacer o rehacer la última corrección, partición o unión de voces"],
+    ],
+  },
+  {
+    title: "En la línea de tiempo",
+    items: [
+      ["← / →", "Moverse 5 segundos"],
+      ["Mayús+← / →", "Moverse 1 segundo"],
+      ["Re Pág / Av Pág", "Adelantar o retroceder 30 segundos"],
+      ["Inicio / Fin", "Ir al principio o al final"],
+      ["Enter", "Reproducir o pausar"],
+    ],
+  },
+  {
+    title: "En todo el editor",
+    items: [
+      ["Esc", "Limpiar la búsqueda o cerrar un panel"],
+      ["?", "Mostrar esta ayuda"],
+    ],
+  },
 ];
 
 export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
@@ -207,6 +236,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   const controlsRef = useRef<TimelineControls | null>(null);
   const lastSavedPosRef = useRef(0);
   const sectionRef = useRef<HTMLElement | null>(null);
+  const shortcutsTopRef = useRef<HTMLDivElement | null>(null);
   const resultRef = useRef<JobResult | null>(null);
   resultRef.current = result;
   type EditEntry =
@@ -463,6 +493,20 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     return () => ro.disconnect();
   }, [hasDetail]);
   const wideBoth = effLang === "both" && wideText;
+
+  // "Corregir" pencil beside the fragment under the pointer (document view, screens with a gutter)
+  const [pen, setPen] = useState<{ segId: number; top: number; left: number } | null>(null);
+  const penHideRef = useRef<number | null>(null);
+  const cancelPenHide = () => {
+    if (penHideRef.current !== null) window.clearTimeout(penHideRef.current);
+    penHideRef.current = null;
+  };
+  const schedulePenHide = () => {
+    cancelPenHide();
+    penHideRef.current = window.setTimeout(() => setPen(null), 250);
+  };
+  useEffect(() => setPen(null), [segments, effLang, wideBoth, editingSegId, keyIdeasOpen]);
+  useEffect(() => cancelPenHide, []);
 
   const paragraphCache = useMemo(
     () => new Map<number, React.ReactNode>(),
@@ -861,7 +905,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     setFocusNonce((n) => n + 1);
   };
 
-  // Keyboard shortcuts (see SHORTCUTS); never while typing or inside a dialog
+  // Keyboard shortcuts (see SHORTCUT_GROUPS); never while typing or inside a dialog
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
@@ -1039,7 +1083,11 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           openEditor(seg.id);
         }}
         title={`${suspect ? `${range} · ${why}` : range} · doble clic para corregir`}
-        className={`${suspect ? SUSPECT_MARK : ""} ${isCurrentMatch ? "rounded-sm bg-amber-100 [box-decoration-break:clone] dark:bg-amber-400/15" : ""}`}
+        className={`rounded-sm [box-decoration-break:clone] ${suspect ? SUSPECT_MARK : ""} ${
+          isCurrentMatch
+            ? "bg-amber-100 dark:bg-amber-400/15"
+            : "sm:hover:bg-slate-200/60 dark:sm:hover:bg-slate-800/70"
+        }`}
       >
         {content}
         {suspect && <span className="sr-only">{checkTranslation ? ` (${TRANSLATION_CHECK_HINT})` : " (para revisar)"}</span>}
@@ -1256,9 +1304,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     kind === "video" ? "Video" : "Audio",
     durationLabel,
     detectedName && result?.translated_to
-      ? `${detectedName} → ${translatedLangName}${
-          result.translation_backend ? ` (${translatorName(result.translation_backend)})` : ""
-        }`
+      ? `${detectedName} → ${translatedLangName}`
       : detectedName || null,
     speakerCount > 0 ? `${speakerCount} ${speakerCount === 1 ? "voz" : "voces"}` : null,
   ].filter(Boolean);
@@ -1936,7 +1982,26 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
 
           {/* Document view: paragraphs per speaker, original / translation / both side by side */}
           {result && !keyIdeasOpen && tab === "document" && (
-            <div ref={docScrollRef} className="relative min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+            <div
+              ref={docScrollRef}
+              onPointerOver={(e) => {
+                if (editingSegId !== null) return;
+                const span = (e.target as HTMLElement).closest<HTMLElement>(`[${SEL_SEG_ATTR}]`);
+                const scroller = docScrollRef.current;
+                if (!span || !scroller) return; // between fragments the pencil stays on the last one
+                cancelPenHide();
+                const first = span.getClientRects()[0];
+                if (!first) return;
+                const box = scroller.getBoundingClientRect();
+                const left = first.left - box.left + scroller.scrollLeft - 32;
+                if (left < 8) return; // no gutter (phones): selecting words or "Ver por fragmentos" corrects there
+                const segId = Number(span.getAttribute(SEL_SEG_ATTR));
+                const top = first.top - box.top + scroller.scrollTop + first.height / 2;
+                setPen((prev) => (prev && prev.segId === segId && prev.top === top && prev.left === left ? prev : { segId, top, left }));
+              }}
+              onPointerLeave={schedulePenHide}
+              className="relative min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
+            >
               <article className={`mx-auto space-y-5 px-4 pb-20 pt-6 sm:px-6 ${wideBoth ? "max-w-6xl" : "max-w-4xl"}`}>
                 {wideBoth && paragraphs.length > 0 && (
                   <div className="grid grid-cols-[150px_1fr_1fr] gap-5 border-b border-slate-200 pb-2 text-sm font-medium text-slate-700 dark:border-slate-800 dark:text-slate-300">
@@ -1968,6 +2033,23 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                     return node;
                   })}
               </article>
+              {pen && editingSegId === null && (
+                <button
+                  type="button"
+                  onPointerEnter={cancelPenHide}
+                  onClick={() => {
+                    const id = pen.segId;
+                    setPen(null);
+                    openEditor(id);
+                  }}
+                  aria-label={`Corregir el fragmento de ${formatClock(segById(pen.segId)?.start ?? 0)}`}
+                  title="Corregir este fragmento (también con doble clic)"
+                  style={{ top: pen.top, left: pen.left }}
+                  className={`absolute z-10 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md border border-slate-200 bg-white text-indigo-700 shadow-sm hover:border-indigo-300 hover:bg-indigo-50 dark:border-slate-700 dark:bg-slate-800 dark:text-indigo-300 dark:hover:bg-slate-700 ${focusRing}`}
+                >
+                  <IconPencil className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
           )}
 
@@ -2255,20 +2337,30 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
         open={shortcutsOpen}
         onClose={() => setShortcutsOpen(false)}
         title="Atajos y señales del editor"
-        panelClassName="w-full max-w-md p-6"
+        panelClassName="w-full max-w-lg p-6"
+        initialFocusRef={shortcutsTopRef}
       >
-        <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-2 text-sm">
-          {SHORTCUTS.map(([k, v]) => (
-            <div key={k} className="contents">
-              <dt className="whitespace-nowrap">
-                <kbd className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-xs text-slate-800 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100">
-                  {k}
-                </kbd>
-              </dt>
-              <dd className="text-slate-700 dark:text-slate-300">{v}</dd>
-            </div>
+        {/* Focus starts here, so the dialog opens at the top and not scrolled down to "Cerrar" */}
+        {/* One grid for all groups (subgrid), so the keys line up from the first group to the last */}
+        <div ref={shortcutsTopRef} tabIndex={-1} className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-4 focus:outline-none">
+          {SHORTCUT_GROUPS.map((group) => (
+            <section key={group.title} className="col-span-2 grid grid-cols-subgrid">
+              <h3 className="col-span-2 mb-1.5 text-sm font-semibold text-slate-900 dark:text-white">{group.title}</h3>
+              <dl className="col-span-2 grid grid-cols-subgrid items-baseline gap-y-1.5 text-sm">
+                {group.items.map(([k, v]) => (
+                  <div key={k} className="contents">
+                    <dt className="whitespace-nowrap">
+                      <kbd className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-xs text-slate-800 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100">
+                        {k}
+                      </kbd>
+                    </dt>
+                    <dd className="text-slate-700 dark:text-slate-300">{v}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
           ))}
-        </dl>
+        </div>
         <h3 className="mt-5 text-sm font-semibold text-slate-900 dark:text-white">Qué significa cada marca</h3>
         <ul className="mt-2 space-y-1.5 text-sm text-slate-700 dark:text-slate-300">
           <li>

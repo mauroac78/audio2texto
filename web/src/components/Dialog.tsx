@@ -58,7 +58,11 @@ export const Dialog: React.FC<DialogProps> = ({
     const previouslyFocused = document.activeElement as HTMLElement | null;
     const panel = panelRef.current;
     const first = initialFocusRef?.current ?? panel?.querySelector<HTMLElement>(FOCUSABLE) ?? panel;
-    first?.focus();
+    // An explicit target is where the reader starts, so the panel opens scrolled to the top
+    if (initialFocusRef?.current) {
+      first?.focus({ preventScroll: true });
+      if (panel) panel.scrollTop = 0;
+    } else first?.focus();
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {

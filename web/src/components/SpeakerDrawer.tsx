@@ -4,10 +4,11 @@ import { describeError } from "../lib/errors";
 import { formatClock } from "../lib/format";
 import { resolveSpeakerDisplayName, voiceLabel } from "../lib/metrics";
 import { getSpeakerPalette } from "../lib/speakerColors";
-import { btnGhostIcon, btnPrimary, btnSecondary, btnSecondarySm, hintText, inputBase } from "../lib/ui";
+import { btnGhostIcon, btnPrimary, btnSecondary, btnSecondarySm, focusRing, hintText, inputBase } from "../lib/ui";
+
+const voiceAction = `min-h-8 shrink-0 rounded-md px-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${focusRing}`;
 import { Dialog } from "./Dialog";
-import { IconCheck, IconMore, IconPlus, IconX } from "./icons";
-import { Menu } from "./Menu";
+import { IconCheck, IconPlus, IconX } from "./icons";
 
 /** Voice changes run by the editor, which keeps the transcript, Ctrl+Z and the notices in step. */
 export interface SpeakerActions {
@@ -208,28 +209,28 @@ export const SpeakerDrawer: React.FC<SpeakerDrawerProps> = ({
                       <span className="ml-auto tabular-nums text-slate-600 dark:text-slate-400" title={spk.id}>
                         {empty ? "Todavía sin fragmentos" : `${formatClock(spk.total_speech_seconds)} · ${pct} %`}
                       </span>
-                      <Menu
-                        label={`Más acciones para ${nameOf(spk.id)}`}
-                        trigger={<IconMore className="h-4 w-4" />}
-                        triggerClassName="h-8 w-8"
-                        items={[
-                          {
-                            label: "Unir con…",
-                            onSelect: () => setMergeFrom(spk.id),
-                            disabled: others.length === 0 || empty || busy !== null,
-                          },
-                          ...(empty
-                            ? [
-                                {
-                                  label: "Quitar voz",
-                                  danger: true,
-                                  disabled: busy !== null,
-                                  onSelect: () => void run("remove", () => actions.remove(spk.id), "No se pudo quitar la voz."),
-                                },
-                              ]
-                            : []),
-                        ]}
-                      />
+                      {/* One action per voice, so it is a button and not a menu that hides it */}
+                      {empty ? (
+                        <button
+                          type="button"
+                          disabled={busy !== null}
+                          onClick={() => void run("remove", () => actions.remove(spk.id), "No se pudo quitar la voz.")}
+                          aria-label={`Quitar ${nameOf(spk.id)}`}
+                          className={`${voiceAction} text-rose-700 hover:bg-rose-50 hover:text-rose-800 dark:text-rose-300 dark:hover:bg-rose-500/10`}
+                        >
+                          Quitar voz
+                        </button>
+                      ) : others.length > 0 ? (
+                        <button
+                          type="button"
+                          disabled={busy !== null}
+                          onClick={() => setMergeFrom(spk.id)}
+                          aria-label={`Unir ${nameOf(spk.id)} con otra voz`}
+                          className={`${voiceAction} text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white`}
+                        >
+                          Unir con…
+                        </button>
+                      ) : null}
                     </div>
                     <div className="relative mt-1.5">
                       <input

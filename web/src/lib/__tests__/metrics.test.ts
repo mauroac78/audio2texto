@@ -109,10 +109,10 @@ describe("computeRunMetrics", () => {
     expect(summary.rtf).toBe(0.3333);
     expect(summary.speedupFactor).toBe(3);
     expect(summary.stages.map((s) => s.label)).toEqual([
-      "Extracción de audio",
-      "Transcripción (ASR)",
-      "Diarización (hablantes)",
-      "Traducción",
+      "Extraer el audio",
+      "Pasar a texto",
+      "Separar voces",
+      "Traducir",
     ]);
     expect(summary.stages[1].pct).toBe(50);
     expect(summary.speakerStats[0]).toMatchObject({

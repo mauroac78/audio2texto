@@ -12,6 +12,7 @@ import {
   statusLabel,
 } from "../lib/format";
 import { computeRunMetrics } from "../lib/metrics";
+import { translatorName } from "../lib/translators";
 import { getSpeakerPalette } from "../lib/speakerColors";
 import { btnSecondarySm } from "../lib/ui";
 import { Dialog } from "./Dialog";
@@ -43,6 +44,14 @@ function Skeleton() {
   );
 }
 
+/** The technical name of each stage, for whoever wants it, without putting jargon in the label */
+const STAGE_TECH: Record<string, string> = {
+  extracting_audio: "Extracción de audio con FFmpeg",
+  transcribing: "Reconocimiento de voz (ASR)",
+  diarizing: "Diarización: quién habla en cada momento",
+  translating: "Traducción automática",
+};
+
 const Body: React.FC<{ detail: JobDetail; result: JobResult | null }> = ({ detail, result }) => {
   const summary = useMemo(() => computeRunMetrics(detail, result), [detail, result]);
   const speed = speedLabel(summary.rtf);
@@ -58,6 +67,9 @@ const Body: React.FC<{ detail: JobDetail; result: JobResult | null }> = ({ detai
     ],
     ["Tamaño del archivo", formatMegabytes(detail.file_size_bytes)],
   ];
+  if (result?.translated_to && result.translation_backend) {
+    facts.push(["Traductor", translatorName(result.translation_backend)]);
+  }
   if (detail.enable_diarization) {
     facts.push(["Modelo de hablantes", detail.diarization_model || String(detail.options.diarization_model || "pyannote")]);
   }
@@ -110,7 +122,7 @@ const Body: React.FC<{ detail: JobDetail; result: JobResult | null }> = ({ detai
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Tiempos por etapa</h3>
           {summary.modelLoadSeconds !== null && (
             <span className="text-xs text-slate-600 dark:text-slate-400">
-              Carga del modelo:{" "}
+              <span title="Tiempo de cargar el modelo en memoria antes de empezar">Preparar el modelo:</span>{" "}
               <strong className="text-slate-800 dark:text-slate-200">
                 {formatProcessingSeconds(summary.modelLoadSeconds)}
               </strong>
@@ -123,7 +135,7 @@ const Body: React.FC<{ detail: JobDetail; result: JobResult | null }> = ({ detai
             {summary.stages.map((st) => (
               <li key={st.key}>
                 <div className="flex justify-between text-xs text-slate-700 dark:text-slate-300">
-                  <span>{st.label}</span>
+                  <span title={STAGE_TECH[st.key]}>{st.label}</span>
                   <span className="tabular-nums">
                     {formatProcessingSeconds(st.seconds)} ({st.pct} %)
                   </span>
