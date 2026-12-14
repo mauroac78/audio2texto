@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Audio2TextClient,
@@ -44,8 +44,7 @@ import {
   SelectionLayer,
 } from "../lib/selection";
 import { ThemeMode } from "../lib/theme";
-import { translatorName } from "../lib/translators";
-import { btnGhostIcon, btnSecondarySm, focusRing, inputBase, toggleOff, toggleOn } from "../lib/ui";
+import { btnGhostIcon, btnSecondarySm, focusRing, hintText, inputBase, toggleOff, toggleOn } from "../lib/ui";
 import { Dialog } from "./Dialog";
 import { ExportMenu } from "./ExportMenu";
 import { PendingFavorites, settlePendingFavorite, withPendingFavorite } from "../lib/favorites";
@@ -70,6 +69,8 @@ import { MultiTrackTimeline, SeekRequest, TimelineControls } from "./MultiTrackT
 import { SegmentEditor, SpeakerChoice } from "./SegmentEditor";
 import { SelectionActions } from "./SelectionActions";
 import { SpeakerActions, SpeakerDrawer } from "./SpeakerDrawer";
+import { Wave } from "./Wave";
+import { diffWords, DiffToken } from "../lib/wordDiff";
 
 interface TranscriptEditorViewProps {
   client: Audio2TextClient;
@@ -88,16 +89,49 @@ const SUSPECT_MARK =
 
 const NO_POS: ActiveKaraokePosition = { segmentIndex: -1, wordIndex: -1 };
 const ACTIVE = new Set(["queued", "running", "cancelling"]);
-const SEARCH_MARK = "rounded-sm bg-yellow-200 text-slate-950 dark:bg-yellow-400/35 dark:text-yellow-50";
+// What changed in a hand-corrected fragment (dialog "Corregido a mano")
+const DIFF_ADDED =
+  "rounded-sm bg-brand-50 font-medium text-brand-900 underline decoration-brand-500 decoration-2 underline-offset-4 dark:bg-brand-500/15 dark:text-brand-100";
+const DIFF_REMOVED = "text-ink-500 line-through decoration-ink-500 dark:text-ink-400";
+const renderDiff = (tokens: DiffToken[]) => {
+  // Neighbouring words that changed read as one change: "de verdad." gets one mark, not two
+  const runs: DiffToken[] = [];
+  for (const t of tokens) {
+    const last = runs[runs.length - 1];
+    if (last && last.kind === t.kind) last.word += ` ${t.word}`;
+    else runs.push({ ...t });
+  }
+  return runs.map((t, i) => (
+    <React.Fragment key={i}>
+      {i > 0 ? " " : ""}
+      {t.kind === "added" ? (
+        <ins className={DIFF_ADDED}>{t.word}</ins>
+      ) : t.kind === "removed" ? (
+        <del className={DIFF_REMOVED}>{t.word}</del>
+      ) : (
+        t.word
+      )}
+    </React.Fragment>
+  ));
+};
+
+const SEARCH_MARK = "rounded-sm bg-yellow-200 text-ink-950 dark:bg-yellow-400/35 dark:text-yellow-50";
 const SEARCH_MARK_CURRENT =
-  "rounded-sm bg-amber-300 text-slate-950 shadow-[0_0_0_2px] shadow-amber-500 dark:bg-amber-400 dark:text-slate-950";
-const UPCOMING_WORD = "text-slate-600 dark:text-slate-400";
+  "rounded-sm bg-amber-300 text-ink-950 shadow-[0_0_0_2px] shadow-amber-500 dark:bg-amber-400 dark:text-ink-950";
+const UPCOMING_WORD = "text-ink-600 dark:text-ink-400";
 const POS_KEY = (jobId: string) => `a2t_pos_${jobId}`;
 
-/** In the review list: may not match the audio, or a split part still waiting for its translation. */
+/** In the review list: may not match the audio, or a split part whose translation needs a person. */
 function needsReview(seg: SegmentItem): boolean {
-  return seg.flags.includes("possible_hallucination") || seg.flags.includes("translation_pending");
+  return (
+    seg.flags.includes("possible_hallucination") ||
+    seg.flags.includes("translation_pending") ||
+    seg.flags.includes("translation_check")
+  );
 }
+
+/** Split part that kept the whole translation: it still says what the other parts say. */
+const TRANSLATION_CHECK_HINT = "Esta traducción también dice lo de las partes que separaste: ajustala";
 
 function matchesQuery(text: string, q: string): boolean {
   return q.length > 0 && text.toLowerCase().includes(q);
@@ -122,19 +156,50 @@ function useMediaQuery(query: string): boolean {
   return matches;
 }
 
-const SHORTCUTS: Array<[string, string]> = [
-  ["Espacio o K", "Reproducir o pausar"],
-  ["← / →", "Retroceder o adelantar 5 segundos"],
-  ["J / L", "Retroceder o adelantar 5 segundos"],
-  ["/ o Ctrl+F", "Buscar en el texto"],
-  ["Enter / Mayús+Enter", "Siguiente o anterior coincidencia (en la búsqueda)"],
-  ["N / Mayús+N", "Siguiente o anterior fragmento para revisar"],
-  ["E o doble clic", "Corregir el fragmento (el buscado, el que revisás o el que suena)"],
-  ["Seleccionar palabras", "Corregir solo esas palabras o elegir quién las dice (parte el fragmento)"],
-  ["Mayús+flechas en el formulario", "Seleccionar palabras para pasárselas a otra voz"],
-  ["Ctrl+Z / Ctrl+Mayús+Z", "Deshacer o rehacer la última corrección, partición o unión de voces"],
-  ["Esc", "Limpiar la búsqueda o cerrar un panel"],
-  ["?", "Mostrar esta ayuda"],
+const SHORTCUT_GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
+  {
+    title: "Escuchar",
+    items: [
+      ["Espacio o K", "Reproducir o pausar"],
+      ["← / → o J / L", "Retroceder o adelantar 5 segundos"],
+      ["Clic en una palabra", "Escuchar desde ahí"],
+    ],
+  },
+  {
+    title: "Buscar y revisar",
+    items: [
+      ["/ o Ctrl+F", "Buscar en el texto"],
+      ["Enter / Mayús+Enter", "Siguiente o anterior coincidencia"],
+      ["N / Mayús+N", "Siguiente o anterior fragmento para revisar"],
+    ],
+  },
+  {
+    title: "Corregir",
+    items: [
+      ["Lápiz, doble clic o E", "Corregir el fragmento (con E: el del párrafo enfocado, el buscado, el que revisás o el que suena)"],
+      ["Seleccionar palabras", "Corregir solo esas palabras o elegir quién las dice (parte el fragmento)"],
+      ["Mayús+flechas en el formulario", "Seleccionar palabras para pasárselas a otra voz"],
+      ["Ctrl+Z / Ctrl+Mayús+Z", "Deshacer o rehacer la última corrección, partición, unión de voces, «Está bien» o nombre de voz"],
+    ],
+  },
+  {
+    title: "En la línea de tiempo",
+    items: [
+      ["← / →", "Moverse 5 segundos"],
+      ["Mayús+← / →", "Moverse 1 segundo"],
+      ["Re Pág / Av Pág", "Adelantar o retroceder 30 segundos"],
+      ["Inicio / Fin", "Ir al principio o al final"],
+      ["Enter", "Reproducir o pausar"],
+    ],
+  },
+  {
+    title: "En todo el editor",
+    items: [
+      ["Tab al entrar al texto", "Aparece «Saltar al reproductor»"],
+      ["Esc", "Limpiar la búsqueda o cerrar un panel"],
+      ["?", "Mostrar esta ayuda"],
+    ],
+  },
 ];
 
 export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
@@ -153,6 +218,8 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   const [error, setError] = useState<{ message: string; detail: string | null } | null>(null);
 
   const isLarge = useMediaQuery("(min-width: 1024px)");
+  // The speakers panel opens by itself only when the text keeps a comfortable width beside it
+  const isXLarge = useMediaQuery("(min-width: 1280px)");
   const [segmentMode, setSegmentMode] = useState(false);
   const [langMode, setLangMode] = useState<LangMode>("both");
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -198,19 +265,24 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   const controlsRef = useRef<TimelineControls | null>(null);
   const lastSavedPosRef = useRef(0);
   const sectionRef = useRef<HTMLElement | null>(null);
+  const shortcutsTopRef = useRef<HTMLDivElement | null>(null);
   const resultRef = useRef<JobResult | null>(null);
   resultRef.current = result;
   type EditEntry =
     | { kind?: "segment"; id: number; before: SegmentItem; after: SegmentItem }
     | { kind: "merge"; from: string; into: string }
     | { kind: "split"; before: SegmentItem; from: number; to: number; speaker: string }
-    | { kind: "batch"; items: Array<{ id: number; before: SegmentItem; after: SegmentItem }> };
+    | { kind: "batch"; items: Array<{ id: number; before: SegmentItem; after: SegmentItem }> }
+    | { kind: "review"; id: number; flags: string[] }
+    | { kind: "rename"; speaker: string; before: string; after: string };
   const undoRef = useRef<EditEntry[]>([]);
   const redoRef = useRef<EditEntry[]>([]);
   const returnFocusRef = useRef<HTMLElement | null>(null);
+  const lastEditedIdRef = useRef<number | null>(null);
   const followBeforeEditRef = useRef<boolean | null>(null);
 
-  // Load detail / result, polling while the job is active
+  // Load detail / result, polling while the job is active; "Reintentar" bumps the attempt
+  const [loadAttempt, setLoadAttempt] = useState(0);
   useEffect(() => {
     setDetail(null);
     setResult(null);
@@ -253,12 +325,12 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [client, jobId]);
+  }, [client, jobId, loadAttempt]);
 
   // The speakers panel opens by itself only on wide screens and when there are voices to name
   const speakerTotal = result?.speakers.length ?? 0;
   useEffect(() => {
-    if (result) setDrawerOpen(isLarge && speakerTotal > 0);
+    if (result) setDrawerOpen(isXLarge && speakerTotal > 0);
     // Only when a result arrives; later the user decides
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result?.job_id]);
@@ -356,6 +428,15 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   const segments = useMemo(() => allSegments.filter((sg) => !sg.discarded), [allSegments]);
   const discardedSegments = useMemo(() => allSegments.filter((sg) => sg.discarded), [allSegments]);
   const visibleResult = useMemo(() => (result ? { ...result, segments } : null), [result, segments]);
+  // What an export carries: split parts count once, like in the jobs list
+  const exportSummary = useMemo(
+    () => ({
+      edited: new Set(segments.filter((sg) => sg.original).map((sg) => sg.split_of ?? sg.id)).size,
+      toReview: segments.filter(needsReview).length,
+      untranslated: segments.filter((sg) => !sg.translated_text && sg.flags.includes("translation_pending")).length,
+    }),
+    [segments]
+  );
   const q = query.trim().toLowerCase();
   const tab: "document" | "segments" = segmentMode ? "segments" : "document";
   const hasSegmentTranslation = segments.some((sg) => Boolean(sg.translated_text));
@@ -426,6 +507,56 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
         paragraphs.map((p) => p.items[0].seg.start)
       ),
     [frames, paragraphs]
+  );
+  // Rendered paragraphs that are not playing. The playhead moves ~60 times a second; on a long meeting
+  // re-rendering every paragraph each frame is what made the karaoke stutter, so only the paragraph that
+  // holds the active (or edited) fragment is rebuilt. Anything else a paragraph shows starts a new cache.
+  // "Ambos" goes side by side only when the transcript pane (not the window) fits two readable columns
+  const [wideText, setWideText] = useState(false);
+  const hasDetail = detail !== null;
+  useLayoutEffect(() => {
+    const el = sectionRef.current;
+    if (!el) return;
+    const fits = (w: number) => w >= 880;
+    setWideText(fits(el.getBoundingClientRect().width));
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(([entry]) => setWideText(fits(entry.contentRect.width)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [hasDetail]);
+  const wideBoth = effLang === "both" && wideText;
+
+  // "Corregir" pencil beside the fragment under the pointer (document view, screens with a gutter)
+  const [pen, setPen] = useState<{ segId: number; top: number; left: number } | null>(null);
+  const penHideRef = useRef<number | null>(null);
+  const cancelPenHide = () => {
+    if (penHideRef.current !== null) window.clearTimeout(penHideRef.current);
+    penHideRef.current = null;
+  };
+  const schedulePenHide = () => {
+    cancelPenHide();
+    penHideRef.current = window.setTimeout(() => setPen(null), 250);
+  };
+  useEffect(() => setPen(null), [segments, effLang, wideBoth, editingSegId, keyIdeasOpen]);
+  useEffect(() => cancelPenHide, []);
+  const placePen = (span: HTMLElement | null) => {
+    const scroller = docScrollRef.current;
+    if (editingSegId !== null || !span || !scroller) return;
+    cancelPenHide();
+    const first = span.getClientRects()[0];
+    if (!first) return;
+    const box = scroller.getBoundingClientRect();
+    const left = first.left - box.left + scroller.scrollLeft - 32;
+    if (left < 8) return; // no gutter (phones): selecting words or "Ver por fragmentos" corrects there
+    const segId = Number(span.getAttribute("data-seg-id"));
+    const top = first.top - box.top + scroller.scrollTop + first.height / 2;
+    setPen((prev) => (prev && prev.segId === segId && prev.top === top && prev.left === left ? prev : { segId, top, left }));
+  };
+
+  const paragraphCache = useMemo(
+    () => new Map<number, React.ReactNode>(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [paragraphs, effLang, wideBoth, q, currentMatchSeg, editingSegId, playbackUrl, result, frameCache, paragraphFrames, frames, hasSegmentTranslation]
   );
   const frameMarkerTimes = useMemo(() => frames.map((f) => f.time), [frames]);
   const matchTimes = useMemo(() => matchIndices.map((i) => segments[i].start), [matchIndices, segments]);
@@ -627,6 +758,33 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
         );
         return;
       }
+      if (entry.kind === "rename") {
+        const current = resultRef.current;
+        if (!current) return;
+        const name = direction === "undo" ? entry.before : entry.after;
+        const names = Object.fromEntries(
+          current.speakers.map((s) => [
+            s.id,
+            s.id === entry.speaker ? name : current.speaker_names?.[s.id] || s.name || "",
+          ])
+        );
+        const updated = await client.updateSpeakerNames(jobId, names);
+        const next = { ...current, speaker_names: updated.speaker_names, speakers: updated.speakers, revision: updated.revision };
+        resultRef.current = next;
+        setResult(next);
+        return;
+      }
+      if (entry.kind === "review") {
+        applyUpdate(
+          await client.updateSegment(
+            jobId,
+            entry.id,
+            direction === "undo" ? { reviewed: false, restore_flags: entry.flags } : { reviewed: true },
+            rev
+          )
+        );
+        return;
+      }
       if (entry.kind === "batch") {
         // Undo goes back last to first; redo replays in order
         const items = direction === "undo" ? [...entry.items].reverse() : entry.items;
@@ -656,7 +814,15 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       await replayEntry(entry, "redo");
       undoRef.current.push(entry);
       showNotice(
-        entry.kind === "merge" ? "Voces unidas de nuevo" : entry.kind === "split" ? "Fragmento partido de nuevo" : "Corrección rehecha"
+        entry.kind === "merge"
+          ? "Voces unidas de nuevo"
+          : entry.kind === "split"
+            ? "Fragmento partido de nuevo"
+            : entry.kind === "review"
+              ? "Marcado como revisado de nuevo"
+              : entry.kind === "rename"
+                ? "Nombre cambiado de nuevo"
+              : "Corrección rehecha"
       );
     } catch (err) {
       redoRef.current.push(entry);
@@ -683,7 +849,11 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           ? "Unión deshecha"
           : entry.kind === "split"
             ? "Fragmento unido de nuevo"
-            : entry.kind === "batch" && entry.items.length > 1
+            : entry.kind === "review"
+              ? "Vuelve a la lista para revisar"
+              : entry.kind === "rename"
+                ? "Nombre anterior restaurado"
+              : entry.kind === "batch" && entry.items.length > 1
               ? `${entry.items.length} correcciones deshechas`
               : "Corrección deshecha",
         "Rehacer",
@@ -695,17 +865,20 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     }
   }, [replayEntry, showNotice, failNotice, redo]);
 
+  const autoFollowRef = useRef(autoFollow);
+  autoFollowRef.current = autoFollow;
   const openEditor = useCallback(
     (id: number) => {
       if (!resultRef.current) return;
       controlsRef.current?.pause();
-      if (followBeforeEditRef.current === null) followBeforeEditRef.current = autoFollow;
+      if (followBeforeEditRef.current === null) followBeforeEditRef.current = autoFollowRef.current;
       setAutoFollow(false);
       setEditedInfoId(null);
       returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      lastEditedIdRef.current = id;
       setEditingSegId(id);
     },
-    [autoFollow]
+    []
   );
 
   const closeEditor = useCallback(() => {
@@ -716,7 +889,17 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     }
     window.requestAnimationFrame(() => {
       const el = returnFocusRef.current;
-      if (el && el.isConnected && el.offsetParent !== null && !el.closest('[role="group"]')) el.focus();
+      // Back to what opened the form (the review's "Corregir", a pencil…), unless it was inside the form itself
+      if (el && el.isConnected && el.offsetParent !== null && !el.closest("[data-segment-editor]")) {
+        el.focus();
+        return;
+      }
+      // The control was re-rendered while the form was open: its new copy, or the paragraph's time
+      const holders = Array.from(document.querySelectorAll<HTMLElement>(`[data-seg-id="${lastEditedIdRef.current}"]`));
+      const again =
+        holders.map((h) => h.querySelector<HTMLElement>("button")).find(Boolean) ??
+        holders[0]?.closest("article section")?.querySelector<HTMLElement>('button[aria-label^="Reproducir desde"]');
+      if (again && el && el.tagName === "BUTTON" && !el.closest("[data-segment-editor]")) again.focus();
       else sectionRef.current?.focus();
     });
   }, []);
@@ -771,15 +954,20 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   const markReviewed = async () => {
     const segIdx = reviewIndices[reviewCursor];
     if (segIdx === undefined) return;
+    const target = segments[segIdx];
     try {
-      await commitChange(segments[segIdx].id, { reviewed: true }, false);
+      await commitChange(target.id, { reviewed: true }, false);
+      // "Está bien" goes into the undo history like any correction
+      undoRef.current.push({ kind: "review", id: target.id, flags: [...target.flags] });
+      if (undoRef.current.length > 50) undoRef.current.shift();
+      redoRef.current = [];
       const remaining = (resultRef.current?.segments ?? [])
         .filter((sg) => !sg.discarded)
         .map((sg, i) => (needsReview(sg) ? i : -1))
         .filter((i) => i >= 0);
       if (remaining.length === 0) {
         setReviewCursor(-1);
-        showNotice("No quedan fragmentos para revisar");
+        showNotice("No quedan fragmentos para revisar", "Deshacer", () => void actionsRef.current.undo());
         return;
       }
       const nextCursor = Math.min(reviewCursor, remaining.length - 1);
@@ -788,7 +976,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       const nextSeg = (resultRef.current?.segments ?? []).filter((sg) => !sg.discarded)[nextIdx];
       if (nextSeg) seekTo(nextSeg.start, false);
       revealSegment(nextIdx);
-      showNotice("Marcado como revisado");
+      showNotice("Marcado como revisado", "Deshacer", () => void actionsRef.current.undo());
     } catch (err) {
       failNotice(err);
     }
@@ -796,12 +984,23 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
 
   /** The fragment E acts on: the current search match, the one under review, or the one playing. */
   const editFocusedSegment = () => {
+    // What has keyboard focus wins: a fragment's own control, or the paragraph whose time is focused
+    const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const inDoc = focused && docScrollRef.current?.contains(focused) ? focused : null;
+    const holder =
+      inDoc?.closest<HTMLElement>("[data-seg-id]") ??
+      inDoc?.closest("article section")?.querySelector<HTMLElement>("[data-seg-id]") ??
+      null;
+    if (holder) {
+      openEditor(Number(holder.getAttribute("data-seg-id")));
+      return;
+    }
     let idx = -1;
     if (q && matchCount > 0) idx = currentMatchSeg;
     else if (reviewCursor >= 0 && reviewIndices[reviewCursor] !== undefined) idx = reviewIndices[reviewCursor];
     else if (activePos.segmentIndex >= 0) idx = activePos.segmentIndex;
     if (idx < 0 || !segments[idx]) {
-      showNotice("Para corregir con el teclado, buscá un texto, recorré los fragmentos para revisar o reproducí el audio.");
+      showNotice("Para corregir con el teclado, llegá con Tab a la hora de un párrafo, buscá un texto, recorré los fragmentos para revisar o reproducí el audio.");
       return;
     }
     revealSegment(idx);
@@ -817,7 +1016,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     setFocusNonce((n) => n + 1);
   };
 
-  // Keyboard shortcuts (see SHORTCUTS); never while typing or inside a dialog
+  // Keyboard shortcuts (see SHORTCUT_GROUPS); never while typing or inside a dialog
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
@@ -885,6 +1084,38 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     [SEL_LAYER_ATTR]: layer,
   });
   // A click that ends a text selection must not jump the audio
+  // A click on the text listens from there, but only once it is clear it was not the first half of
+  // a double click (which opens the form): otherwise correcting would also move the audio
+  const pendingSeekRef = useRef<number | null>(null);
+  const currentTimeRef = useRef(0);
+  currentTimeRef.current = currentTime;
+  // A slow double click (the system allows up to ~500 ms) can arrive after the jump: then go back
+  const clickSeekRef = useRef<{ from: number; at: number } | null>(null);
+  const seekOnClick = (e: React.MouseEvent, time: number) => {
+    if (pendingSeekRef.current !== null) window.clearTimeout(pendingSeekRef.current);
+    pendingSeekRef.current = null;
+    if (e.detail > 1) return;
+    if (e.detail === 0) {
+      seekTo(time, true); // keyboard activation: no double click to wait for
+      return;
+    }
+    pendingSeekRef.current = window.setTimeout(() => {
+      pendingSeekRef.current = null;
+      clickSeekRef.current = { from: currentTimeRef.current, at: performance.now() };
+      seekTo(time, true);
+    }, 250);
+  };
+  /** The double click opens the form: the audio stays where it was before the first click. */
+  const openFromDoubleClick = (id: number) => {
+    if (pendingSeekRef.current !== null) window.clearTimeout(pendingSeekRef.current);
+    pendingSeekRef.current = null;
+    const jumped = clickSeekRef.current;
+    clickSeekRef.current = null;
+    if (jumped && performance.now() - jumped.at < 600) seekTo(jumped.from, false);
+    window.getSelection()?.removeAllRanges();
+    openEditor(id);
+  };
+
   const selectingText = () => {
     const sel = window.getSelection();
     return Boolean(sel && !sel.isCollapsed && sel.toString().trim());
@@ -904,9 +1135,9 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
         <span
           {...selAttrs(seg, "original")}
           ref={isActiveSeg ? activeWordRef : undefined}
-          onClick={() => {
+          onClick={(e) => {
             if (selectingText()) return;
-            seekTo(seg.start, true);
+            seekOnClick(e, seg.start);
           }}
           className={`${isActiveSeg ? palette.activeWordClass : markFor(seg.text)} ${playbackUrl ? "cursor-pointer" : ""}`}
         >
@@ -933,10 +1164,14 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             onClick={(e) => {
               if (!playbackUrl || selectingText()) return;
               e.stopPropagation();
-              seekTo(w.start, true);
+              seekOnClick(e, w.start);
             }}
             className={`transition-colors ${cls} ${
-              playbackUrl ? "cursor-pointer hover:text-indigo-700 dark:hover:text-indigo-300" : ""
+              !playbackUrl
+                ? ""
+                : isActiveWord
+                  ? "cursor-pointer" // the playing word keeps its own colors: a hover tint over them is unreadable
+                  : "cursor-pointer hover:text-brand-700 dark:hover:text-brand-300"
             }`}
           >
             {w.word.trim()}
@@ -974,23 +1209,35 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   };
 
   // Segment wrapper for the document view: exact range on hover, wavy underline when suspect
-  const segmentSpan = (seg: SegmentItem, segIdx: number, content: React.ReactNode, withAnchor: boolean) => {
-    const suspect = seg.flags.includes("possible_hallucination");
+  const segmentSpan = (
+    seg: SegmentItem,
+    segIdx: number,
+    content: React.ReactNode,
+    withAnchor: boolean,
+    layer: "original" | "translation" = "original"
+  ) => {
+    const checkTranslation = layer === "translation" && seg.flags.includes("translation_check");
+    const suspect = seg.flags.includes("possible_hallucination") || checkTranslation;
     const range = `${formatClock(seg.start)} a ${formatClock(seg.end)}`;
+    const why = checkTranslation ? TRANSLATION_CHECK_HINT.toLowerCase() : "podría no coincidir con el audio: revisalo";
     const isCurrentMatch = segIdx === currentMatchSeg;
     return (
       <span
         data-seg={withAnchor ? segIdx : undefined}
+        data-seg-id={seg.id}
         onDoubleClick={(e) => {
           e.preventDefault();
-          window.getSelection()?.removeAllRanges();
-          openEditor(seg.id);
+          openFromDoubleClick(seg.id);
         }}
-        title={`${suspect ? `${range} · podría no coincidir con el audio: revisalo` : range} · doble clic para corregir`}
-        className={`${suspect ? SUSPECT_MARK : ""} ${isCurrentMatch ? "rounded-sm bg-amber-100 [box-decoration-break:clone] dark:bg-amber-400/15" : ""}`}
+        title={`${suspect ? `${range} · ${why}` : range} · doble clic para corregir`}
+        className={`rounded-sm [box-decoration-break:clone] ${suspect ? SUSPECT_MARK : ""} ${
+          isCurrentMatch
+            ? "bg-amber-100 dark:bg-amber-400/15"
+            : "sm:hover:bg-ink-200/60 dark:sm:hover:bg-ink-800/70"
+        }`}
       >
         {content}
-        {suspect && <span className="sr-only"> (para revisar)</span>}
+        {suspect && <span className="sr-only">{checkTranslation ? ` (${TRANSLATION_CHECK_HINT})` : " (para revisar)"}</span>}
         {withAnchor && seg.original && (
           <button
             type="button"
@@ -1000,12 +1247,165 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             }}
             aria-label={`Corregido a mano, ${formatClock(seg.start)}: ver el original`}
             title="Corregido a mano · ver el original"
-            className={`mx-0.5 inline-flex h-5 w-5 items-center justify-center rounded align-text-bottom text-indigo-700 hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-500/15 ${focusRing}`}
+            className={`mx-0.5 -my-1 inline-flex h-6 w-6 items-center justify-center rounded align-middle text-brand-700 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-500/15 ${focusRing}`}
           >
             <IconPencil className="h-3.5 w-3.5" />
           </button>
         )}
       </span>
+    );
+  };
+
+  // One paragraph of the document view (a run of fragments by the same voice)
+  const buildParagraph = (grp: (typeof paragraphs)[number], gIdx: number) => {
+    if (!result) return null;
+    const palette = getSpeakerPalette(grp.speaker);
+    const label = grp.speaker ? resolveSpeakerDisplayName(grp.speaker, result) : null;
+    const firstStart = grp.items[0].seg.start;
+    const showsOriginal = effLang !== "translation";
+    type Item = (typeof grp.items)[number];
+    const originalTextFor = (items: Item[]) => (
+      <p className="text-base leading-7 text-ink-800 dark:text-ink-200">
+        {items.map(({ seg, segIdx }, itemIdx) => (
+          <React.Fragment key={seg.id}>
+            {itemIdx > 0 ? " " : ""}
+            {segmentSpan(
+              seg,
+              segIdx,
+              renderWords(seg, segIdx, activePos, activePos.segmentIndex === segIdx, segIdx === currentMatchSeg),
+              true
+            )}
+          </React.Fragment>
+        ))}
+      </p>
+    );
+    const translatedTextFor = (items: Item[]) => (
+      <p
+        lang={result.translated_to || undefined}
+        className={`text-base leading-7 text-ink-700 dark:text-ink-300 ${
+          effLang === "both"
+            ? wideBoth
+              ? "border-l border-ink-200 pl-5 dark:border-ink-800"
+              : "border-t border-ink-200 pt-2 dark:border-ink-800"
+            : ""
+        }`}
+      >
+        {items.map(({ seg, segIdx }, itemIdx) =>
+          seg.translated_text ? (
+            <React.Fragment key={seg.id}>
+              {itemIdx > 0 ? " " : ""}
+              <span
+                onClick={(e) => {
+                  if (!selectingText()) seekOnClick(e, seg.start);
+                }}
+                className={playbackUrl ? "cursor-pointer" : ""}
+              >
+                {segmentSpan(
+                  seg,
+                  segIdx,
+                  renderTranslatedWords(
+                    seg,
+                    activePos.segmentIndex === segIdx,
+                    segIdx === currentMatchSeg,
+                    effLang === "translation"
+                  ),
+                  !showsOriginal,
+                  "translation"
+                )}
+              </span>
+            </React.Fragment>
+          ) : seg.flags.includes("translation_pending") ? (
+            <React.Fragment key={seg.id}>
+              {itemIdx > 0 ? " " : ""}
+              <button
+                type="button"
+                onClick={() => openEditor(seg.id)}
+                className={`rounded-sm text-sm italic text-amber-800 underline decoration-amber-400 decoration-dotted underline-offset-4 hover:decoration-amber-700 dark:text-amber-300 ${focusRing}`}
+              >
+                [falta traducir esta parte]
+              </button>
+            </React.Fragment>
+          ) : null
+        )}
+      </p>
+    );
+    const textBlock = (items: Item[]) =>
+      effLang === "both" ? (
+        <div className={wideBoth ? "grid grid-cols-2 gap-5" : "grid grid-cols-1 gap-2"}>
+          {originalTextFor(items)}
+          {translatedTextFor(items)}
+        </div>
+      ) : effLang === "translation" ? (
+        translatedTextFor(items)
+      ) : (
+        originalTextFor(items)
+      );
+    const editAt = editingSegId === null ? -1 : grp.items.findIndex((it) => it.seg.id === editingSegId);
+    return (
+      <section
+        key={`p-${gIdx}`}
+        aria-label={label ? `${label}, ${formatClock(firstStart)}` : formatClock(firstStart)}
+        className={`grid grid-cols-1 gap-1.5 sm:gap-5 ${
+          wideBoth ? "sm:grid-cols-[150px_1fr_1fr]" : "sm:grid-cols-[150px_1fr]"
+        }`}
+      >
+        <div className="flex flex-wrap items-start gap-2 pt-1 sm:flex-col sm:flex-nowrap sm:gap-0.5">
+          {label && grp.speaker ? (
+            <button
+              type="button"
+              onClick={() => requestRename(grp.speaker as string)}
+              tabIndex={-1}
+              title="Cambiar el nombre"
+              aria-label={`${label}: cambiar el nombre`}
+              className={`flex min-h-6 min-w-0 items-center gap-1.5 rounded-sm text-left text-sm font-semibold hover:underline ${palette.textClass} ${focusRing}`}
+            >
+              <span aria-hidden="true" className={`h-2.5 w-2.5 shrink-0 rounded-full ${palette.dotClass}`} />
+              <span className="truncate">{label}</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => seekTo(firstStart, true)}
+            disabled={!playbackUrl}
+            aria-label={`Reproducir desde ${formatClock(firstStart)}`}
+            className={`inline-flex min-h-6 items-center rounded-sm font-mono text-xs text-ink-600 enabled:hover:text-brand-700 dark:text-ink-400 dark:enabled:hover:text-brand-300 sm:pl-4 ${focusRing}`}
+          >
+            {formatClock(firstStart)}
+          </button>
+          {frameCache && (paragraphFrames[gIdx]?.length ?? 0) > 0 && (
+            <div className="mt-2 flex w-full max-w-[134px] flex-col gap-1.5 sm:ml-4 sm:w-[118px]">
+              {paragraphFrames[gIdx].slice(0, 3).map((pos) => (
+                <FrameThumb
+                  key={frames[pos].index}
+                  cache={frameCache}
+                  frame={frames[pos]}
+                  onOpen={() => setLightboxPos(pos)}
+                />
+              ))}
+              {paragraphFrames[gIdx].length > 3 && (
+                <button
+                  type="button"
+                  onClick={() => setLightboxPos(paragraphFrames[gIdx][3])}
+                  className={`rounded-md border border-dashed border-ink-400 py-1 text-xs font-medium text-ink-700 transition hover:border-brand-500 hover:text-brand-700 dark:border-ink-600 dark:text-ink-300 dark:hover:text-brand-300 ${focusRing}`}
+                >
+                  {paragraphFrames[gIdx].length - 3} capturas más
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        <div className={wideBoth ? "col-span-2 min-w-0" : "min-w-0"}>
+          {editAt < 0 ? (
+            textBlock(grp.items)
+          ) : (
+            <>
+              {editAt > 0 && textBlock(grp.items.slice(0, editAt))}
+              {renderEditor(grp.items[editAt].seg, true)}
+              {editAt < grp.items.length - 1 && textBlock(grp.items.slice(editAt + 1))}
+            </>
+          )}
+        </div>
+      </section>
     );
   };
 
@@ -1022,9 +1422,14 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
               <p className="mt-1 break-all font-mono">{error.detail}</p>
             </details>
           )}
-          <button type="button" onClick={onBackToJobs} className={`${btnSecondarySm} mt-3`}>
-            Volver a Transcripciones
-          </button>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" onClick={() => setLoadAttempt((n) => n + 1)} className={btnSecondarySm}>
+              Reintentar
+            </button>
+            <button type="button" onClick={onBackToJobs} className={btnSecondarySm}>
+              Volver a Transcripciones
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -1032,7 +1437,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
 
   if (!detail) {
     return (
-      <div role="status" className="flex h-full items-center justify-center text-sm text-slate-600 dark:text-slate-400">
+      <div role="status" className="flex h-full items-center justify-center text-sm text-ink-600 dark:text-ink-400">
         Abriendo la transcripción…
       </div>
     );
@@ -1047,9 +1452,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     kind === "video" ? "Video" : "Audio",
     durationLabel,
     detectedName && result?.translated_to
-      ? `${detectedName} → ${translatedLangName}${
-          result.translation_backend ? ` (${translatorName(result.translation_backend)})` : ""
-        }`
+      ? `${detectedName} → ${translatedLangName}`
       : detectedName || null,
     speakerCount > 0 ? `${speakerCount} ${speakerCount === 1 ? "voz" : "voces"}` : null,
   ].filter(Boolean);
@@ -1067,7 +1470,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   const viewControls = result ? (
     <>
       {langOptions.length > 0 && (
-        <div role="radiogroup" aria-label="Idioma del texto" className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+        <div role="radiogroup" aria-label="Idioma del texto" className="flex items-center gap-1 rounded-lg bg-ink-100 p-1 dark:bg-ink-800">
           {langOptions.map((key, i) => (
             <button
               key={key}
@@ -1079,8 +1482,8 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
               onKeyDown={(e) => onLangKey(e, i)}
               className={`min-h-8 rounded-md px-3 py-1 text-sm font-medium transition-colors ${focusRing} ${
                 effLang === key
-                  ? "bg-white text-slate-900 shadow-sm dark:bg-slate-950 dark:text-white"
-                  : "text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+                  ? "bg-white text-ink-900 shadow-sm dark:bg-ink-950 dark:text-white"
+                  : "text-ink-700 hover:text-ink-900 dark:text-ink-300 dark:hover:text-white"
               }`}
             >
               {langLabel[key]}
@@ -1094,13 +1497,13 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
         aria-checked={segmentMode}
         onClick={() => setSegmentMode((v) => !v)}
         title={segmentMode ? "Volver a la lectura por párrafos" : "Un fragmento por fila, con inicio y fin exactos"}
-        className={`group flex min-h-8 items-center gap-2 rounded-md px-1.5 py-1 text-sm font-medium text-slate-700 transition-colors hover:text-slate-900 dark:text-slate-300 dark:hover:text-white ${focusRing}`}
+        className={`group flex min-h-8 items-center gap-2 rounded-md px-1.5 py-1 text-sm font-medium text-ink-700 transition-colors hover:text-ink-900 dark:text-ink-300 dark:hover:text-white ${focusRing}`}
       >
         <span>Ver por fragmentos</span>
         <span
           aria-hidden="true"
           className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 ${
-            segmentMode ? "bg-indigo-600" : "bg-slate-400 dark:bg-slate-600"
+            segmentMode ? "bg-brand-600" : "bg-ink-500"
           }`}
         >
           <span
@@ -1165,7 +1568,13 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     if (!next.trim()) throw new Error("El fragmento no puede quedar vacío.");
     await commitChange(seg.id, sel.layer === "original" ? { text: next } : { translated_text: next });
     keepReviewCursor(seg.id);
-    showNotice("Corrección guardada", "Deshacer", () => void undo());
+    showNotice(
+      sel.layer === "original" && seg.translated_text
+        ? "Corrección guardada. La traducción no cambia sola: revisala en Ambos"
+        : "Corrección guardada",
+      "Deshacer",
+      () => void undo()
+    );
   };
 
   /** "Corregir" across fragments: each one keeps its voice and timings; one Ctrl+Z undoes them all. */
@@ -1204,8 +1613,11 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       );
       return;
     }
+    const staleTranslation = planned.some(({ seg, changes }) => "text" in changes && seg.translated_text);
     showNotice(
-      done.length === 1 ? "Corrección guardada" : `${done.length} fragmentos corregidos`,
+      `${done.length === 1 ? "Corrección guardada" : `${done.length} fragmentos corregidos`}${
+        staleTranslation ? ". La traducción no cambia sola: revisala en Ambos" : ""
+      }`,
       "Deshacer",
       () => void undo()
     );
@@ -1285,11 +1697,17 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       : null;
   const failure = detail.error ? describeCodedMessage(detail.error.code, detail.error.message, "La transcripción falló.") : null;
   const drawerOverlay = !isLarge;
+  // The view toolbar uses the same column as the text below it, so its controls sit over what they change
+  const column = keyIdeasOpen
+    ? { outer: "", inner: "max-w-4xl px-6" }
+    : tab === "segments"
+    ? { outer: "px-3 sm:px-6", inner: "max-w-4xl" }
+    : { outer: "", inner: `px-4 sm:px-6 ${wideBoth ? "max-w-6xl" : "max-w-4xl"}` };
 
   return (
     <div className="flex h-full min-w-0 flex-col">
       {/* Top bar */}
-      <header className="shrink-0 border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+      <header className="shrink-0 border-b border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-2 px-2 py-2 sm:px-4">
           <button
             type="button"
@@ -1301,20 +1719,20 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             <IconChevronLeft />
           </button>
           <FavoriteButton isFavorite={detail.is_favorite} onToggle={() => void toggleFavorite()} />
-          <div className="min-w-[11rem] flex-1">
-            <h1 title={detail.original_filename} className="truncate text-base font-semibold text-slate-900 dark:text-white">
+          <div className="min-w-[11rem] flex-1 basis-0">
+            <h1 title={detail.original_filename} className="truncate text-base font-semibold text-ink-900 dark:text-white">
               {detail.original_filename}
             </h1>
-            <p className="truncate text-xs text-slate-600 dark:text-slate-400">{metaParts.join(" · ")}</p>
+            <p className="truncate text-xs text-ink-600 dark:text-ink-400">{metaParts.join(" · ")}</p>
           </div>
 
           {result && (
             <div role="search" className="order-last flex w-full items-center gap-1 md:order-none md:w-auto">
-              <div className="relative flex-1 md:w-64 md:flex-none">
+              <div className="relative flex-1 md:w-52 md:flex-none xl:w-64">
                 <label htmlFor="editor-search" className="sr-only">
                   Buscar en la transcripción
                 </label>
-                <IconSearch className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
+                <IconSearch className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-500 dark:text-ink-400" />
                 <input
                   id="editor-search"
                   ref={searchRef}
@@ -1343,7 +1761,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                   <span
                     id="editor-search-count"
                     aria-live="polite"
-                    className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs tabular-nums text-slate-600 dark:text-slate-400"
+                    className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs tabular-nums text-ink-600 dark:text-ink-400"
                   >
                     {matchCount === 0 ? "Sin resultados" : `${Math.min(matchCursor, matchCount - 1) + 1} de ${matchCount}`}
                   </span>
@@ -1396,7 +1814,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
               >
                 <IconUsers className="h-4 w-4" />
                 <span className="hidden xl:inline">Hablantes</span>
-                <span aria-hidden="true" className="rounded-full bg-slate-200 px-1.5 text-xs text-slate-800 dark:bg-slate-700 dark:text-slate-100">
+                <span aria-hidden="true" className="rounded-full bg-ink-200 px-1.5 text-xs text-ink-800 dark:bg-ink-700 dark:text-ink-100">
                   {speakerCount}
                 </span>
               </button>
@@ -1427,106 +1845,22 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
               <ExportMenu
                 client={client}
                 jobId={detail.id}
-                result={result}
+                result={visibleResult ?? result}
                 defaultVariant={effLang === "translation" ? "translated" : "original"}
+                viewingBoth={effLang === "both"}
+                summary={exportSummary}
+                onReview={() => stepReview(1)}
               />
             )}
           </div>
         </div>
 
-        {/* View toolbar: language, layout, review navigation, resume */}
-        {result && (
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-slate-100 px-3 py-1.5 dark:border-slate-800 sm:px-4">
-            {viewControls}
-            {reviewIndices.length > 0 && (
-              <div className="flex items-center gap-1" role="group" aria-label="Fragmentos para revisar">
-                <span className="flex items-center gap-1.5 text-sm text-amber-900 dark:text-amber-200" title="Podrían no coincidir con el audio; aparecen con subrayado ondulado">
-                  <IconFlag className="h-4 w-4 text-amber-700 dark:text-amber-400" />
-                  {reviewCursor >= 0
-                    ? `Revisando ${reviewCursor + 1} de ${reviewIndices.length}`
-                    : `${reviewIndices.length} para revisar`}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => stepReview(-1)}
-                  aria-label="Fragmento para revisar anterior"
-                  aria-keyshortcuts="Shift+N"
-                  title="Anterior (Mayús+N)"
-                  className={btnGhostIcon}
-                >
-                  <IconArrowUp />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => stepReview(1)}
-                  aria-label="Fragmento para revisar siguiente"
-                  aria-keyshortcuts="N"
-                  title="Siguiente (N)"
-                  className={btnGhostIcon}
-                >
-                  <IconArrowDown />
-                </button>
-                {reviewCursor >= 0 && reviewIndices[reviewCursor] !== undefined && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => void markReviewed()}
-                      title="El texto coincide con el audio: sacarlo de la lista"
-                      className={btnSecondarySm}
-                    >
-                      <IconCheck className="h-3.5 w-3.5" />
-                      Está bien
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openEditor(segments[reviewIndices[reviewCursor]].id)}
-                      aria-keyshortcuts="E"
-                      className={btnSecondarySm}
-                    >
-                      <IconPencil className="h-3.5 w-3.5" />
-                      Corregir
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
-            {discardedSegments.length > 0 && (
-              <button type="button" onClick={() => setDiscardedOpen(true)} className={btnSecondarySm}>
-                <IconTrash className="h-3.5 w-3.5" />
-                {discardedSegments.length === 1 ? "1 fragmento quitado" : `${discardedSegments.length} fragmentos quitados`}
-              </button>
-            )}
-            {resumeAt !== null && playbackUrl && (
-              <div className="ml-auto flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    seekTo(resumeAt, true);
-                    setResumeAt(null);
-                  }}
-                  className={btnSecondarySm}
-                >
-                  Seguir desde {formatClock(resumeAt)}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setResumeAt(null)}
-                  aria-label="Descartar y empezar desde el principio"
-                  title="Empezar desde el principio"
-                  className={btnGhostIcon}
-                >
-                  <IconX className="h-4 w-4" />
-                </button>
-              </div>
-            )}
-          </div>
-        )}
       </header>
 
       {/* Body */}
       <div className="relative flex min-h-0 flex-1">
         {result && drawerOpen && drawerOverlay && (
-          <div aria-hidden="true" className="fixed inset-0 z-30 bg-slate-900/40" onClick={() => setDrawerOpen(false)} />
+          <div aria-hidden="true" className="fixed inset-0 z-30 bg-ink-900/40" onClick={() => setDrawerOpen(false)} />
         )}
         {result && drawerOpen && (
           <SpeakerDrawer
@@ -1534,6 +1868,16 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             jobId={detail.id}
             result={result}
             onSpeakersUpdated={(upd) => setResult((prev) => (prev ? { ...prev, ...upd } : prev))}
+            onRenamed={(speaker, before, after) => {
+              undoRef.current.push({ kind: "rename", speaker, before, after });
+              if (undoRef.current.length > 50) undoRef.current.shift();
+              redoRef.current = [];
+              showNotice(
+                after ? `Ahora se llama «${after}»` : "Nombre borrado",
+                "Deshacer",
+                () => void actionsRef.current.undo()
+              );
+            }}
             actions={speakerActions}
             focusedSpeakerId={focusedSpeakerId}
             focusNonce={focusNonce}
@@ -1546,7 +1890,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           ref={sectionRef}
           tabIndex={-1}
           aria-label="Transcripción"
-          className="relative flex min-w-0 flex-1 flex-col bg-slate-50 outline-none dark:bg-slate-950"
+          className="relative flex min-w-0 flex-1 flex-col bg-ink-50 outline-none dark:bg-ink-950"
         >
           {result && (
             <SelectionActions
@@ -1565,7 +1909,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             {notice && (
               <div
                 key={notice.nonce}
-                className="pointer-events-auto flex items-center gap-3 rounded-full bg-slate-900 px-4 py-2 text-sm text-white shadow-lg dark:bg-slate-100 dark:text-slate-900"
+                className="pointer-events-auto flex items-center gap-3 rounded-full bg-ink-900 px-4 py-2 text-sm text-white shadow-lg dark:bg-ink-100 dark:text-ink-900"
               >
                 <span>{notice.message}</span>
                 {notice.action && notice.actionLabel && (
@@ -1576,7 +1920,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                       setNotice(null);
                       act?.();
                     }}
-                    className={`rounded-sm font-semibold text-indigo-300 underline-offset-2 hover:underline dark:text-indigo-700 ${focusRing}`}
+                    className={`rounded-sm font-semibold text-brand-300 underline-offset-2 hover:underline dark:text-brand-700 ${focusRing}`}
                   >
                     {notice.actionLabel}
                   </button>
@@ -1584,6 +1928,107 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
               </div>
             )}
           </div>
+          {/* View toolbar: in the transcript pane, lined up with the text column it controls */}
+          {result && (
+            <div
+              className={`shrink-0 overflow-hidden border-b border-ink-200 bg-white [scrollbar-gutter:stable] dark:border-ink-800 dark:bg-ink-900 ${column.outer}`}
+            >
+              <div className={`mx-auto flex min-h-11 items-center gap-x-4 gap-y-2 overflow-x-auto py-1.5 [&>*]:shrink-0 sm:flex-wrap sm:overflow-visible ${column.inner}`}>
+                {keyIdeasOpen ? (
+                  <button type="button" onClick={() => setKeyIdeasOpen(false)} className={btnSecondarySm}>
+                    <IconChevronLeft className="h-3.5 w-3.5" />
+                    Volver al texto
+                  </button>
+                ) : (
+                  <>
+                {viewControls}
+                {reviewIndices.length > 0 && (
+                  <div className="flex items-center gap-1" role="group" aria-label="Fragmentos para revisar">
+                    <span className="flex items-center gap-1.5 text-sm text-amber-900 dark:text-amber-200" title="Podrían no coincidir con el audio o tener la traducción incompleta; aparecen con subrayado ondulado">
+                      <IconFlag className="h-4 w-4 text-amber-700 dark:text-amber-400" />
+                      {reviewCursor >= 0
+                        ? `Revisando ${reviewCursor + 1} de ${reviewIndices.length}`
+                        : `${reviewIndices.length} para revisar`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => stepReview(-1)}
+                      aria-label="Fragmento para revisar anterior"
+                      aria-keyshortcuts="Shift+N"
+                      title="Anterior (Mayús+N)"
+                      className={btnGhostIcon}
+                    >
+                      <IconArrowUp />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => stepReview(1)}
+                      aria-label="Fragmento para revisar siguiente"
+                      aria-keyshortcuts="N"
+                      title="Siguiente (N)"
+                      className={btnGhostIcon}
+                    >
+                      <IconArrowDown />
+                    </button>
+                    {reviewCursor >= 0 && reviewIndices[reviewCursor] !== undefined && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void markReviewed()}
+                          title="El texto coincide con el audio: sacarlo de la lista"
+                          className={btnSecondarySm}
+                        >
+                          <IconCheck className="h-3.5 w-3.5" />
+                          Está bien
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditor(segments[reviewIndices[reviewCursor]].id)}
+                          aria-keyshortcuts="E"
+                          className={btnSecondarySm}
+                        >
+                          <IconPencil className="h-3.5 w-3.5" />
+                          Corregir
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+                {discardedSegments.length > 0 && (
+                  <button type="button" onClick={() => setDiscardedOpen(true)} className={btnSecondarySm}>
+                    <IconTrash className="h-3.5 w-3.5" />
+                    {discardedSegments.length === 1 ? "1 fragmento quitado" : `${discardedSegments.length} fragmentos quitados`}
+                  </button>
+                )}
+                {resumeAt !== null && playbackUrl && (
+                  <div className="ml-auto flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        seekTo(resumeAt, true);
+                        setResumeAt(null);
+                      }}
+                      className={btnSecondarySm}
+                    >
+                      Seguir desde {formatClock(resumeAt)}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setResumeAt(null)}
+                      aria-label="Descartar y empezar desde el principio"
+                      title="Empezar desde el principio"
+                      className={btnGhostIcon}
+                    >
+                      <IconX className="h-4 w-4" />
+                    </button>
+                  </div>
+                )}
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Banners */}
           {(failure || detail.warnings.length > 0 || (detail.status === "completed" && !detail.has_playback)) && (
             <div className="space-y-1.5 px-4 pt-4 sm:px-6">
@@ -1611,7 +2056,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                 );
               })}
               {detail.status === "completed" && !detail.has_playback && (
-                <div className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+                <div className="rounded-lg border border-ink-200 bg-white px-3 py-1.5 text-sm text-ink-700 dark:border-ink-800 dark:bg-ink-900 dark:text-ink-300">
                   Esta transcripción es anterior a la reproducción integrada: el texto está completo, pero sin audio ni
                   línea de tiempo. Las nuevas guardan el audio automáticamente.
                 </div>
@@ -1622,24 +2067,25 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           {/* Live progress */}
           {isActiveJob && (
             <div className="flex flex-1 items-center justify-center p-6 sm:p-8">
-              <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <div className="w-full max-w-md rounded-2xl border border-ink-200 bg-white p-6 shadow-sm dark:border-ink-800 dark:bg-ink-900">
                 <div className="flex items-start justify-between gap-4">
-                  <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                  <h2 className="text-base font-semibold text-ink-900 dark:text-white">
                     {detail.status === "queued" ? "En cola" : detail.status === "cancelling" ? "Cancelando…" : "Transcribiendo"}
                   </h2>
                   {elapsed && (
                     <div className="text-right">
-                      <p className="font-mono text-lg font-semibold leading-none tabular-nums text-slate-900 dark:text-white">
+                      <p className="font-mono text-lg font-semibold leading-none tabular-nums text-ink-900 dark:text-white">
                         {formatElapsed(elapsed.seconds)}
                       </p>
-                      <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                      <p className="mt-1 text-xs text-ink-600 dark:text-ink-400">
                         {detail.status === "queued" ? "esperando" : "transcurrido"}
                       </p>
                     </div>
                   )}
                 </div>
-                <div className="mt-3 flex justify-between gap-3 text-sm text-slate-700 dark:text-slate-300">
-                  <span>
+                <div className="mt-3 flex justify-between gap-3 text-sm text-ink-700 dark:text-ink-300">
+                  <span className="flex items-center gap-2">
+                    {detail.status === "running" && <Wave animated className="h-4 w-12" />}
                     {detail.status === "queued"
                       ? detail.queue_position
                         ? `Hay ${detail.queue_position} antes`
@@ -1655,14 +2101,14 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                   aria-valuemax={100}
                   aria-valuenow={detail.progress_pct}
                   aria-valuetext={`${detail.progress_pct} %, ${stageLabel(detail.stage).toLowerCase()}`}
-                  className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"
+                  className="mt-2 h-2 w-full overflow-hidden rounded-full bg-ink-200 dark:bg-ink-800"
                 >
                   <div
-                    className="h-full rounded-full bg-indigo-600 transition-[width] dark:bg-indigo-400"
+                    className="h-full rounded-full bg-gradient-to-r from-brand-500 to-brand-700 dark:from-brand-500 dark:to-brand-300 transition-[width]"
                     style={{ width: `${detail.progress_pct}%` }}
                   />
                 </div>
-                <p className="mt-3 text-sm text-slate-600 dark:text-slate-400">
+                <p className="mt-3 text-sm text-ink-600 dark:text-ink-400">
                   {remaining !== null ? `Quedan ${formatRemaining(remaining)} (estimado). ` : ""}
                   Podés cerrar esta pantalla: el texto, el audio y la línea de tiempo aparecen solos al terminar.
                 </p>
@@ -1671,7 +2117,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           )}
 
           {!isActiveJob && !result && detail.status !== "completed" && (
-            <div className="flex flex-1 items-center justify-center p-8 text-sm text-slate-700 dark:text-slate-300">
+            <div className="flex flex-1 items-center justify-center p-8 text-sm text-ink-700 dark:text-ink-300">
               {detail.status === "cancelled"
                 ? "Esta transcripción se canceló antes de terminar. Podés reintentarla desde la lista."
                 : "Esta transcripción no tiene texto. Podés reintentarla desde la lista."}
@@ -1679,7 +2125,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           )}
 
           {!isActiveJob && !result && detail.status === "completed" && (
-            <div role="status" className="flex flex-1 items-center justify-center text-sm text-slate-600 dark:text-slate-400">
+            <div role="status" className="flex flex-1 items-center justify-center text-sm text-ink-600 dark:text-ink-400">
               Cargando el texto…
             </div>
           )}
@@ -1695,185 +2141,99 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
 
           {/* Document view: paragraphs per speaker, original / translation / both side by side */}
           {result && !keyIdeasOpen && tab === "document" && (
-            <div ref={docScrollRef} className="min-h-0 flex-1 overflow-y-auto">
-              <article className={`mx-auto space-y-5 px-4 py-6 sm:px-6 ${effLang === "both" ? "max-w-6xl" : "max-w-4xl"}`}>
-                {effLang === "both" && paragraphs.length > 0 && (
-                  <div className="hidden grid-cols-[150px_1fr_1fr] gap-5 border-b border-slate-200 pb-2 text-sm font-medium text-slate-700 dark:border-slate-800 dark:text-slate-300 lg:grid">
+            <div
+              ref={docScrollRef}
+              onPointerOver={(e) => {
+                // Between fragments the pencil stays on the last one
+                placePen((e.target as HTMLElement).closest<HTMLElement>("[data-seg-id]"));
+              }}
+              onPointerLeave={schedulePenHide}
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) schedulePenHide();
+              }}
+              onFocus={(e) => {
+                // Keyboard focus on a paragraph's time shows the pencil on its first fragment (E opens it)
+                const t = e.target as HTMLElement;
+                if (!t.matches(":focus-visible")) return;
+                placePen(
+                  t.closest<HTMLElement>("[data-seg-id]") ??
+                    t.closest("article section")?.querySelector<HTMLElement>("[data-seg-id]") ??
+                    null
+                );
+              }}
+              className="relative min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
+            >
+              {playbackUrl && (
+                <button
+                  type="button"
+                  onClick={() => controlsRef.current?.focusPlay()}
+                  className={`sr-only left-4 top-2 z-20 focus:not-sr-only focus:absolute ${btnSecondarySm}`}
+                >
+                  Saltar al reproductor
+                </button>
+              )}
+              <article className={`mx-auto space-y-5 px-4 pb-20 pt-6 sm:px-6 ${wideBoth ? "max-w-6xl" : "max-w-4xl"}`}>
+                {wideBoth && paragraphs.length > 0 && (
+                  <div className="grid grid-cols-[150px_1fr_1fr] gap-5 border-b border-ink-200 pb-2 text-sm font-medium text-ink-700 dark:border-ink-800 dark:text-ink-300">
                     <span />
                     <span>{originalLangName}</span>
                     <span className="pl-5">{translatedLangName}</span>
                   </div>
                 )}
                 {effLang === "translation" && !hasSegmentTranslation ? (
-                  <p className="whitespace-pre-wrap text-base leading-7 text-slate-800 dark:text-slate-200">
+                  <p className="whitespace-pre-wrap text-base leading-7 text-ink-800 dark:text-ink-200">
                     {result.translated_full_text}
                   </p>
                 ) : paragraphs.length === 0 ? (
-                  <p className="whitespace-pre-wrap text-base leading-7 text-slate-800 dark:text-slate-200">
+                  <p className="whitespace-pre-wrap text-base leading-7 text-ink-800 dark:text-ink-200">
                     {effLang === "translation" ? result.translated_full_text : result.full_text}
                   </p>
                 ) : null}
                 {!(effLang === "translation" && !hasSegmentTranslation) &&
                   paragraphs.map((grp, gIdx) => {
-                    const palette = getSpeakerPalette(grp.speaker);
-                    const label = grp.speaker ? resolveSpeakerDisplayName(grp.speaker, result) : null;
-                    const firstStart = grp.items[0].seg.start;
-                    const showsOriginal = effLang !== "translation";
-                    type Item = (typeof grp.items)[number];
-                    const originalTextFor = (items: Item[]) => (
-                      <p className="text-base leading-7 text-slate-800 dark:text-slate-200">
-                        {items.map(({ seg, segIdx }, itemIdx) => (
-                          <React.Fragment key={seg.id}>
-                            {itemIdx > 0 ? " " : ""}
-                            {segmentSpan(
-                              seg,
-                              segIdx,
-                              renderWords(seg, segIdx, activePos, activePos.segmentIndex === segIdx, segIdx === currentMatchSeg),
-                              true
-                            )}
-                          </React.Fragment>
-                        ))}
-                      </p>
+                    const live = grp.items.some(
+                      (it) => it.segIdx === activePos.segmentIndex || it.seg.id === editingSegId
                     );
-                    const translatedTextFor = (items: Item[]) => (
-                      <p
-                        lang={result.translated_to || undefined}
-                        className={`text-base leading-7 text-slate-700 dark:text-slate-300 ${
-                          effLang === "both"
-                            ? "border-t border-slate-200 pt-2 dark:border-slate-800 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0"
-                            : ""
-                        }`}
-                      >
-                        {items.map(({ seg, segIdx }, itemIdx) =>
-                          seg.translated_text ? (
-                            <React.Fragment key={seg.id}>
-                              {itemIdx > 0 ? " " : ""}
-                              <span
-                                onClick={() => {
-                                  if (!selectingText()) seekTo(seg.start, true);
-                                }}
-                                className={playbackUrl ? "cursor-pointer" : ""}
-                              >
-                                {segmentSpan(
-                                  seg,
-                                  segIdx,
-                                  renderTranslatedWords(
-                                    seg,
-                                    activePos.segmentIndex === segIdx,
-                                    segIdx === currentMatchSeg,
-                                    effLang === "translation"
-                                  ),
-                                  !showsOriginal
-                                )}
-                              </span>
-                            </React.Fragment>
-                          ) : seg.flags.includes("translation_pending") ? (
-                            <React.Fragment key={seg.id}>
-                              {itemIdx > 0 ? " " : ""}
-                              <button
-                                type="button"
-                                onClick={() => openEditor(seg.id)}
-                                className={`rounded-sm text-sm italic text-amber-800 underline decoration-amber-400 decoration-dotted underline-offset-4 hover:decoration-amber-700 dark:text-amber-300 ${focusRing}`}
-                              >
-                                [falta traducir esta parte]
-                              </button>
-                            </React.Fragment>
-                          ) : null
-                        )}
-                      </p>
-                    );
-                    const textBlock = (items: Item[]) =>
-                      effLang === "both" ? (
-                        <div className="grid grid-cols-1 gap-2 lg:grid-cols-2 lg:gap-5">
-                          {originalTextFor(items)}
-                          {translatedTextFor(items)}
-                        </div>
-                      ) : effLang === "translation" ? (
-                        translatedTextFor(items)
-                      ) : (
-                        originalTextFor(items)
-                      );
-                    const editAt = editingSegId === null ? -1 : grp.items.findIndex((it) => it.seg.id === editingSegId);
-                    return (
-                      <section
-                        key={`p-${gIdx}`}
-                        aria-label={label ? `${label}, ${formatClock(firstStart)}` : formatClock(firstStart)}
-                        className={`grid grid-cols-1 gap-1.5 sm:gap-5 ${
-                          effLang === "both" ? "sm:grid-cols-[150px_1fr] lg:grid-cols-[150px_1fr_1fr]" : "sm:grid-cols-[150px_1fr]"
-                        }`}
-                      >
-                        <div className="flex flex-wrap items-start gap-2 pt-1 sm:flex-col sm:flex-nowrap sm:gap-0.5">
-                          {label && grp.speaker ? (
-                            <button
-                              type="button"
-                              onClick={() => requestRename(grp.speaker as string)}
-                              title="Cambiar el nombre"
-                              aria-label={`${label}: cambiar el nombre`}
-                              className={`flex min-w-0 items-center gap-1.5 rounded-sm text-left text-sm font-semibold hover:underline ${palette.textClass} ${focusRing}`}
-                            >
-                              <span aria-hidden="true" className={`h-2.5 w-2.5 shrink-0 rounded-full ${palette.dotClass}`} />
-                              <span className="truncate">{label}</span>
-                            </button>
-                          ) : null}
-                          <button
-                            type="button"
-                            onClick={() => seekTo(firstStart, true)}
-                            disabled={!playbackUrl}
-                            aria-label={`Reproducir desde ${formatClock(firstStart)}`}
-                            className={`rounded-sm font-mono text-xs text-slate-600 enabled:hover:text-indigo-700 dark:text-slate-400 dark:enabled:hover:text-indigo-300 sm:pl-4 ${focusRing}`}
-                          >
-                            {formatClock(firstStart)}
-                          </button>
-                          {frameCache && (paragraphFrames[gIdx]?.length ?? 0) > 0 && (
-                            <div className="mt-2 flex w-full max-w-[134px] flex-col gap-1.5 sm:ml-4 sm:w-[118px]">
-                              {paragraphFrames[gIdx].slice(0, 3).map((pos) => (
-                                <FrameThumb
-                                  key={frames[pos].index}
-                                  cache={frameCache}
-                                  frame={frames[pos]}
-                                  onOpen={() => setLightboxPos(pos)}
-                                />
-                              ))}
-                              {paragraphFrames[gIdx].length > 3 && (
-                                <button
-                                  type="button"
-                                  onClick={() => setLightboxPos(paragraphFrames[gIdx][3])}
-                                  className={`rounded-md border border-dashed border-slate-400 py-1 text-xs font-medium text-slate-700 transition hover:border-indigo-500 hover:text-indigo-700 dark:border-slate-600 dark:text-slate-300 dark:hover:text-indigo-300 ${focusRing}`}
-                                >
-                                  {paragraphFrames[gIdx].length - 3} capturas más
-                                </button>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                        <div className={effLang === "both" ? "min-w-0 sm:col-span-1 lg:col-span-2" : "min-w-0"}>
-                          {editAt < 0 ? (
-                            textBlock(grp.items)
-                          ) : (
-                            <>
-                              {editAt > 0 && textBlock(grp.items.slice(0, editAt))}
-                              {renderEditor(grp.items[editAt].seg, true)}
-                              {editAt < grp.items.length - 1 && textBlock(grp.items.slice(editAt + 1))}
-                            </>
-                          )}
-                        </div>
-                      </section>
-                    );
+                    if (!live) {
+                      const cached = paragraphCache.get(gIdx);
+                      if (cached !== undefined) return cached;
+                    }
+                    const node = buildParagraph(grp, gIdx);
+                    if (!live) paragraphCache.set(gIdx, node);
+                    return node;
                   })}
               </article>
+              {pen && editingSegId === null && (
+                <button
+                  type="button"
+                  onPointerEnter={cancelPenHide}
+                  onClick={() => {
+                    const id = pen.segId;
+                    setPen(null);
+                    openEditor(id);
+                  }}
+                  aria-label={`Corregir el fragmento de ${formatClock(segById(pen.segId)?.start ?? 0)}`}
+                  title="Corregir este fragmento (también con doble clic)"
+                  style={{ top: pen.top, left: pen.left }}
+                  className={`absolute z-10 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md border border-ink-200 bg-white text-brand-700 shadow-sm hover:border-brand-300 hover:bg-brand-50 dark:border-ink-700 dark:bg-ink-800 dark:text-brand-300 dark:hover:bg-ink-700 ${focusRing}`}
+                >
+                  <IconPencil className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
           )}
 
           {/* Segments view: every fragment stays; search moves between matches instead of hiding the rest */}
           {result && !keyIdeasOpen && tab === "segments" && (
-            <div ref={segScrollRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6">
+            <div ref={segScrollRef} className="relative min-h-0 flex-1 overflow-y-auto px-3 pb-20 pt-4 [scrollbar-gutter:stable] sm:px-6">
               <div className="mx-auto max-w-4xl" style={{ height: `${virtualizer.getTotalSize()}px`, position: "relative" }}>
                 {virtualizer.getVirtualItems().map((vRow) => {
                   const seg = segments[vRow.index];
                   const isCurrent = activePos.segmentIndex === vRow.index;
                   const isCurrentMatch = vRow.index === currentMatchSeg;
                   const palette = getSpeakerPalette(seg.speaker);
-                  const suspect = seg.flags.includes("possible_hallucination");
+                  const checkTranslation = effLang !== "original" && seg.flags.includes("translation_check");
+                  const suspect = seg.flags.includes("possible_hallucination") || checkTranslation;
                   const label = seg.speaker ? resolveSpeakerDisplayName(seg.speaker, result) : null;
                   if (editingSegId === seg.id) {
                     return (
@@ -1898,22 +2258,19 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                     >
                       <div
                         ref={isCurrent ? activeSegCardRef : undefined}
-                        onClick={() => seekTo(seg.start, true)}
-                        onDoubleClick={() => {
-                          window.getSelection()?.removeAllRanges();
-                          openEditor(seg.id);
-                        }}
-                        className={`group rounded-xl border bg-white px-4 py-2.5 text-sm transition-colors dark:bg-slate-900 ${
+                        onClick={(e) => seekOnClick(e, seg.start)}
+                        onDoubleClick={() => openFromDoubleClick(seg.id)}
+                        className={`group rounded-xl border bg-white px-4 py-2.5 text-sm transition-colors dark:bg-ink-900 ${
                           isCurrentMatch
                             ? "border-amber-500 ring-2 ring-amber-500/40"
                             : isCurrent
-                            ? "border-indigo-500 shadow-sm dark:border-indigo-400"
+                            ? "border-brand-500 shadow-sm dark:border-brand-400"
                             : suspect
                             ? "border-amber-400 dark:border-amber-500/50"
-                            : "border-slate-200 dark:border-slate-800"
-                        } ${playbackUrl ? "cursor-pointer hover:border-indigo-400 dark:hover:border-indigo-500/50" : ""}`}
+                            : "border-ink-200 dark:border-ink-800"
+                        } ${playbackUrl ? "cursor-pointer hover:border-brand-400 dark:hover:border-brand-500/50" : ""}`}
                       >
-                        <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
+                        <div className="flex items-center justify-between gap-2 text-xs text-ink-600 dark:text-ink-400">
                           <span className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
@@ -1923,7 +2280,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                                 seekTo(seg.start, true);
                               }}
                               aria-label={`Reproducir desde ${formatClock(seg.start)}`}
-                              className={`rounded-sm font-mono enabled:hover:text-indigo-700 dark:enabled:hover:text-indigo-300 ${focusRing}`}
+                              className={`rounded-sm font-mono enabled:hover:text-brand-700 dark:enabled:hover:text-brand-300 ${focusRing}`}
                             >
                               {formatClock(seg.start)} – {formatClock(seg.end)}
                             </button>
@@ -1944,9 +2301,12 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                           </span>
                           <span className="flex items-center gap-1.5">
                             {suspect && (
-                              <span className="flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">
+                              <span
+                                title={checkTranslation ? TRANSLATION_CHECK_HINT : "Podría no coincidir con el audio"}
+                                className="flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-500/20 dark:text-amber-200"
+                              >
                                 <IconFlag className="h-3 w-3" />
-                                Revisar
+                                {seg.flags.includes("possible_hallucination") ? "Revisar" : "Revisar la traducción"}
                               </span>
                             )}
                             {seg.original && (
@@ -1957,7 +2317,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                                   setEditedInfoId(seg.id);
                                 }}
                                 aria-label={`Corregido a mano, ${formatClock(seg.start)}: ver el original`}
-                                className={`flex items-center gap-1 rounded bg-indigo-50 px-1.5 py-0.5 text-xs font-medium text-indigo-800 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25 ${focusRing}`}
+                                className={`flex items-center gap-1 rounded bg-brand-50 px-1.5 py-0.5 text-xs font-medium text-brand-800 hover:bg-brand-100 dark:bg-brand-500/15 dark:text-brand-200 dark:hover:bg-brand-500/25 ${focusRing}`}
                               >
                                 <IconPencil className="h-3 w-3" />
                                 Editado
@@ -1971,7 +2331,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                               }}
                               aria-label={`Corregir el fragmento de ${formatClock(seg.start)}`}
                               title="Corregir (doble clic o E)"
-                              className={`flex h-7 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-slate-700 opacity-100 hover:bg-slate-100 hover:text-slate-900 focus-visible:opacity-100 group-hover:opacity-100 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white sm:opacity-0 ${focusRing}`}
+                              className={`flex h-7 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-ink-700 opacity-100 hover:bg-ink-100 hover:text-ink-900 focus-visible:opacity-100 group-hover:opacity-100 dark:text-ink-300 dark:hover:bg-ink-800 dark:hover:text-white sm:opacity-0 ${focusRing}`}
                             >
                               <IconPencil className="h-3.5 w-3.5" />
                               Corregir
@@ -1980,16 +2340,16 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                         </div>
                         {(() => {
                           const original = (
-                            <p className="leading-relaxed text-slate-800 dark:text-slate-100">
+                            <p className="leading-relaxed text-ink-800 dark:text-ink-100">
                               {renderWords(seg, vRow.index, activePos, isCurrent, isCurrentMatch)}
                             </p>
                           );
                           const translated = (
-                            <p lang={result.translated_to || undefined} className="leading-relaxed text-slate-700 dark:text-slate-300">
+                            <p lang={result.translated_to || undefined} className="leading-relaxed text-ink-700 dark:text-ink-300">
                               {seg.translated_text ? (
                                 renderTranslatedWords(seg, isCurrent, isCurrentMatch, effLang === "translation")
                               ) : (
-                                <span className="text-slate-500 dark:text-slate-500">
+                                <span className="text-ink-500 dark:text-ink-500">
                                   {seg.flags.includes("translation_pending") ? "Falta traducir esta parte" : "Sin traducción"}
                                 </span>
                               )}
@@ -1998,9 +2358,9 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                           if (effLang === "original") return <div className="mt-1">{original}</div>;
                           if (effLang === "translation") return <div className="mt-1">{translated}</div>;
                           return (
-                            <div className="mt-1 grid grid-cols-1 gap-1 lg:grid-cols-2 lg:gap-5">
+                            <div className={`mt-1 grid gap-1 ${wideText ? "grid-cols-2 gap-5" : "grid-cols-1"}`}>
                               {original}
-                              <div className="border-t border-slate-100 pt-1 dark:border-slate-800 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
+                              <div className={wideText ? "border-l border-ink-100 pl-5 dark:border-ink-800" : "border-t border-ink-100 pt-1 dark:border-ink-800"}>
                                 {translated}
                               </div>
                             </div>
@@ -2067,26 +2427,46 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       >
         {editedInfo?.original && result && (
           <>
+            <p className={`mb-3 ${hintText}`}>
+              Las palabras <ins className={DIFF_ADDED}>agregadas</ins> están subrayadas y las{" "}
+              <del className={DIFF_REMOVED}>quitadas</del>, tachadas.
+            </p>
             <dl className="space-y-3 text-sm">
               <div>
-                <dt className="font-medium text-slate-900 dark:text-white">Ahora</dt>
-                <dd className="mt-1 text-slate-800 dark:text-slate-200">
-                  {editedInfo.speaker ? <strong>{resolveSpeakerDisplayName(editedInfo.speaker, result)}: </strong> : null}
-                  {editedInfo.text.trim()}
+                <dt className="font-medium text-ink-900 dark:text-white">Ahora</dt>
+                <dd className="mt-1 text-ink-800 dark:text-ink-200">
+                  {editedInfo.speaker ? (
+                    <strong>
+                      {editedInfo.original.speaker && editedInfo.original.speaker !== editedInfo.speaker ? (
+                        <ins className={DIFF_ADDED}>{resolveSpeakerDisplayName(editedInfo.speaker, result)}</ins>
+                      ) : (
+                        resolveSpeakerDisplayName(editedInfo.speaker, result)
+                      )}
+                      :{" "}
+                    </strong>
+                  ) : null}
+                  {renderDiff(diffWords(editedInfo.original.text, editedInfo.text).after)}
                   {editedInfo.translated_text ? (
-                    <span className="mt-1 block text-slate-600 dark:text-slate-400">{editedInfo.translated_text}</span>
+                    <span className="mt-1 block text-ink-600 dark:text-ink-400">{editedInfo.translated_text}</span>
                   ) : null}
                 </dd>
               </div>
               <div>
-                <dt className="font-medium text-slate-900 dark:text-white">Generado por el sistema</dt>
-                <dd className="mt-1 text-slate-700 dark:text-slate-300">
+                <dt className="font-medium text-ink-900 dark:text-white">Generado por el sistema</dt>
+                <dd className="mt-1 text-ink-700 dark:text-ink-300">
                   {editedInfo.original.speaker ? (
-                    <strong>{resolveSpeakerDisplayName(editedInfo.original.speaker, result)}: </strong>
+                    <strong>
+                      {editedInfo.speaker && editedInfo.original.speaker !== editedInfo.speaker ? (
+                        <del className={DIFF_REMOVED}>{resolveSpeakerDisplayName(editedInfo.original.speaker, result)}</del>
+                      ) : (
+                        resolveSpeakerDisplayName(editedInfo.original.speaker, result)
+                      )}
+                      :{" "}
+                    </strong>
                   ) : null}
-                  {editedInfo.original.text.trim()}
+                  {renderDiff(diffWords(editedInfo.original.text, editedInfo.text).before)}
                   {editedInfo.original.translated_text ? (
-                    <span className="mt-1 block text-slate-600 dark:text-slate-400">{editedInfo.original.translated_text}</span>
+                    <span className="mt-1 block text-ink-600 dark:text-ink-400">{editedInfo.original.translated_text}</span>
                   ) : null}
                 </dd>
               </div>
@@ -2124,9 +2504,9 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       >
         <ul className="max-h-[50vh] space-y-2 overflow-y-auto">
           {discardedSegments.map((sg) => (
-            <li key={sg.id} className="flex items-start gap-3 rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-700">
-              <span className="shrink-0 font-mono text-xs text-slate-600 dark:text-slate-400">{formatClock(sg.start)}</span>
-              <span className="min-w-0 flex-1 text-slate-800 dark:text-slate-200">{sg.text.trim()}</span>
+            <li key={sg.id} className="flex items-start gap-3 rounded-lg border border-ink-200 p-3 text-sm dark:border-ink-700">
+              <span className="shrink-0 font-mono text-xs text-ink-600 dark:text-ink-400">{formatClock(sg.start)}</span>
+              <span className="min-w-0 flex-1 text-ink-800 dark:text-ink-200">{sg.text.trim()}</span>
               <button type="button" onClick={() => void restoreDiscarded(sg.id)} className={btnSecondarySm}>
                 Restaurar
               </button>
@@ -2144,22 +2524,32 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
         open={shortcutsOpen}
         onClose={() => setShortcutsOpen(false)}
         title="Atajos y señales del editor"
-        panelClassName="w-full max-w-md p-6"
+        panelClassName="w-full max-w-lg p-6"
+        initialFocusRef={shortcutsTopRef}
       >
-        <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-2 text-sm">
-          {SHORTCUTS.map(([k, v]) => (
-            <div key={k} className="contents">
-              <dt className="whitespace-nowrap">
-                <kbd className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-xs text-slate-800 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100">
-                  {k}
-                </kbd>
-              </dt>
-              <dd className="text-slate-700 dark:text-slate-300">{v}</dd>
-            </div>
+        {/* Focus starts here, so the dialog opens at the top and not scrolled down to "Cerrar" */}
+        {/* One grid for all groups (subgrid), so the keys line up from the first group to the last */}
+        <div ref={shortcutsTopRef} tabIndex={-1} className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-4 focus:outline-none">
+          {SHORTCUT_GROUPS.map((group) => (
+            <section key={group.title} className="col-span-2 grid grid-cols-subgrid">
+              <h3 className="col-span-2 mb-1.5 text-sm font-semibold text-ink-900 dark:text-white">{group.title}</h3>
+              <dl className="col-span-2 grid grid-cols-subgrid items-baseline gap-y-1.5 text-sm">
+                {group.items.map(([k, v]) => (
+                  <div key={k} className="contents">
+                    <dt className="whitespace-nowrap">
+                      <kbd className="rounded border border-ink-300 bg-ink-50 px-1.5 py-0.5 font-mono text-xs text-ink-800 dark:border-ink-600 dark:bg-ink-800 dark:text-ink-100">
+                        {k}
+                      </kbd>
+                    </dt>
+                    <dd className="text-ink-700 dark:text-ink-300">{v}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
           ))}
-        </dl>
-        <h3 className="mt-5 text-sm font-semibold text-slate-900 dark:text-white">Qué significa cada marca</h3>
-        <ul className="mt-2 space-y-1.5 text-sm text-slate-700 dark:text-slate-300">
+        </div>
+        <h3 className="mt-5 text-sm font-semibold text-ink-900 dark:text-white">Qué significa cada marca</h3>
+        <ul className="mt-2 space-y-1.5 text-sm text-ink-700 dark:text-ink-300">
           <li>
             Hacé clic en cualquier palabra para escuchar desde ahí; con el teclado, usá la hora de cada párrafo.
           </li>
@@ -2171,10 +2561,13 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             <span className={SEARCH_MARK}>Resaltado amarillo</span>: coincide con la búsqueda; la actual tiene borde.
           </li>
           <li>
-            <IconPencil className="inline h-3.5 w-3.5 text-indigo-700 dark:text-indigo-300" /> Corregido a mano: tocalo
+            <IconPencil className="inline h-3.5 w-3.5 text-brand-700 dark:text-brand-300" /> Corregido a mano: tocalo
             para ver lo que había generado el sistema o volver a eso.
           </li>
-          <li>En la línea de tiempo, las marcas amarillas y ámbar señalan coincidencias y fragmentos para revisar.</li>
+          <li>
+            En la regla de la línea de tiempo, los triángulos ámbar señalan fragmentos para revisar y las barritas
+            amarillas, coincidencias de la búsqueda.
+          </li>
         </ul>
         <div className="mt-5 flex justify-end">
           <button type="button" onClick={() => setShortcutsOpen(false)} className={btnSecondarySm}>

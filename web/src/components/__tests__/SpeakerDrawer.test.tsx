@@ -100,12 +100,15 @@ describe("SpeakerDrawer · voces", () => {
   it("joins a voice after saying exactly what will move", async () => {
     const acts = actions();
     render(makeResult(), acts);
-    await click(host.querySelector('[aria-label="Más acciones para Voz 4"]')!);
-    await click(byText("Unir con…")!);
+    await click(host.querySelector('[aria-label="Unir Voz 4 con otra voz"]')!);
     const dialog = document.querySelector('[role="dialog"]')!;
+    // Nothing is chosen up front, so "Unir" waits for a decision
+    expect(dialog.textContent).toContain("Elegí con qué voz unirla");
+    expect(byText("Unir")?.hasAttribute("disabled")).toBe(true);
+    const radios = Array.from(dialog.querySelectorAll<HTMLInputElement>('input[type="radio"]'));
+    await click(radios[0]);
     expect(dialog.textContent).toContain("Los 2 fragmentos de Voz 4");
     expect(dialog.textContent).toContain("pasan a Ana");
-    const radios = Array.from(dialog.querySelectorAll<HTMLInputElement>('input[type="radio"]'));
     await click(radios[1]);
     expect(dialog.textContent).toContain("pasan a Voz 2");
     await click(byText("Unir")!);
@@ -122,12 +125,13 @@ describe("SpeakerDrawer · voces", () => {
     await click(byText("Agregar voz")!);
     expect(acts.create).toHaveBeenCalled();
     expect(host.textContent).toContain("Todavía sin fragmentos");
-    await click(host.querySelector('[aria-label="Más acciones para Voz 5"]')!);
-    expect(byText("Unir con…")?.getAttribute("aria-disabled") ?? byText("Unir con…")?.hasAttribute("disabled")).toBeTruthy();
-    await click(byText("Quitar voz")!);
+    // An empty voice has nothing to join: its one action is removing it
+    expect(host.querySelector('[aria-label="Unir Voz 5 con otra voz"]')).toBeNull();
+    await click(host.querySelector('[aria-label="Quitar Voz 5"]')!);
     expect(acts.remove).toHaveBeenCalledWith("SPEAKER_04");
-    await click(host.querySelector('[aria-label="Más acciones para Ana"]')!);
-    expect(byText("Quitar voz")).toBeUndefined();
+    // A voice with fragments can only be joined, never removed
+    expect(host.querySelector('[aria-label="Quitar Ana"]')).toBeNull();
+    expect(host.querySelector('[aria-label="Unir Ana con otra voz"]')).not.toBeNull();
   });
 
   it("lists joined voices with a way back", async () => {

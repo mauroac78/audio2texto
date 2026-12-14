@@ -15,27 +15,27 @@ interface KeyIdeasPanelProps {
   onSelect: (time: number) => void;
 }
 
-const NO_SPEAKER_BORDER = "#6366F1";
+const NO_SPEAKER_BORDER = "#8B5CF6";
 
 export const KeyIdeasPanel: React.FC<KeyIdeasPanelProps> = ({ result, canPlay, activeTime, onSelect }) => {
   const ideas = useMemo(() => extractKeyIdeas(result.segments), [result.segments]);
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
+    <div className="relative min-h-0 flex-1 overflow-y-auto">
       <section className="mx-auto max-w-4xl space-y-4 px-6 py-6">
         <header>
-          <h2 className="flex items-center gap-2 text-lg font-semibold text-slate-900 dark:text-white">
+          <h2 className="flex items-center gap-2 text-lg font-semibold text-ink-900 dark:text-white">
             <IconBulb className="h-5 w-5 text-amber-600 dark:text-amber-400" />
             Fragmentos destacados
           </h2>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+          <p className="mt-1 text-sm text-ink-600 dark:text-ink-400">
             Los fragmentos que mejor resumen de qué se habló, elegidos por las palabras que más se repiten.
             {canPlay ? " Elegí uno para escucharlo." : ""}
           </p>
         </header>
 
         {ideas.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-slate-300 px-4 py-6 text-center text-sm text-slate-700 dark:border-slate-700 dark:text-slate-300">
+          <p className="rounded-xl border border-dashed border-ink-300 px-4 py-6 text-center text-sm text-ink-700 dark:border-ink-700 dark:text-ink-300">
             La grabación es demasiado corta para elegir fragmentos destacados.
           </p>
         ) : (
@@ -52,21 +52,21 @@ export const KeyIdeasPanel: React.FC<KeyIdeasPanelProps> = ({ result, canPlay, a
                     onClick={() => onSelect(idea.start)}
                     title={canPlay ? "Escuchar este fragmento" : "Esta transcripción no tiene audio para reproducir"}
                     style={{ borderLeftColor: palette?.borderHex ?? NO_SPEAKER_BORDER }}
-                    className={`w-full rounded-xl border border-l-4 bg-white px-4 py-3 text-left shadow-sm transition disabled:cursor-default dark:bg-slate-900/90 ${focusRing} ${
+                    className={`w-full rounded-xl border border-l-4 bg-white px-4 py-3 text-left shadow-sm transition disabled:cursor-default dark:bg-ink-900/90 ${focusRing} ${
                       isActive
-                        ? "border-indigo-400 ring-1 ring-indigo-400/40 dark:border-indigo-500/60"
-                        : "border-slate-200/90 enabled:hover:border-indigo-300 enabled:hover:shadow-md dark:border-slate-800"
+                        ? "border-brand-400 ring-1 ring-brand-400/40 dark:border-brand-500/60"
+                        : "border-ink-200/90 enabled:hover:border-brand-300 enabled:hover:shadow-md dark:border-ink-800"
                     }`}
                   >
                     <span className="flex items-center gap-2 text-xs">
-                      <span className="font-mono text-slate-600 dark:text-slate-400">{formatTs(idea.start)}</span>
+                      <span className="font-mono text-ink-600 dark:text-ink-400">{formatTs(idea.start)}</span>
                       {idea.speaker && palette && (
                         <span className={`font-semibold ${palette.textClass}`}>
                           {resolveSpeakerDisplayName(idea.speaker, result)}
                         </span>
                       )}
                     </span>
-                    <span className="mt-1 block text-sm leading-relaxed text-slate-800 dark:text-slate-100">
+                    <span className="mt-1 block text-sm leading-relaxed text-ink-800 dark:text-ink-100">
                       {idea.text}
                     </span>
                   </button>

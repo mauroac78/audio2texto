@@ -17,6 +17,7 @@ import {
 import { formatClock, formatDateTime, languageName, relativeTime, STATUS_LABEL } from "../lib/format";
 import { describeError, messageForCode } from "../lib/errors";
 import { btnPrimary, btnSecondary, btnSecondarySm, focusRing, inputBase } from "../lib/ui";
+import { Wave } from "./Wave";
 
 interface JobsDashboardViewProps {
   client: Audio2TextClient;
@@ -51,21 +52,21 @@ const SORTS: Array<{ key: SortKey; label: string }> = [
 ];
 
 const STATUS_TEXT_CLASS: Record<JobSummary["status"], string> = {
-  queued: "text-slate-700 dark:text-slate-300",
-  running: "text-indigo-700 dark:text-indigo-300",
+  queued: "text-ink-700 dark:text-ink-300",
+  running: "text-brand-700 dark:text-brand-300",
   cancelling: "text-amber-800 dark:text-amber-300",
   completed: "text-emerald-700 dark:text-emerald-400",
   failed: "text-rose-700 dark:text-rose-400",
-  cancelled: "text-slate-600 dark:text-slate-400",
+  cancelled: "text-ink-600 dark:text-ink-400",
 };
 
 const STATUS_DOT_CLASS: Record<JobSummary["status"], string> = {
-  queued: "bg-slate-400",
-  running: "bg-indigo-600 dark:bg-indigo-400",
+  queued: "bg-ink-400",
+  running: "bg-brand-600 dark:bg-brand-400",
   cancelling: "bg-amber-500",
   completed: "bg-emerald-600 dark:bg-emerald-400",
   failed: "bg-rose-600 dark:bg-rose-400",
-  cancelled: "bg-slate-400",
+  cancelled: "bg-ink-400",
 };
 
 /** "3:15", or null without a duration. Kept for callers that format list durations. */
@@ -324,11 +325,11 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
         message={
           <>
             {deleteCount === 1 ? (
-              <p className="break-all font-medium text-slate-900 dark:text-white">
+              <p className="break-all font-medium text-ink-900 dark:text-white">
                 {pendingDelete?.[0]?.original_filename}
               </p>
             ) : (
-              <ul className="max-h-32 list-disc overflow-y-auto pl-5 font-medium text-slate-900 dark:text-white">
+              <ul className="max-h-32 list-disc overflow-y-auto pl-5 font-medium text-ink-900 dark:text-white">
                 {pendingDelete?.map((j) => (
                   <li key={j.id} className="break-all">
                     {j.original_filename}
@@ -354,8 +355,8 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">Transcripciones</h1>
-          <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-400" aria-live="polite">
+          <h1 className="text-2xl font-bold tracking-tight text-ink-900 dark:text-white">Transcripciones</h1>
+          <p className="mt-0.5 text-sm text-ink-600 dark:text-ink-400" aria-live="polite">
             {loaded
               ? total === 0
                 ? "Sin resultados"
@@ -383,7 +384,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
           <label htmlFor="jobs-search" className="sr-only">
             Buscar por nombre de archivo
           </label>
-          <IconSearch className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
+          <IconSearch className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-500 dark:text-ink-400" />
           <input
             id="jobs-search"
             type="search"
@@ -410,8 +411,8 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
               onKeyDown={(e) => onFilterKey(e, i)}
               className={`min-h-9 rounded-full border px-3 py-1.5 text-sm font-medium transition-colors ${focusRing} ${
                 filter === f.key
-                  ? "border-indigo-600 bg-indigo-600 text-white dark:border-indigo-400 dark:bg-indigo-500/20 dark:text-indigo-100"
-                  : "border-slate-300 bg-white text-slate-700 hover:border-indigo-400 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:text-white"
+                  ? "border-brand-600 bg-brand-600 text-white dark:border-brand-400 dark:bg-brand-500/20 dark:text-brand-100"
+                  : "border-ink-300 bg-white text-ink-700 hover:border-brand-400 hover:text-ink-900 dark:border-ink-700 dark:bg-ink-900 dark:text-ink-300 dark:hover:text-white"
               }`}
             >
               {f.label}
@@ -419,7 +420,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
           ))}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-2">
-          <label htmlFor="jobs-sort" className="text-sm text-slate-700 dark:text-slate-300">
+          <label htmlFor="jobs-sort" className="text-sm text-ink-700 dark:text-ink-300">
             Ordenar
           </label>
           <select
@@ -462,7 +463,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
       {/* Batch bar */}
       {sortedJobs.length > 0 && (
         <div className="mt-4 flex min-h-10 flex-wrap items-center gap-3 px-1">
-          <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
+          <label className="flex items-center gap-2 text-sm text-ink-700 dark:text-ink-300">
             <input
               type="checkbox"
               checked={allVisibleSelected}
@@ -472,7 +473,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
               onChange={() =>
                 setSelected(allVisibleSelected ? new Set() : new Set(sortedJobs.map((j) => j.id)))
               }
-              className="h-4 w-4 rounded border-slate-400 text-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-500 dark:border-slate-600 dark:bg-slate-900"
+              className="h-4 w-4 rounded border-ink-400 text-brand-600 focus-visible:ring-2 focus-visible:ring-brand-500 dark:border-ink-600 dark:bg-ink-900"
             />
             {selected.size > 0 ? `${selected.size} seleccionadas` : "Seleccionar todas"}
           </label>
@@ -504,12 +505,13 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
       {!loaded ? (
         <ul aria-hidden="true" className="mt-3 space-y-2.5">
           {[0, 1, 2].map((i) => (
-            <li key={i} className="h-[76px] animate-pulse rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900" />
+            <li key={i} className="h-[76px] animate-pulse rounded-xl border border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900" />
           ))}
         </ul>
       ) : sortedJobs.length === 0 ? (
-        <div className="mt-4 rounded-xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center dark:border-slate-700 dark:bg-slate-900/60">
-          <p className="text-sm text-slate-700 dark:text-slate-300">
+        <div className="mt-4 rounded-xl border border-dashed border-ink-300 bg-white px-6 py-14 text-center dark:border-ink-700 dark:bg-ink-900/60">
+          {!(search || filter !== "all") && <Wave className="mx-auto mb-4 h-8 w-28" />}
+          <p className="text-sm text-ink-700 dark:text-ink-300">
             {search || filter !== "all"
               ? "Ninguna transcripción coincide con la búsqueda o el filtro."
               : "Todavía no hay transcripciones."}
@@ -562,10 +564,10 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
             return (
               <li
                 key={job.id}
-                className={`relative rounded-xl border bg-white px-3 py-3 shadow-sm transition-colors focus-within:z-20 focus-within:border-indigo-400 hover:border-indigo-400 dark:bg-slate-900/90 dark:hover:border-indigo-500/60 sm:px-4 ${
+                className={`relative rounded-xl border bg-white px-3 py-3 shadow-sm transition-colors focus-within:z-20 focus-within:border-brand-400 hover:border-brand-400 dark:bg-ink-900/90 dark:hover:border-brand-500/60 sm:px-4 ${
                   isSelected
-                    ? "border-indigo-400 ring-1 ring-indigo-400/40 dark:border-indigo-500/60"
-                    : "border-slate-200 dark:border-slate-800"
+                    ? "border-brand-400 ring-1 ring-brand-400/40 dark:border-brand-500/60"
+                    : "border-ink-200 dark:border-ink-800"
                 }`}
               >
                 <div className="flex items-start gap-2 sm:items-center sm:gap-3">
@@ -574,7 +576,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                     checked={selected.has(job.id)}
                     onChange={() => toggleSelected(job.id)}
                     aria-label={`Seleccionar ${job.original_filename}`}
-                    className="relative z-10 mt-2 h-4 w-4 shrink-0 rounded border-slate-400 text-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-500 dark:border-slate-600 dark:bg-slate-900 sm:mt-0"
+                    className="relative z-10 mt-2 h-4 w-4 shrink-0 rounded border-ink-400 text-brand-600 focus-visible:ring-2 focus-visible:ring-brand-500 dark:border-ink-600 dark:bg-ink-900 sm:mt-0"
                   />
                   <FavoriteButton
                     isFavorite={job.is_favorite}
@@ -586,7 +588,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                     className={`hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg sm:flex ${
                       kind === "video"
                         ? "bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300"
-                        : "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
+                        : "bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300"
                     }`}
                   >
                     {kind === "video" ? <IconVideoFile className="h-4 w-4" /> : <IconAudioFile className="h-4 w-4" />}
@@ -598,19 +600,19 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                       type="button"
                       onClick={() => onOpenJobInEditor(job.id)}
                       title={job.original_filename}
-                      className={`block max-w-full break-all rounded-sm text-left sm:truncate sm:break-normal text-sm font-semibold text-slate-900 after:absolute after:inset-0 after:rounded-xl after:content-[''] hover:text-indigo-700 dark:text-slate-100 dark:hover:text-indigo-300 ${focusRing}`}
+                      className={`block max-w-full break-all rounded-sm text-left sm:truncate sm:break-normal text-sm font-semibold text-ink-900 after:absolute after:inset-0 after:rounded-xl after:content-[''] hover:text-brand-700 dark:text-ink-100 dark:hover:text-brand-300 ${focusRing}`}
                     >
                       <span className="sr-only">Abrir </span>
                       {job.original_filename}
                     </button>
-                    <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-400 sm:truncate">
+                    <p className="mt-0.5 text-sm text-ink-600 dark:text-ink-400 sm:truncate">
                       {summaryLine(job)}
                       {(job.edited_segments ?? 0) > 0 && (
                         <>
                           <span aria-hidden="true"> · </span>
                           <span
                             title="Tiene fragmentos corregidos a mano en el editor"
-                            className="inline-flex items-center gap-1 whitespace-nowrap align-bottom font-medium text-indigo-700 dark:text-indigo-300"
+                            className="inline-flex items-center gap-1 whitespace-nowrap align-bottom font-medium text-brand-700 dark:text-brand-300"
                           >
                             <IconPencil className="h-3.5 w-3.5" />
                             {job.edited_segments === 1 ? "1 corrección" : `${job.edited_segments} correcciones`}
@@ -626,7 +628,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                     )}
                     {isActive && (
                       <div className="mt-2 max-w-md">
-                        <div className="flex justify-between gap-2 text-xs text-slate-700 dark:text-slate-300">
+                        <div className="flex justify-between gap-2 text-xs text-ink-700 dark:text-ink-300">
                           <span className="truncate">
                             {job.status === "queued"
                               ? "En cola, esperando turno"
@@ -650,11 +652,11 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                           aria-valuemax={100}
                           aria-valuenow={job.progress_pct}
                           aria-valuetext={`${job.progress_pct} %, ${stageLabel(job.stage).toLowerCase()}`}
-                          className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"
+                          className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-ink-200 dark:bg-ink-800"
                         >
                           <div
                             className={`h-full rounded-full transition-[width] ${
-                              job.status === "cancelling" ? "bg-amber-500" : "bg-indigo-600 dark:bg-indigo-400"
+                              job.status === "cancelling" ? "bg-amber-500" : "bg-gradient-to-r from-brand-500 to-brand-700 dark:from-brand-500 dark:to-brand-300"
                             }`}
                             style={{ width: `${Math.max(0, Math.min(100, job.progress_pct))}%` }}
                           />
@@ -671,7 +673,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                     <time
                       dateTime={job.created_at}
                       title={formatDateTime(job.created_at)}
-                      className="text-xs text-slate-600 dark:text-slate-400"
+                      className="text-xs text-ink-600 dark:text-ink-400"
                     >
                       {relativeTime(job.created_at, now)}
                     </time>
@@ -698,7 +700,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                 {/* Status for small screens, where the right column is hidden */}
                 <p className="mt-1 flex items-center gap-1.5 pl-[4.5rem] text-xs sm:hidden">
                   <span className={`font-medium ${STATUS_TEXT_CLASS[job.status]}`}>{STATUS_LABEL[job.status]}</span>
-                  <span className="text-slate-600 dark:text-slate-400">· {relativeTime(job.created_at, now)}</span>
+                  <span className="text-ink-600 dark:text-ink-400">· {relativeTime(job.created_at, now)}</span>
                 </p>
               </li>
             );

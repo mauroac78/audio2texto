@@ -21,7 +21,7 @@ interface AboutDialogProps {
   onClose: () => void;
 }
 
-const linkClass = `rounded-sm text-indigo-700 underline underline-offset-2 hover:text-indigo-900 dark:text-indigo-300 dark:hover:text-indigo-200 ${focusRing}`;
+const linkClass = `rounded-sm text-brand-700 underline underline-offset-2 hover:text-brand-900 dark:text-brand-300 dark:hover:text-brand-200 ${focusRing}`;
 
 function ExtLink({ href, children }: { href: string; children: ReactNode }) {
   return (
@@ -34,8 +34,8 @@ function ExtLink({ href, children }: { href: string; children: ReactNode }) {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="mt-5 first:mt-0">
-      <h3 className="mb-2 text-sm font-semibold text-slate-900 dark:text-white">{title}</h3>
-      <div className="space-y-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">{children}</div>
+      <h3 className="mb-2 text-sm font-semibold text-ink-900 dark:text-white">{title}</h3>
+      <div className="space-y-2 text-sm leading-relaxed text-ink-600 dark:text-ink-300">{children}</div>
     </section>
   );
 }
@@ -69,17 +69,17 @@ export function AboutDialog({ open, systemStatus, onClose }: AboutDialogProps) {
     >
         <div className="flex items-start justify-between gap-4 px-6 pt-6">
           <div>
-            <h2 id="about-title" className="text-lg font-semibold text-slate-900 dark:text-white">
+            <h2 id="about-title" className="text-lg font-semibold text-ink-900 dark:text-white">
               Acerca de {APP_NAME}
             </h2>
-            <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-400">Versión {APP_VERSION}</p>
+            <p className="mt-0.5 text-sm text-ink-600 dark:text-ink-400">Versión {APP_VERSION}</p>
           </div>
           <button type="button" onClick={onClose} aria-label="Cerrar" className={btnGhostIcon}>
             <IconX />
           </button>
         </div>
 
-        <div role="tablist" aria-label="Secciones" className="mt-4 flex shrink-0 gap-1 overflow-x-auto overflow-y-hidden border-b border-slate-200 px-6 dark:border-slate-800">
+        <div role="tablist" aria-label="Secciones" className="mt-4 flex shrink-0 gap-1 overflow-x-auto overflow-y-hidden border-b border-ink-200 px-6 dark:border-ink-800">
           {TABS.map(([id, label]) => (
             <button
               key={id}
@@ -93,8 +93,8 @@ export function AboutDialog({ open, systemStatus, onClose }: AboutDialogProps) {
               onKeyDown={onTabKey}
               className={`-mb-px whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-medium transition-colors ${focusRing} ${
                 tab === id
-                  ? "border-indigo-600 text-indigo-700 dark:border-indigo-400 dark:text-indigo-300"
-                  : "border-transparent text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                  ? "border-brand-600 text-brand-700 dark:border-brand-400 dark:text-brand-300"
+                  : "border-transparent text-ink-600 hover:text-ink-900 dark:text-ink-400 dark:hover:text-ink-200"
               }`}
             >
               {label}
@@ -136,7 +136,7 @@ export function AboutDialog({ open, systemStatus, onClose }: AboutDialogProps) {
           {tab === "licenses" && (
             <>
               <Section title="Modelos de IA de esta instalación">
-                <p className="text-xs text-slate-600 dark:text-slate-400">
+                <p className="text-xs text-ink-600 dark:text-ink-400">
                   Se usan sin modificaciones, tal como los publican sus autores.
                 </p>
                 {licenses.length === 0 && <p>No hay modelos activos.</p>}
@@ -144,16 +144,16 @@ export function AboutDialog({ open, systemStatus, onClose }: AboutDialogProps) {
                   {licenses.map((lic) => (
                     <li
                       key={lic.id}
-                      className="rounded-lg border border-slate-200 px-3 py-2.5 dark:border-slate-800"
+                      className="rounded-lg border border-ink-200 px-3 py-2.5 dark:border-ink-800"
                     >
                       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                        <p className="font-medium text-slate-900 dark:text-white">
+                        <p className="font-medium text-ink-900 dark:text-white">
                           {lic.alias ?? lic.id}{" "}
-                          <span className="text-xs font-normal text-slate-600 dark:text-slate-400">
+                          <span className="text-xs font-normal text-ink-600 dark:text-ink-400">
                             · {CATEGORY_LABEL[lic.category] ?? lic.category}
                           </span>
                         </p>
-                        <p className="text-xs text-slate-600 dark:text-slate-400">
+                        <p className="text-xs text-ink-600 dark:text-ink-400">
                           Uso comercial: {commercialUseLabel(lic.commercial_use)}
                         </p>
                       </div>
@@ -174,19 +174,19 @@ export function AboutDialog({ open, systemStatus, onClose }: AboutDialogProps) {
               </Section>
 
               <Section title="Software de terceros">
-                <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+                <ul className="divide-y divide-ink-100 dark:divide-ink-800">
                   {THIRD_PARTY_SOFTWARE.map((c) => (
                     <li key={c.name} className="flex flex-wrap justify-between gap-x-4 py-1.5 text-xs">
                       <span>
                         <ExtLink href={c.url}>{c.name}</ExtLink>
-                        <span className="text-slate-600 dark:text-slate-400"> — {c.purpose}</span>
-                        {c.note && <span className="block text-slate-600 dark:text-slate-400">{c.note}</span>}
+                        <span className="text-ink-600 dark:text-ink-400"> — {c.purpose}</span>
+                        {c.note && <span className="block text-ink-600 dark:text-ink-400">{c.note}</span>}
                       </span>
-                      <span className="text-slate-700 dark:text-slate-300">{c.license}</span>
+                      <span className="text-ink-700 dark:text-ink-300">{c.license}</span>
                     </li>
                   ))}
                 </ul>
-                <p className="text-xs text-slate-600 dark:text-slate-400">
+                <p className="text-xs text-ink-600 dark:text-ink-400">
                   Los avisos completos están en el archivo THIRD_PARTY_NOTICES.md del proyecto.
                 </p>
               </Section>
@@ -232,7 +232,7 @@ export function AboutDialog({ open, systemStatus, onClose }: AboutDialogProps) {
                   fuente. Lo mismo vale para mantener los avisos MIT, Apache y CC-BY de la pestaña Licencias.
                 </p>
               </Section>
-              <p className="mt-5 text-xs text-slate-600 dark:text-slate-400">
+              <p className="mt-5 text-xs text-ink-600 dark:text-ink-400">
                 Este resumen es informativo y no constituye asesoramiento legal.
               </p>
             </>
@@ -261,19 +261,19 @@ export function AboutDialog({ open, systemStatus, onClose }: AboutDialogProps) {
                 ].map(([k, v]) => (
                   <div
                     key={k}
-                    className={`rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-950/60 ${
+                    className={`rounded-lg border border-ink-200 bg-ink-50 px-3 py-2 dark:border-ink-800 dark:bg-ink-950/60 ${
                       k === "Placa de video" ? "col-span-full" : ""
                     }`}
                   >
-                    <p className="text-xs text-slate-600 dark:text-slate-400">{k}</p>
-                    <p className="truncate font-medium text-slate-800 dark:text-slate-100" title={v}>
+                    <p className="text-xs text-ink-600 dark:text-ink-400">{k}</p>
+                    <p className="truncate font-medium text-ink-800 dark:text-ink-100" title={v}>
                       {v}
                     </p>
                   </div>
                 ))}
               </div>
             ) : (
-              <p className="text-sm text-slate-600 dark:text-slate-400">Cargando estado del servidor...</p>
+              <p className="text-sm text-ink-600 dark:text-ink-400">Cargando estado del servidor...</p>
             ))}
         </div>
     </Dialog>

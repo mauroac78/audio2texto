@@ -24,6 +24,9 @@ REVIEW_FLAG = "possible_hallucination"
 REVIEWED_FLAG = "reviewed"
 # A part of a split fragment that did not keep the translation: someone has to translate it
 TRANSLATION_PENDING_FLAG = "translation_pending"
+# The split part that kept the whole translation: it also says what the other parts say
+TRANSLATION_CHECK_FLAG = "translation_check"
+TRANSLATION_FLAGS = (TRANSLATION_PENDING_FLAG, TRANSLATION_CHECK_FLAG)
 
 _thread_locks: dict[str, threading.Lock] = {}
 _thread_locks_guard = threading.Lock()
@@ -248,7 +251,7 @@ def apply_segment_update(result: JobResultPayload, segment_id: int, changes: dic
         if new_tr != " ".join((seg.translated_text or "").split()):
             _ensure_original(seg)
             seg.translated_text = new_tr
-            seg.flags = [f for f in seg.flags if f != TRANSLATION_PENDING_FLAG]
+            seg.flags = [f for f in seg.flags if f not in TRANSLATION_FLAGS]
             touched = True
 
     if "discarded" in changes and changes["discarded"] is not None:
@@ -262,9 +265,15 @@ def apply_segment_update(result: JobResultPayload, segment_id: int, changes: dic
         _mark_edited(seg)
     elif changes.get("reviewed"):
         # "Está bien": the text was checked against the audio and stays as it is
-        seg.flags = [f for f in seg.flags if f not in (REVIEW_FLAG, TRANSLATION_PENDING_FLAG)]
+        seg.flags = [f for f in seg.flags if f != REVIEW_FLAG and f not in TRANSLATION_FLAGS]
         if REVIEWED_FLAG not in seg.flags:
             seg.flags.append(REVIEWED_FLAG)
+    elif changes.get("reviewed") is False:
+        # Undoing "Está bien": only review marks can come back, nothing else about the fragment changes
+        allowed = {REVIEW_FLAG, *TRANSLATION_FLAGS}
+        back = [f for f in (changes.get("restore_flags") or []) if f in allowed]
+        seg.flags = [f for f in seg.flags if f != REVIEWED_FLAG]
+        seg.flags += [f for f in back if f not in seg.flags]
 
     if touched:
         recompute_texts(result)
@@ -375,7 +384,8 @@ def split_segment(
 
     The fragment becomes two or three parts cut at word timings. Without word timings the cuts are
     spread over the fragment in proportion to the text. The part with the most words keeps the
-    translation; the others are flagged so someone translates them by hand.
+    translation, flagged because it still says what the other parts say; the others are flagged so
+    someone translates them by hand.
     """
     seg = find_segment(result, segment_id)
     if seg.discarded:
@@ -422,7 +432,7 @@ def split_segment(
             translated_text=translated,
             avg_logprob=seg.avg_logprob,
             no_speech_prob=seg.no_speech_prob,
-            flags=[f for f in seg.flags if f != TRANSLATION_PENDING_FLAG],
+            flags=[f for f in seg.flags if f not in TRANSLATION_FLAGS],
             words=part_words if timed else [],
             original=copy.deepcopy(seg.original),
             split_of=root,
@@ -432,6 +442,8 @@ def split_segment(
         _mark_edited(part)
         if translated == "":
             part.flags.append(TRANSLATION_PENDING_FLAG)
+        elif seg.translated_text and len(ranges) > 1:
+            part.flags.append(TRANSLATION_CHECK_FLAG)
         parts.append(part)
     idx = result.segments.index(seg)
     result.segments[idx : idx + 1] = parts

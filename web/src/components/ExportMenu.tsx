@@ -4,7 +4,7 @@ import { describeError } from "../lib/errors";
 import { languageName } from "../lib/format";
 import { resolveSpeakerDisplayName } from "../lib/metrics";
 import { btnPrimary, btnSecondary, focusRing } from "../lib/ui";
-import { IconChevronDown } from "./icons";
+import { IconCheck, IconChevronDown, IconFlag, IconShield } from "./icons";
 import { ExportFormat, getPreferredExportFormat, setPreferredExportFormat } from "./UploadPanel";
 
 interface ExportMenuProps {
@@ -13,6 +13,18 @@ interface ExportMenuProps {
   result: JobResult;
   /** Language the editor is showing: the export starts on the same one. */
   defaultVariant?: "original" | "translated";
+  /** The editor shows both languages: the export has to pick one, so say it. */
+  viewingBoth?: boolean;
+  /** What the file will carry: hand corrections, fragments still to review, parts without translation. */
+  summary?: ExportSummary;
+  /** Close the panel and go to the first fragment still to review. */
+  onReview?: () => void;
+}
+
+export interface ExportSummary {
+  edited: number;
+  toReview: number;
+  untranslated: number;
 }
 
 const FORMATS: Array<{ fmt: ExportFormat; name: string; use: string }> = [
@@ -51,10 +63,18 @@ export function buildCopyText(
     .join("\n\n");
 }
 
-const sectionLabel = "mb-1.5 text-sm font-medium text-slate-800 dark:text-slate-200";
+const sectionLabel = "mb-1.5 text-sm font-medium text-ink-800 dark:text-ink-200";
 
 /** Export popover (a non-modal dialog: it holds form controls, not menu items). */
-export const ExportMenu: React.FC<ExportMenuProps> = ({ client, jobId, result, defaultVariant = "original" }) => {
+export const ExportMenu: React.FC<ExportMenuProps> = ({
+  client,
+  jobId,
+  result,
+  defaultVariant = "original",
+  viewingBoth = false,
+  summary,
+  onReview,
+}) => {
   const [open, setOpen] = useState(false);
   const [variant, setVariant] = useState<"original" | "translated">(defaultVariant);
   const [includeSpeakers, setIncludeSpeakers] = useState(true);
@@ -78,7 +98,9 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({ client, jobId, result, d
 
   useEffect(() => {
     if (!open) return;
-    panelRef.current?.querySelector<HTMLElement>("input, button")?.focus();
+    // Start on the chosen format, not on the summary's "Ir a revisar" above it
+    const panel = panelRef.current;
+    (panel?.querySelector<HTMLElement>("input:checked") ?? panel?.querySelector<HTMLElement>("input, button"))?.focus();
     const onDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
     };
@@ -98,6 +120,7 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({ client, jobId, result, d
 
   const effectiveVariant = hasTranslation ? variant : "original";
   const effectiveSpeakers = hasSpeakers ? includeSpeakers : false;
+  const untranslated = effectiveVariant === "translated" ? summary?.untranslated ?? 0 : 0;
 
   const handleDownload = async () => {
     setBusy(true);
@@ -151,23 +174,65 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({ client, jobId, result, d
           ref={panelRef}
           role="dialog"
           aria-labelledby={titleId}
-          className="absolute right-0 top-full z-40 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-4 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+          className="absolute right-0 top-full z-40 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-ink-200 bg-white p-4 shadow-xl dark:border-ink-700 dark:bg-ink-900"
         >
           <h2 id={titleId} className="sr-only">
             Exportar transcripción
           </h2>
 
+          {summary && (summary.edited > 0 || summary.toReview > 0 || untranslated > 0) && (
+            <div className="mb-4 space-y-1 text-xs">
+              {summary.edited > 0 && (
+                <p className="flex items-center gap-1.5 text-ink-700 dark:text-ink-300">
+                  <IconCheck className="h-3.5 w-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" />
+                  {summary.edited === 1 ? "Incluye tu corrección a mano." : `Incluye tus ${summary.edited} correcciones a mano.`}
+                </p>
+              )}
+              {summary.toReview > 0 && (
+                <p className="flex flex-wrap items-center gap-x-1.5 text-amber-900 dark:text-amber-200">
+                  <IconFlag className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
+                  {summary.toReview === 1 ? "1 fragmento sigue para revisar." : `${summary.toReview} fragmentos siguen para revisar.`}
+                  {onReview && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpen(false);
+                        onReview();
+                      }}
+                      className={`rounded-sm font-medium underline underline-offset-2 hover:text-amber-950 dark:hover:text-amber-100 ${focusRing}`}
+                    >
+                      Ir a revisar
+                    </button>
+                  )}
+                </p>
+              )}
+              {untranslated > 0 && (
+                <p className="flex items-center gap-1.5 text-amber-900 dark:text-amber-200">
+                  <IconFlag className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
+                  {untranslated === 1
+                    ? "1 parte no tiene traducción y no va a aparecer."
+                    : `${untranslated} partes no tienen traducción y no van a aparecer.`}
+                </p>
+              )}
+            </div>
+          )}
+
           {hasTranslation && (
             <fieldset className="mb-4">
               <legend className={sectionLabel}>Idioma</legend>
-              <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+              {viewingBoth && (
+                <p className="-mt-1 mb-1.5 text-xs text-ink-600 dark:text-ink-400">
+                  Estás viendo los dos: el archivo lleva uno solo.
+                </p>
+              )}
+              <div className="grid grid-cols-2 gap-1 rounded-lg bg-ink-100 p-1 dark:bg-ink-800">
                 {(["original", "translated"] as const).map((v) => (
                   <label
                     key={v}
-                    className={`flex min-h-8 cursor-pointer items-center justify-center rounded-md px-2 py-1 text-sm font-medium transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-indigo-500 ${
+                    className={`flex min-h-8 cursor-pointer items-center justify-center rounded-md px-2 py-1 text-sm font-medium transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-500 ${
                       variant === v
-                        ? "bg-white text-slate-900 shadow-sm dark:bg-slate-950 dark:text-white"
-                        : "text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+                        ? "bg-white text-ink-900 shadow-sm dark:bg-ink-950 dark:text-white"
+                        : "text-ink-700 hover:text-ink-900 dark:text-ink-300 dark:hover:text-white"
                     }`}
                   >
                     <input
@@ -191,10 +256,10 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({ client, jobId, result, d
               {FORMATS.map(({ fmt, name, use }) => (
                 <label
                   key={fmt}
-                  className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-indigo-500 ${
+                  className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-500 ${
                     format === fmt
-                      ? "border-indigo-500 bg-indigo-50 dark:border-indigo-400 dark:bg-indigo-500/10"
-                      : "border-slate-200 hover:border-slate-300 dark:border-slate-700 dark:hover:border-slate-600"
+                      ? "border-brand-500 bg-brand-50 dark:border-brand-400 dark:bg-brand-500/10"
+                      : "border-ink-200 hover:border-ink-300 dark:border-ink-700 dark:hover:border-ink-600"
                   }`}
                 >
                   <input
@@ -203,13 +268,13 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({ client, jobId, result, d
                     value={fmt}
                     checked={format === fmt}
                     onChange={() => setFormat(fmt)}
-                    className="mt-1 h-4 w-4 border-slate-400 text-indigo-600 focus:outline-none dark:border-slate-600"
+                    className="mt-1 h-4 w-4 border-ink-400 text-brand-600 focus:outline-none dark:border-ink-600"
                   />
                   <span className="min-w-0">
-                    <span className="block text-sm font-medium text-slate-900 dark:text-white">
-                      {name} <span className="font-mono text-xs font-normal text-slate-600 dark:text-slate-400">.{fmt}</span>
+                    <span className="block text-sm font-medium text-ink-900 dark:text-white">
+                      {name} <span className="font-mono text-xs font-normal text-ink-600 dark:text-ink-400">.{fmt}</span>
                     </span>
-                    <span className="block text-xs text-slate-600 dark:text-slate-400">{use}</span>
+                    <span className="block text-xs text-ink-600 dark:text-ink-400">{use}</span>
                   </span>
                 </label>
               ))}
@@ -217,12 +282,12 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({ client, jobId, result, d
           </fieldset>
 
           {hasSpeakers && (
-            <label className="mb-4 flex items-center gap-2 text-sm text-slate-800 dark:text-slate-200">
+            <label className="mb-4 flex items-center gap-2 text-sm text-ink-800 dark:text-ink-200">
               <input
                 type="checkbox"
                 checked={includeSpeakers}
                 onChange={(e) => setIncludeSpeakers(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-400 text-indigo-600 dark:border-slate-600"
+                className="h-4 w-4 rounded border-ink-400 text-brand-600 dark:border-ink-600"
               />
               Incluir quién habla
             </label>
@@ -237,7 +302,11 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({ client, jobId, result, d
             </button>
           </div>
 
-          <p role="status" className="mt-2 min-h-5 text-xs text-slate-700 dark:text-slate-300">
+          <p className="mt-3 flex items-center gap-1.5 text-xs text-ink-600 dark:text-ink-400">
+            <IconShield className="h-3.5 w-3.5 shrink-0 text-brand-700 dark:text-brand-300" />
+            Se genera acá, sin pasar por servicios en la nube.
+          </p>
+          <p role="status" className="mt-1 min-h-5 text-xs text-ink-700 dark:text-ink-300">
             {status}
           </p>
           {error && (
@@ -251,7 +320,7 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({ client, jobId, result, d
               setOpen(false);
               triggerRef.current?.focus();
             }}
-            className={`sr-only focus:not-sr-only focus:mt-2 focus:block focus:rounded-sm focus:text-sm focus:text-indigo-700 ${focusRing}`}
+            className={`sr-only focus:not-sr-only focus:mt-2 focus:block focus:rounded-sm focus:text-sm focus:text-brand-700 ${focusRing}`}
           >
             Cerrar
           </button>

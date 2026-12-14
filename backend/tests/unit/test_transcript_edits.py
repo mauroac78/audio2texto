@@ -129,6 +129,17 @@ def test_reviewed_only_clears_the_flag_without_editing() -> None:
     assert result.full_text == "hola mundo cruel segunda frase"
 
 
+def test_reviewed_can_be_undone_and_only_review_marks_come_back() -> None:
+    result = _result()
+    before = list(result.segments[0].flags)
+    apply_segment_update(result, 0, {"reviewed": True})
+    seg = apply_segment_update(
+        result, 0, {"reviewed": False, "restore_flags": [*before, "made_up", "reviewed"]}
+    )
+    assert seg.flags == before
+    assert seg.original is None and seg.edited_at is None
+
+
 def test_discarded_segments_leave_text_totals_and_exports() -> None:
     result = _result()
     apply_segment_update(result, 0, {"discarded": True})

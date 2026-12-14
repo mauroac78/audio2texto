@@ -10,7 +10,7 @@ import { describeError } from "../lib/errors";
 import { formatMegabytes, languageName } from "../lib/format";
 import { pickTranslator, translatorHint, translatorLabel, translatorsFor } from "../lib/translators";
 import { btnPrimary, btnSecondarySm, focusRing, hintText, inputBase, labelText } from "../lib/ui";
-import { IconUpload } from "./icons";
+import { Wave } from "./Wave";
 import {
   clearPendingUpload,
   getPendingUpload,
@@ -367,7 +367,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
   return (
     <section
       aria-label="Nueva transcripción"
-      className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900/70 sm:p-5"
+      className="rounded-2xl border border-ink-200 bg-white p-4 shadow-sm dark:border-ink-800 dark:bg-ink-900/70 sm:p-5"
     >
       {pendingUpload && !busy && (
         <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-sm text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-100">
@@ -431,9 +431,9 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
         }}
       />
       {selectedFile ? (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-indigo-300 bg-indigo-50/60 p-4 peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-500 dark:border-indigo-500/40 dark:bg-indigo-500/10">
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-brand-300 bg-brand-50/60 p-4 peer-focus-visible:ring-2 peer-focus-visible:ring-brand-500 dark:border-brand-500/40 dark:bg-brand-500/10">
           <div className="min-w-0 flex-1">
-            <p className="truncate font-medium text-slate-900 dark:text-white" title={selectedFile.name}>
+            <p className="truncate font-medium text-ink-900 dark:text-white" title={selectedFile.name}>
               {selectedFile.name}
             </p>
             <p id="upload-file-hint" className={hintText}>
@@ -469,16 +469,16 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
           }}
           onDragLeave={() => setDragging(false)}
           onDrop={handleDrop}
-          className={`block cursor-pointer rounded-xl border-2 border-dashed p-8 text-center transition-colors peer-focus-visible:border-indigo-600 peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-500/40 ${
+          className={`block cursor-pointer rounded-xl border-2 border-dashed p-8 text-center transition-colors peer-focus-visible:border-brand-600 peer-focus-visible:ring-2 peer-focus-visible:ring-brand-500/40 ${
             dragging
-              ? "border-indigo-600 bg-indigo-50 dark:border-indigo-400 dark:bg-indigo-950/30"
-              : "border-slate-400 bg-slate-50 hover:border-indigo-500 dark:border-slate-600 dark:bg-slate-950/60 dark:hover:border-indigo-400"
+              ? "border-brand-600 bg-brand-50 dark:border-brand-400 dark:bg-brand-950/30"
+              : "border-ink-400 bg-ink-50 hover:border-brand-500 dark:border-ink-600 dark:bg-ink-950/60 dark:hover:border-brand-400"
           }`}
         >
-          <IconUpload className="mx-auto h-6 w-6 text-slate-600 dark:text-slate-300" />
-          <span className="mt-2 block text-sm font-medium text-slate-900 dark:text-slate-100">
+          <Wave className="mx-auto h-8 w-28" />
+          <span className="mt-2 block text-sm font-medium text-ink-900 dark:text-ink-100">
             Arrastrá un audio o video, o{" "}
-            <span className="text-indigo-700 underline underline-offset-2 dark:text-indigo-300">elegí un archivo</span>
+            <span className="text-brand-700 underline underline-offset-2 dark:text-brand-300">elegí un archivo</span>
           </span>
           <span id="upload-file-hint" className={`mt-1 block ${hintText}`}>
             MP3, WAV, M4A, OGG, OPUS, FLAC, MP4, MKV, MOV o WEBM, hasta 5 GB
@@ -531,15 +531,15 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
           </p>
         </div>
 
-        <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/60">
-          <label className="flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-200">
+        <div className="rounded-lg border border-ink-200 bg-ink-50 p-3 dark:border-ink-800 dark:bg-ink-950/60">
+          <label className="flex items-center gap-2 text-sm font-medium text-ink-800 dark:text-ink-200">
             <input
               type="checkbox"
               checked={enableDiarization}
               disabled={busy || !diarizationAvailable}
               onChange={(e) => setEnableDiarization(e.target.checked)}
               aria-describedby="upload-diar-hint"
-              className="h-4 w-4 rounded border-slate-400 text-indigo-600 dark:border-slate-600 dark:bg-slate-900"
+              className="h-4 w-4 rounded border-ink-400 text-brand-600 dark:border-ink-600 dark:bg-ink-900"
             />
             <span>Separar quién habla</span>
           </label>
@@ -585,7 +585,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
                 <div>
                   <label htmlFor="upload-num-speakers" className={labelText}>
                     Cuántas personas hablan{" "}
-                    <span className="font-normal text-slate-600 dark:text-slate-400">(opcional)</span>
+                    <span className="font-normal text-ink-600 dark:text-ink-400">(opcional)</span>
                   </label>
                   <input
                     id="upload-num-speakers"
@@ -605,7 +605,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
           )}
         </div>
 
-        <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+        <div className="rounded-lg border border-ink-200 bg-ink-50 p-3 dark:border-ink-800 dark:bg-ink-950/60">
           <label htmlFor="upload-translate" className={labelText}>
             Traducir al
           </label>
@@ -666,14 +666,14 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
           onClick={() => setShowAdvanced((v) => !v)}
           aria-expanded={showAdvanced}
           aria-controls="upload-advanced"
-          className={`rounded-sm text-sm font-medium text-indigo-700 underline-offset-2 hover:underline dark:text-indigo-300 ${focusRing}`}
+          className={`rounded-sm text-sm font-medium text-brand-700 underline-offset-2 hover:underline dark:text-brand-300 ${focusRing}`}
         >
           {showAdvanced ? "Ocultar opciones avanzadas" : "Opciones avanzadas"}
         </button>
         {showAdvanced && (
           <div
             id="upload-advanced"
-            className="mt-2 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/60 sm:grid-cols-3"
+            className="mt-2 grid grid-cols-1 gap-3 rounded-xl border border-ink-200 bg-ink-50 p-3 dark:border-ink-800 dark:bg-ink-950/60 sm:grid-cols-3"
           >
             <div className="sm:col-span-2">
               <label htmlFor="upload-prompt" className={labelText}>
@@ -766,8 +766,8 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
 
       {/* Progress / status */}
       {(busy || paused || statusMessage) && (
-        <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/80">
-          <div className="flex items-center justify-between gap-3 text-sm text-slate-700 dark:text-slate-300">
+        <div className="mt-4 rounded-xl border border-ink-200 bg-ink-50 p-3 dark:border-ink-800 dark:bg-ink-950/80">
+          <div className="flex items-center justify-between gap-3 text-sm text-ink-700 dark:text-ink-300">
             <span role="status">{statusMessage || "Procesando…"}</span>
             {(busy || paused) && <span className="tabular-nums">{progressPct} %</span>}
           </div>
@@ -778,10 +778,10 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={progressPct}
-              className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"
+              className="mt-2 h-2 w-full overflow-hidden rounded-full bg-ink-200 dark:bg-ink-800"
             >
               <div
-                className="h-full bg-indigo-600 transition-[width] duration-200 dark:bg-indigo-400"
+                className="h-full bg-gradient-to-r from-brand-500 to-brand-700 dark:from-brand-500 dark:to-brand-300 transition-[width] duration-200"
                 style={{ width: `${progressPct}%` }}
               />
             </div>

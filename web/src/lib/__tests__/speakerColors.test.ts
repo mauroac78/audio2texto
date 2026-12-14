@@ -11,9 +11,16 @@ describe("getSpeakerPalette", () => {
     expect(getSpeakerPalette("SPEAKER_00").key).toBe(p0.key);
   });
 
-  it("returns neutral indigo palette when speakerId is null", () => {
+  it("returns the brand palette when speakerId is null", () => {
     const neutral = getSpeakerPalette(null);
-    expect(neutral.key).toBe("indigo");
-    expect(neutral.activeWordClass).toContain("bg-indigo-");
+    expect(neutral.key).toBe("brand");
+    expect(neutral.activeWordClass).toContain("bg-brand-");
+  });
+
+  it("keeps voices apart from the brand and the review and search colors", () => {
+    for (let i = 0; i < 6; i += 1) {
+      const p = getSpeakerPalette(`SPEAKER_0${i}`);
+      expect(["brand", "violet", "indigo", "amber", "yellow"]).not.toContain(p.key);
+    }
   });
 });

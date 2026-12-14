@@ -1,0 +1,467 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-14T14:37:54+00:00",
+  "title": "Design System: Audio2text",
+  "extensions": {
+    "colorMeta": {
+      "violeta-audio2text": {
+        "role": "primary",
+        "displayName": "Violeta Audio2text",
+        "canonical": "#7c3aed",
+        "tonalRamp": [
+          "#2e1065",
+          "#4c1d95",
+          "#5b21b6",
+          "#6d28d9",
+          "#7c3aed",
+          "#a78bfa",
+          "#ddd6fe",
+          "#f5f3ff"
+        ]
+      },
+      "violeta-audio2text-deep": {
+        "role": "primary",
+        "displayName": "Violeta Audio2text deep",
+        "canonical": "#6d28d9",
+        "tonalRamp": [
+          "#2e1065",
+          "#4c1d95",
+          "#5b21b6",
+          "#6d28d9",
+          "#7c3aed",
+          "#a78bfa",
+          "#ddd6fe",
+          "#f5f3ff"
+        ]
+      },
+      "violeta-audio2text-soft": {
+        "role": "primary",
+        "displayName": "Violeta Audio2text soft",
+        "canonical": "#a78bfa",
+        "tonalRamp": [
+          "#2e1065",
+          "#4c1d95",
+          "#5b21b6",
+          "#6d28d9",
+          "#7c3aed",
+          "#a78bfa",
+          "#ddd6fe",
+          "#f5f3ff"
+        ]
+      },
+      "violeta-audio2text-wash": {
+        "role": "primary",
+        "displayName": "Violeta Audio2text wash",
+        "canonical": "#f5f3ff",
+        "tonalRamp": [
+          "#2e1065",
+          "#4c1d95",
+          "#5b21b6",
+          "#6d28d9",
+          "#7c3aed",
+          "#a78bfa",
+          "#ddd6fe",
+          "#f5f3ff"
+        ]
+      },
+      "ink-canvas": {
+        "role": "neutral",
+        "displayName": "Ink canvas",
+        "canonical": "#faf9fc",
+        "tonalRamp": [
+          "#080513",
+          "#181526",
+          "#292637",
+          "#403d51",
+          "#737086",
+          "#a29fb3",
+          "#e7e6ee",
+          "#faf9fc"
+        ]
+      },
+      "ink-surface": {
+        "role": "neutral",
+        "displayName": "Ink surface",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#080513",
+          "#181526",
+          "#292637",
+          "#403d51",
+          "#737086",
+          "#a29fb3",
+          "#e7e6ee",
+          "#faf9fc"
+        ]
+      },
+      "ink-line": {
+        "role": "neutral",
+        "displayName": "Ink line",
+        "canonical": "#e7e6ee",
+        "tonalRamp": [
+          "#080513",
+          "#181526",
+          "#292637",
+          "#403d51",
+          "#737086",
+          "#a29fb3",
+          "#e7e6ee",
+          "#faf9fc"
+        ]
+      },
+      "ink-field-border": {
+        "role": "neutral",
+        "displayName": "Ink field border",
+        "canonical": "#a29fb3",
+        "tonalRamp": [
+          "#080513",
+          "#181526",
+          "#292637",
+          "#403d51",
+          "#737086",
+          "#a29fb3",
+          "#e7e6ee",
+          "#faf9fc"
+        ]
+      },
+      "ink-muted-text": {
+        "role": "neutral",
+        "displayName": "Ink muted text",
+        "canonical": "#545165",
+        "tonalRamp": [
+          "#080513",
+          "#181526",
+          "#292637",
+          "#403d51",
+          "#737086",
+          "#a29fb3",
+          "#e7e6ee",
+          "#faf9fc"
+        ]
+      },
+      "ink-body-text": {
+        "role": "neutral",
+        "displayName": "Ink body text",
+        "canonical": "#403d51",
+        "tonalRamp": [
+          "#080513",
+          "#181526",
+          "#292637",
+          "#403d51",
+          "#737086",
+          "#a29fb3",
+          "#e7e6ee",
+          "#faf9fc"
+        ]
+      },
+      "ink-strong-text": {
+        "role": "neutral",
+        "displayName": "Ink strong text",
+        "canonical": "#181526",
+        "tonalRamp": [
+          "#080513",
+          "#181526",
+          "#292637",
+          "#403d51",
+          "#737086",
+          "#a29fb3",
+          "#e7e6ee",
+          "#faf9fc"
+        ]
+      },
+      "ink-night-canvas": {
+        "role": "neutral",
+        "displayName": "Ink night canvas",
+        "canonical": "#080513",
+        "tonalRamp": [
+          "#080513",
+          "#181526",
+          "#292637",
+          "#403d51",
+          "#737086",
+          "#a29fb3",
+          "#e7e6ee",
+          "#faf9fc"
+        ]
+      },
+      "ink-night-surface": {
+        "role": "neutral",
+        "displayName": "Ink night surface",
+        "canonical": "#181526",
+        "tonalRamp": [
+          "#080513",
+          "#181526",
+          "#292637",
+          "#403d51",
+          "#737086",
+          "#a29fb3",
+          "#e7e6ee",
+          "#faf9fc"
+        ]
+      },
+      "ink-night-line": {
+        "role": "neutral",
+        "displayName": "Ink night line",
+        "canonical": "#292637",
+        "tonalRamp": [
+          "#080513",
+          "#181526",
+          "#292637",
+          "#403d51",
+          "#737086",
+          "#a29fb3",
+          "#e7e6ee",
+          "#faf9fc"
+        ]
+      },
+      "review-amber": {
+        "role": "signal",
+        "displayName": "Review amber",
+        "canonical": "#b45309",
+        "tonalRamp": [
+          "#451a03",
+          "#78350f",
+          "#92400e",
+          "#b45309",
+          "#d97706",
+          "#fbbf24",
+          "#fde68a",
+          "#fffbeb"
+        ]
+      },
+      "review-amber-night": {
+        "role": "signal",
+        "displayName": "Review amber (night)",
+        "canonical": "#fbbf24",
+        "tonalRamp": [
+          "#451a03",
+          "#78350f",
+          "#92400e",
+          "#b45309",
+          "#d97706",
+          "#fbbf24",
+          "#fde68a",
+          "#fffbeb"
+        ]
+      },
+      "search-yellow": {
+        "role": "signal",
+        "displayName": "Search yellow",
+        "canonical": "#fef08a",
+        "tonalRamp": [
+          "#422006",
+          "#713f12",
+          "#854d0e",
+          "#a16207",
+          "#ca8a04",
+          "#facc15",
+          "#fef08a",
+          "#fefce8"
+        ]
+      },
+      "danger-rose": {
+        "role": "signal",
+        "displayName": "Danger rose",
+        "canonical": "#e11d48",
+        "tonalRamp": [
+          "#4c0519",
+          "#881337",
+          "#9f1239",
+          "#be123c",
+          "#e11d48",
+          "#fb7185",
+          "#fecdd3",
+          "#fff1f2"
+        ]
+      },
+      "done-emerald": {
+        "role": "signal",
+        "displayName": "Done emerald",
+        "canonical": "#047857",
+        "tonalRamp": [
+          "#022c22",
+          "#064e3b",
+          "#065f46",
+          "#047857",
+          "#059669",
+          "#34d399",
+          "#a7f3d0",
+          "#ecfdf5"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "page-title": {
+        "displayName": "Page title",
+        "purpose": "One per view."
+      },
+      "transcript": {
+        "displayName": "Transcript",
+        "purpose": "The text being read and corrected."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Controls, lists and dialogs."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Hints, metadata and panel notes."
+      },
+      "timecode": {
+        "displayName": "Timecode",
+        "purpose": "Times, durations and format chips, tabular."
+      }
+    },
+    "shadows": [
+      {
+        "name": "hairline-lift",
+        "value": "0 1px 2px 0 rgb(0 0 0 / 0.05)",
+        "purpose": "Primary buttons, the floating pencil, standalone forms."
+      },
+      {
+        "name": "floating",
+        "value": "0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1)",
+        "purpose": "Menus, popovers, the export panel, the login card."
+      },
+      {
+        "name": "modal",
+        "value": "0 25px 50px -12px rgb(0 0 0 / 0.25)",
+        "purpose": "Dialogs."
+      }
+    ],
+    "motion": [
+      {
+        "name": "wave-slide",
+        "value": "2.4s linear infinite",
+        "purpose": "The wave next to a running job; still under reduced motion."
+      },
+      {
+        "name": "control-transition",
+        "value": "150ms cubic-bezier(0.4, 0, 0.2, 1)",
+        "purpose": "Color changes on hover and press."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "md",
+        "value": "768px"
+      },
+      {
+        "name": "lg",
+        "value": "1024px"
+      },
+      {
+        "name": "xl",
+        "value": "1280px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one main action of a region.",
+      "html": "<button class=\"ds-btn-primary\">Exportar</button>",
+      "css": ".ds-btn-primary { font-family: ui-sans-serif, system-ui, sans-serif; font-size: 14px; font-weight: 600; color: #fff; background: #7c3aed; border: none; border-radius: 8px; padding: 8px 14px; box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05); cursor: pointer; transition: background 150ms; } .ds-btn-primary:hover { background: #6d28d9; } .ds-btn-primary:active { background: #5b21b6; } .ds-btn-primary:focus-visible { outline: none; box-shadow: 0 0 0 2px #fff, 0 0 0 4px #8b5cf6; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Every other action.",
+      "html": "<button class=\"ds-btn-secondary\">Copiar texto</button>",
+      "css": ".ds-btn-secondary { font-family: ui-sans-serif, system-ui, sans-serif; font-size: 14px; font-weight: 500; color: #403d51; background: #fff; border: 1px solid #d4d2de; border-radius: 8px; padding: 8px 12px; cursor: pointer; transition: background 150ms; } .ds-btn-secondary:hover { background: #faf9fc; color: #181526; } .ds-btn-secondary:active { background: #f4f4f8; } .ds-btn-secondary:focus-visible { outline: none; box-shadow: 0 0 0 2px #fff, 0 0 0 4px #8b5cf6; }"
+    },
+    {
+      "name": "Toggle Chip",
+      "kind": "chip",
+      "refersTo": "toggle-pressed",
+      "description": "Filters and on/off pills (aria-pressed).",
+      "html": "<button class=\"ds-chip\" aria-pressed=\"true\">Seguir el audio</button><button class=\"ds-chip\" aria-pressed=\"false\">Pistas</button>",
+      "css": ".ds-chip { font-family: ui-sans-serif, system-ui, sans-serif; font-size: 12px; font-weight: 500; border-radius: 9999px; padding: 4px 12px; margin-right: 6px; border: 1px solid #d4d2de; background: #fff; color: #403d51; cursor: pointer; } .ds-chip[aria-pressed=\"true\"] { background: #f5f3ff; border-color: #c4b5fd; color: #5b21b6; } .ds-chip:hover { background: #faf9fc; } .ds-chip:active { background: #f4f4f8; } .ds-chip:focus-visible { outline: none; box-shadow: 0 0 0 2px #fff, 0 0 0 4px #8b5cf6; }"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Fields with a visible label and a solid violet focus ring.",
+      "html": "<label class=\"ds-label\">Clave de acceso<input class=\"ds-input\" placeholder=\"a2t_…\"></label>",
+      "css": ".ds-label { display: block; font-family: ui-sans-serif, system-ui, sans-serif; font-size: 14px; font-weight: 500; color: #292637; } .ds-input { display: block; margin-top: 6px; width: 260px; font-family: ui-sans-serif, system-ui, sans-serif; font-size: 14px; color: #181526; background: #fff; border: 1px solid #a29fb3; border-radius: 8px; padding: 8px 12px; } .ds-input::placeholder { color: #737086; } .ds-input:hover { border-color: #737086; } .ds-input:focus-visible, .ds-input:focus { outline: none; border-color: #7c3aed; box-shadow: 0 0 0 2px #8b5cf6; } .ds-input:active { border-color: #7c3aed; }"
+    },
+    {
+      "name": "Job Row",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "A transcription in the list: flat, hairline, status with a dot.",
+      "html": "<div class=\"ds-row\"><span class=\"ds-media\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M11 5 6 9H2v6h4l5 4V5z\"/><path d=\"M15.5 8.5a5 5 0 0 1 0 7\"/></svg></span><span class=\"ds-name\">Reunion_larga_2h.wav<small>Audio · 1:00 · Español → Inglés</small></span><span class=\"ds-status\">Completada</span></div>",
+      "css": ".ds-row { display: flex; align-items: center; gap: 12px; width: 420px; font-family: ui-sans-serif, system-ui, sans-serif; background: #fff; border: 1px solid #e7e6ee; border-radius: 12px; padding: 12px 16px; transition: border-color 150ms; } .ds-row:hover { border-color: #c4b5fd; } .ds-row:focus-visible { outline: none; box-shadow: 0 0 0 2px #8b5cf6; } .ds-row:active { background: #faf9fc; } .ds-media { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 8px; background: #f5f3ff; color: #6d28d9; } .ds-name { flex: 1; font-size: 14px; font-weight: 600; color: #181526; } .ds-name small { display: block; font-weight: 400; color: #545165; } .ds-status { font-size: 14px; font-weight: 600; color: #047857; } .ds-status::before { content: \"\"; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 9999px; background: #059669; }"
+    },
+    {
+      "name": "Privacy Note",
+      "kind": "custom",
+      "refersTo": "privacy-note",
+      "description": "The product's promise, in the sidebar, login and export.",
+      "html": "<p class=\"ds-privacy\"><svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"#6d28d9\" stroke-width=\"2\"><path d=\"M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z\"/></svg><span><b>Sin nube.</b> Todo se procesa en este servidor.</span></p>",
+      "css": ".ds-privacy { display: flex; gap: 8px; align-items: flex-start; width: 220px; margin: 0; font-family: ui-sans-serif, system-ui, sans-serif; font-size: 12px; line-height: 20px; color: #2e1065; background: #f5f3ff; border-radius: 8px; padding: 8px 12px; } .ds-privacy svg { margin-top: 3px; flex: none; } .ds-privacy:hover { background: #ede9fe; } .ds-privacy:focus-visible { outline: 2px solid #8b5cf6; } .ds-privacy:active { background: #ede9fe; }"
+    },
+    {
+      "name": "Brand Wave",
+      "kind": "custom",
+      "description": "Signature motif for sound waiting or in transit; decorative.",
+      "html": "<svg class=\"ds-wave\" viewBox=\"0 0 120 24\" aria-hidden=\"true\"><defs><linearGradient id=\"dsw\" x1=\"0\" x2=\"1\"><stop offset=\"0\" stop-color=\"#c4b5fd\"/><stop offset=\"1\" stop-color=\"#6d28d9\"/></linearGradient></defs><g class=\"ds-wave-g\"><path d=\"M 0 12 C 10 2, 20 2, 30 12 S 50 22, 60 12 S 80 2, 90 12 S 110 22, 120 12 S 140 2, 150 12 S 170 22, 180 12 S 200 2, 210 12 S 230 22, 240 12\" fill=\"none\" stroke=\"url(#dsw)\" stroke-width=\"3.5\" stroke-linecap=\"round\"/></g></svg>",
+      "css": ".ds-wave { width: 112px; height: 32px; overflow: hidden; } .ds-wave-g { transform-box: fill-box; animation: ds-wave 2.4s linear infinite; } .ds-wave:hover .ds-wave-g { animation-duration: 1.6s; } .ds-wave:focus-visible { outline: none; } .ds-wave:active { opacity: 1; } @keyframes ds-wave { to { transform: translateX(-50%); } } @media (prefers-reduced-motion: reduce) { .ds-wave-g { animation: none; } }"
+    }
+  ],
+  "narrative": {
+    "northStar": "La onda que se vuelve texto",
+    "overview": "Everything in Audio2text is about one transformation: a recording, a wave of sound, becomes text a team can read, correct and trust. The logo draws it (a violet ribbon wave that turns into a page) and the interface keeps telling that story quietly: the wave reappears where sound is waiting or being processed (the upload drop zone, an empty list, a job that is running), and disappears once there is text, because from then on the transcript is the work surface.\n\nThe interface is an operating tool, not a showcase. It is calm, dense where reading needs it and spare everywhere else: neutral ink surfaces with a faint violet cast, one violet for action and the current state, and a small set of signal colors that always mean the same thing. Identity comes from coherence (the same violet as the logo, the same wave, the privacy promise always in sight) rather than from decoration.\n\nThe promise that nothing leaves the team's machines is part of the visual system: it is stated where it matters (the sidebar, the login, the export panel) in the brand's own voice, never as a marketing banner.",
+    "keyCharacteristics": [
+      "One brand violet, the logo's, for primary actions, focus, selection and \"you are here\".",
+      "Neutrals tinted toward the brand hue, with the same lightness steps as Tailwind's slate so contrast never changed.",
+      "Flat surfaces separated by tone and hairline borders; shadows only for what floats.",
+      "The wave motif marks sound in transit (upload, queue, processing), never decoration on text.",
+      "Signal colors are reserved: amber for \"to review\", yellow for search, voices never use either."
+    ],
+    "rules": [
+      {
+        "name": "The One Violet Rule",
+        "body": "The brand violet means \"act here\" or \"this is where you are\". It is never a voice color and never a status color.",
+        "section": "colors"
+      },
+      {
+        "name": "The Reserved Signals Rule",
+        "body": "Amber and yellow only mean \"to review\" and \"search match\". No voice, badge or decoration may use them, so a mark in the text is never ambiguous.",
+        "section": "colors"
+      },
+      {
+        "name": "The Shape Plus Color Rule",
+        "body": "A signal is never told apart by color alone: review is a wavy underline and a triangle, a search match is a fill and a bar, an edited fragment carries a pencil.",
+        "section": "colors"
+      },
+      {
+        "name": "The Only What Floats Rule",
+        "body": "A shadow means \"this is above the page\" (a menu, a popover, a dialog). List rows, panels and the cards inside a view stay flat.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** use the brand violet (#7c3aed, hover #6d28d9) for the one primary action of a region and for focus.",
+      "**Do** keep the privacy promise visible where it matters, worded as a fact (\"Sin nube. Todo se procesa en este servidor.\").",
+      "**Do** use the wave only for sound waiting or in transit, and keep it decorative (`aria-hidden`).",
+      "**Do** pair every signal color with a shape (wavy underline, triangle, bar, pencil).",
+      "**Do** keep both themes: every color above has a light and a night value."
+    ],
+    "donts": [
+      "**Don't** give a voice the brand violet, amber or yellow; the voice palette is rose, blue, emerald, fuchsia, cyan and lime.",
+      "**Don't** add shadows to list rows, panels or cards inside a view; shadows are for what floats (menus, popovers, dialogs).",
+      "**Don't** load fonts, images or scripts from outside the server; the system font stacks are deliberate.",
+      "**Don't** put the wave on or around the transcript text; once there is text, the text leads.",
+      "**Don't** use translucent focus glows; focus is a solid 2px violet ring."
+    ]
+  }
+}

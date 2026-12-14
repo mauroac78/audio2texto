@@ -35,10 +35,10 @@ export interface RunMetricsSummary {
 const STAGE_ORDER = ["extracting_audio", "transcribing", "diarizing", "translating"];
 
 const STAGE_LABELS: Record<string, string> = {
-  extracting_audio: "Extracción de audio",
-  transcribing: "Transcripción (ASR)",
-  diarizing: "Diarización (hablantes)",
-  translating: "Traducción",
+  extracting_audio: "Extraer el audio",
+  transcribing: "Pasar a texto",
+  diarizing: "Separar voces",
+  translating: "Traducir",
 };
 
 function countTokens(text: string): number {

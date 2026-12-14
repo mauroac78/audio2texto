@@ -153,7 +153,7 @@ export function App() {
   }
 
   return (
-    <div className="flex h-screen overflow-hidden bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    <div className="flex h-screen overflow-hidden bg-ink-50 text-ink-900 dark:bg-ink-950 dark:text-ink-100">
       <Sidebar
         activeView={activeView}
         onNavigate={navigate}
@@ -174,7 +174,7 @@ export function App() {
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
-      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-2 dark:border-slate-800 dark:bg-slate-900 md:hidden">
+      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-ink-200 bg-white px-2 dark:border-ink-800 dark:bg-ink-900 md:hidden">
         <button
           type="button"
           onClick={() => setMobileNavOpen(true)}
@@ -201,10 +201,10 @@ export function App() {
 
         {activeView === "upload" && (
           <div className="mx-auto w-full max-w-3xl px-6 py-8">
-            <h1 className="mb-1 text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+            <h1 className="mb-1 text-2xl font-bold tracking-tight text-ink-900 dark:text-white">
               Nueva transcripción
             </h1>
-            <p className="mb-5 text-sm text-slate-600 dark:text-slate-400">
+            <p className="mb-5 text-sm text-ink-600 dark:text-ink-400">
               Subí un audio o video; se procesa localmente en este servidor.
             </p>
             <UploadPanel
