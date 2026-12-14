@@ -44,7 +44,7 @@ import {
   SelectionLayer,
 } from "../lib/selection";
 import { ThemeMode } from "../lib/theme";
-import { btnGhostIcon, btnSecondarySm, focusRing, inputBase, toggleOff, toggleOn } from "../lib/ui";
+import { btnGhostIcon, btnSecondarySm, focusRing, hintText, inputBase, toggleOff, toggleOn } from "../lib/ui";
 import { Dialog } from "./Dialog";
 import { ExportMenu } from "./ExportMenu";
 import { PendingFavorites, settlePendingFavorite, withPendingFavorite } from "../lib/favorites";
@@ -70,6 +70,7 @@ import { SegmentEditor, SpeakerChoice } from "./SegmentEditor";
 import { SelectionActions } from "./SelectionActions";
 import { SpeakerActions, SpeakerDrawer } from "./SpeakerDrawer";
 import { Wave } from "./Wave";
+import { diffWords, DiffToken } from "../lib/wordDiff";
 
 interface TranscriptEditorViewProps {
   client: Audio2TextClient;
@@ -88,6 +89,32 @@ const SUSPECT_MARK =
 
 const NO_POS: ActiveKaraokePosition = { segmentIndex: -1, wordIndex: -1 };
 const ACTIVE = new Set(["queued", "running", "cancelling"]);
+// What changed in a hand-corrected fragment (dialog "Corregido a mano")
+const DIFF_ADDED =
+  "rounded-sm bg-brand-50 font-medium text-brand-900 underline decoration-brand-500 decoration-2 underline-offset-4 dark:bg-brand-500/15 dark:text-brand-100";
+const DIFF_REMOVED = "text-ink-500 line-through decoration-ink-500 dark:text-ink-400";
+const renderDiff = (tokens: DiffToken[]) => {
+  // Neighbouring words that changed read as one change: "de verdad." gets one mark, not two
+  const runs: DiffToken[] = [];
+  for (const t of tokens) {
+    const last = runs[runs.length - 1];
+    if (last && last.kind === t.kind) last.word += ` ${t.word}`;
+    else runs.push({ ...t });
+  }
+  return runs.map((t, i) => (
+    <React.Fragment key={i}>
+      {i > 0 ? " " : ""}
+      {t.kind === "added" ? (
+        <ins className={DIFF_ADDED}>{t.word}</ins>
+      ) : t.kind === "removed" ? (
+        <del className={DIFF_REMOVED}>{t.word}</del>
+      ) : (
+        t.word
+      )}
+    </React.Fragment>
+  ));
+};
+
 const SEARCH_MARK = "rounded-sm bg-yellow-200 text-ink-950 dark:bg-yellow-400/35 dark:text-yellow-50";
 const SEARCH_MARK_CURRENT =
   "rounded-sm bg-amber-300 text-ink-950 shadow-[0_0_0_2px] shadow-amber-500 dark:bg-amber-400 dark:text-ink-950";
@@ -152,7 +179,7 @@ const SHORTCUT_GROUPS: Array<{ title: string; items: Array<[string, string]> }> 
       ["Lápiz, doble clic o E", "Corregir el fragmento (con E: el del párrafo enfocado, el buscado, el que revisás o el que suena)"],
       ["Seleccionar palabras", "Corregir solo esas palabras o elegir quién las dice (parte el fragmento)"],
       ["Mayús+flechas en el formulario", "Seleccionar palabras para pasárselas a otra voz"],
-      ["Ctrl+Z / Ctrl+Mayús+Z", "Deshacer o rehacer la última corrección, partición o unión de voces"],
+      ["Ctrl+Z / Ctrl+Mayús+Z", "Deshacer o rehacer la última corrección, partición, unión de voces, «Está bien» o nombre de voz"],
     ],
   },
   {
@@ -245,7 +272,9 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     | { kind?: "segment"; id: number; before: SegmentItem; after: SegmentItem }
     | { kind: "merge"; from: string; into: string }
     | { kind: "split"; before: SegmentItem; from: number; to: number; speaker: string }
-    | { kind: "batch"; items: Array<{ id: number; before: SegmentItem; after: SegmentItem }> };
+    | { kind: "batch"; items: Array<{ id: number; before: SegmentItem; after: SegmentItem }> }
+    | { kind: "review"; id: number; flags: string[] }
+    | { kind: "rename"; speaker: string; before: string; after: string };
   const undoRef = useRef<EditEntry[]>([]);
   const redoRef = useRef<EditEntry[]>([]);
   const returnFocusRef = useRef<HTMLElement | null>(null);
@@ -729,6 +758,33 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
         );
         return;
       }
+      if (entry.kind === "rename") {
+        const current = resultRef.current;
+        if (!current) return;
+        const name = direction === "undo" ? entry.before : entry.after;
+        const names = Object.fromEntries(
+          current.speakers.map((s) => [
+            s.id,
+            s.id === entry.speaker ? name : current.speaker_names?.[s.id] || s.name || "",
+          ])
+        );
+        const updated = await client.updateSpeakerNames(jobId, names);
+        const next = { ...current, speaker_names: updated.speaker_names, speakers: updated.speakers, revision: updated.revision };
+        resultRef.current = next;
+        setResult(next);
+        return;
+      }
+      if (entry.kind === "review") {
+        applyUpdate(
+          await client.updateSegment(
+            jobId,
+            entry.id,
+            direction === "undo" ? { reviewed: false, restore_flags: entry.flags } : { reviewed: true },
+            rev
+          )
+        );
+        return;
+      }
       if (entry.kind === "batch") {
         // Undo goes back last to first; redo replays in order
         const items = direction === "undo" ? [...entry.items].reverse() : entry.items;
@@ -758,7 +814,15 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       await replayEntry(entry, "redo");
       undoRef.current.push(entry);
       showNotice(
-        entry.kind === "merge" ? "Voces unidas de nuevo" : entry.kind === "split" ? "Fragmento partido de nuevo" : "Corrección rehecha"
+        entry.kind === "merge"
+          ? "Voces unidas de nuevo"
+          : entry.kind === "split"
+            ? "Fragmento partido de nuevo"
+            : entry.kind === "review"
+              ? "Marcado como revisado de nuevo"
+              : entry.kind === "rename"
+                ? "Nombre cambiado de nuevo"
+              : "Corrección rehecha"
       );
     } catch (err) {
       redoRef.current.push(entry);
@@ -785,7 +849,11 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           ? "Unión deshecha"
           : entry.kind === "split"
             ? "Fragmento unido de nuevo"
-            : entry.kind === "batch" && entry.items.length > 1
+            : entry.kind === "review"
+              ? "Vuelve a la lista para revisar"
+              : entry.kind === "rename"
+                ? "Nombre anterior restaurado"
+              : entry.kind === "batch" && entry.items.length > 1
               ? `${entry.items.length} correcciones deshechas`
               : "Corrección deshecha",
         "Rehacer",
@@ -886,15 +954,20 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   const markReviewed = async () => {
     const segIdx = reviewIndices[reviewCursor];
     if (segIdx === undefined) return;
+    const target = segments[segIdx];
     try {
-      await commitChange(segments[segIdx].id, { reviewed: true }, false);
+      await commitChange(target.id, { reviewed: true }, false);
+      // "Está bien" goes into the undo history like any correction
+      undoRef.current.push({ kind: "review", id: target.id, flags: [...target.flags] });
+      if (undoRef.current.length > 50) undoRef.current.shift();
+      redoRef.current = [];
       const remaining = (resultRef.current?.segments ?? [])
         .filter((sg) => !sg.discarded)
         .map((sg, i) => (needsReview(sg) ? i : -1))
         .filter((i) => i >= 0);
       if (remaining.length === 0) {
         setReviewCursor(-1);
-        showNotice("No quedan fragmentos para revisar");
+        showNotice("No quedan fragmentos para revisar", "Deshacer", () => void actionsRef.current.undo());
         return;
       }
       const nextCursor = Math.min(reviewCursor, remaining.length - 1);
@@ -903,7 +976,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       const nextSeg = (resultRef.current?.segments ?? []).filter((sg) => !sg.discarded)[nextIdx];
       if (nextSeg) seekTo(nextSeg.start, false);
       revealSegment(nextIdx);
-      showNotice("Marcado como revisado");
+      showNotice("Marcado como revisado", "Deshacer", () => void actionsRef.current.undo());
     } catch (err) {
       failNotice(err);
     }
@@ -1011,6 +1084,38 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     [SEL_LAYER_ATTR]: layer,
   });
   // A click that ends a text selection must not jump the audio
+  // A click on the text listens from there, but only once it is clear it was not the first half of
+  // a double click (which opens the form): otherwise correcting would also move the audio
+  const pendingSeekRef = useRef<number | null>(null);
+  const currentTimeRef = useRef(0);
+  currentTimeRef.current = currentTime;
+  // A slow double click (the system allows up to ~500 ms) can arrive after the jump: then go back
+  const clickSeekRef = useRef<{ from: number; at: number } | null>(null);
+  const seekOnClick = (e: React.MouseEvent, time: number) => {
+    if (pendingSeekRef.current !== null) window.clearTimeout(pendingSeekRef.current);
+    pendingSeekRef.current = null;
+    if (e.detail > 1) return;
+    if (e.detail === 0) {
+      seekTo(time, true); // keyboard activation: no double click to wait for
+      return;
+    }
+    pendingSeekRef.current = window.setTimeout(() => {
+      pendingSeekRef.current = null;
+      clickSeekRef.current = { from: currentTimeRef.current, at: performance.now() };
+      seekTo(time, true);
+    }, 250);
+  };
+  /** The double click opens the form: the audio stays where it was before the first click. */
+  const openFromDoubleClick = (id: number) => {
+    if (pendingSeekRef.current !== null) window.clearTimeout(pendingSeekRef.current);
+    pendingSeekRef.current = null;
+    const jumped = clickSeekRef.current;
+    clickSeekRef.current = null;
+    if (jumped && performance.now() - jumped.at < 600) seekTo(jumped.from, false);
+    window.getSelection()?.removeAllRanges();
+    openEditor(id);
+  };
+
   const selectingText = () => {
     const sel = window.getSelection();
     return Boolean(sel && !sel.isCollapsed && sel.toString().trim());
@@ -1030,9 +1135,9 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
         <span
           {...selAttrs(seg, "original")}
           ref={isActiveSeg ? activeWordRef : undefined}
-          onClick={() => {
+          onClick={(e) => {
             if (selectingText()) return;
-            seekTo(seg.start, true);
+            seekOnClick(e, seg.start);
           }}
           className={`${isActiveSeg ? palette.activeWordClass : markFor(seg.text)} ${playbackUrl ? "cursor-pointer" : ""}`}
         >
@@ -1059,10 +1164,14 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             onClick={(e) => {
               if (!playbackUrl || selectingText()) return;
               e.stopPropagation();
-              seekTo(w.start, true);
+              seekOnClick(e, w.start);
             }}
             className={`transition-colors ${cls} ${
-              playbackUrl ? "cursor-pointer hover:text-brand-700 dark:hover:text-brand-300" : ""
+              !playbackUrl
+                ? ""
+                : isActiveWord
+                  ? "cursor-pointer" // the playing word keeps its own colors: a hover tint over them is unreadable
+                  : "cursor-pointer hover:text-brand-700 dark:hover:text-brand-300"
             }`}
           >
             {w.word.trim()}
@@ -1118,8 +1227,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
         data-seg-id={seg.id}
         onDoubleClick={(e) => {
           e.preventDefault();
-          window.getSelection()?.removeAllRanges();
-          openEditor(seg.id);
+          openFromDoubleClick(seg.id);
         }}
         title={`${suspect ? `${range} · ${why}` : range} · doble clic para corregir`}
         className={`rounded-sm [box-decoration-break:clone] ${suspect ? SUSPECT_MARK : ""} ${
@@ -1187,8 +1295,8 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             <React.Fragment key={seg.id}>
               {itemIdx > 0 ? " " : ""}
               <span
-                onClick={() => {
-                  if (!selectingText()) seekTo(seg.start, true);
+                onClick={(e) => {
+                  if (!selectingText()) seekOnClick(e, seg.start);
                 }}
                 className={playbackUrl ? "cursor-pointer" : ""}
               >
@@ -1760,6 +1868,16 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             jobId={detail.id}
             result={result}
             onSpeakersUpdated={(upd) => setResult((prev) => (prev ? { ...prev, ...upd } : prev))}
+            onRenamed={(speaker, before, after) => {
+              undoRef.current.push({ kind: "rename", speaker, before, after });
+              if (undoRef.current.length > 50) undoRef.current.shift();
+              redoRef.current = [];
+              showNotice(
+                after ? `Ahora se llama «${after}»` : "Nombre borrado",
+                "Deshacer",
+                () => void actionsRef.current.undo()
+              );
+            }}
             actions={speakerActions}
             focusedSpeakerId={focusedSpeakerId}
             focusNonce={focusNonce}
@@ -2140,11 +2258,8 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                     >
                       <div
                         ref={isCurrent ? activeSegCardRef : undefined}
-                        onClick={() => seekTo(seg.start, true)}
-                        onDoubleClick={() => {
-                          window.getSelection()?.removeAllRanges();
-                          openEditor(seg.id);
-                        }}
+                        onClick={(e) => seekOnClick(e, seg.start)}
+                        onDoubleClick={() => openFromDoubleClick(seg.id)}
                         className={`group rounded-xl border bg-white px-4 py-2.5 text-sm transition-colors dark:bg-ink-900 ${
                           isCurrentMatch
                             ? "border-amber-500 ring-2 ring-amber-500/40"
@@ -2312,12 +2427,25 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       >
         {editedInfo?.original && result && (
           <>
+            <p className={`mb-3 ${hintText}`}>
+              Las palabras <ins className={DIFF_ADDED}>agregadas</ins> están subrayadas y las{" "}
+              <del className={DIFF_REMOVED}>quitadas</del>, tachadas.
+            </p>
             <dl className="space-y-3 text-sm">
               <div>
                 <dt className="font-medium text-ink-900 dark:text-white">Ahora</dt>
                 <dd className="mt-1 text-ink-800 dark:text-ink-200">
-                  {editedInfo.speaker ? <strong>{resolveSpeakerDisplayName(editedInfo.speaker, result)}: </strong> : null}
-                  {editedInfo.text.trim()}
+                  {editedInfo.speaker ? (
+                    <strong>
+                      {editedInfo.original.speaker && editedInfo.original.speaker !== editedInfo.speaker ? (
+                        <ins className={DIFF_ADDED}>{resolveSpeakerDisplayName(editedInfo.speaker, result)}</ins>
+                      ) : (
+                        resolveSpeakerDisplayName(editedInfo.speaker, result)
+                      )}
+                      :{" "}
+                    </strong>
+                  ) : null}
+                  {renderDiff(diffWords(editedInfo.original.text, editedInfo.text).after)}
                   {editedInfo.translated_text ? (
                     <span className="mt-1 block text-ink-600 dark:text-ink-400">{editedInfo.translated_text}</span>
                   ) : null}
@@ -2327,9 +2455,16 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                 <dt className="font-medium text-ink-900 dark:text-white">Generado por el sistema</dt>
                 <dd className="mt-1 text-ink-700 dark:text-ink-300">
                   {editedInfo.original.speaker ? (
-                    <strong>{resolveSpeakerDisplayName(editedInfo.original.speaker, result)}: </strong>
+                    <strong>
+                      {editedInfo.speaker && editedInfo.original.speaker !== editedInfo.speaker ? (
+                        <del className={DIFF_REMOVED}>{resolveSpeakerDisplayName(editedInfo.original.speaker, result)}</del>
+                      ) : (
+                        resolveSpeakerDisplayName(editedInfo.original.speaker, result)
+                      )}
+                      :{" "}
+                    </strong>
                   ) : null}
-                  {editedInfo.original.text.trim()}
+                  {renderDiff(diffWords(editedInfo.original.text, editedInfo.text).before)}
                   {editedInfo.original.translated_text ? (
                     <span className="mt-1 block text-ink-600 dark:text-ink-400">{editedInfo.original.translated_text}</span>
                   ) : null}

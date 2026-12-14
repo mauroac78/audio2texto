@@ -268,6 +268,12 @@ def apply_segment_update(result: JobResultPayload, segment_id: int, changes: dic
         seg.flags = [f for f in seg.flags if f != REVIEW_FLAG and f not in TRANSLATION_FLAGS]
         if REVIEWED_FLAG not in seg.flags:
             seg.flags.append(REVIEWED_FLAG)
+    elif changes.get("reviewed") is False:
+        # Undoing "Está bien": only review marks can come back, nothing else about the fragment changes
+        allowed = {REVIEW_FLAG, *TRANSLATION_FLAGS}
+        back = [f for f in (changes.get("restore_flags") or []) if f in allowed]
+        seg.flags = [f for f in seg.flags if f != REVIEWED_FLAG]
+        seg.flags += [f for f in back if f not in seg.flags]
 
     if touched:
         recompute_texts(result)

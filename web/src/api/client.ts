@@ -144,6 +144,8 @@ export interface SegmentChanges {
   translated_text?: string;
   speaker?: string;
   reviewed?: boolean;
+  /** With reviewed=false (undoing "Está bien"): the review marks to put back. */
+  restore_flags?: string[];
   discarded?: boolean;
 }
 

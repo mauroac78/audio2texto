@@ -24,6 +24,8 @@ interface SpeakerDrawerProps {
   jobId: string;
   result: JobResult;
   onSpeakersUpdated: (update: Pick<JobResult, "speaker_names" | "speakers" | "revision">) => void;
+  /** A name was saved: the editor keeps it in its undo history. */
+  onRenamed?: (speakerId: string, before: string, after: string) => void;
   actions: SpeakerActions;
   focusedSpeakerId: string | null;
   focusNonce: number;
@@ -47,6 +49,7 @@ export const SpeakerDrawer: React.FC<SpeakerDrawerProps> = ({
   jobId,
   result,
   onSpeakersUpdated,
+  onRenamed,
   actions,
   focusedSpeakerId,
   focusNonce,
@@ -128,7 +131,8 @@ export const SpeakerDrawer: React.FC<SpeakerDrawerProps> = ({
   const merges = [...(result.speaker_merges ?? [])].reverse();
   const commit = async (id: string) => {
     const value = (draftRef.current[id] ?? "").trim();
-    if (value === savedName(resultRef.current, id)) return;
+    const previous = savedName(resultRef.current, id);
+    if (value === previous) return;
     setState((s) => ({ ...s, [id]: "saving" }));
     setError(null);
     try {
@@ -137,6 +141,7 @@ export const SpeakerDrawer: React.FC<SpeakerDrawerProps> = ({
       );
       const updated = await client.updateSpeakerNames(jobId, names);
       onSpeakersUpdated({ speaker_names: updated.speaker_names, speakers: updated.speakers, revision: updated.revision });
+      onRenamed?.(id, previous, value);
       setState((s) => ({ ...s, [id]: "saved" }));
       window.setTimeout(() => setState((s) => (s[id] === "saved" ? { ...s, [id]: "idle" } : s)), 2200);
     } catch (err) {
@@ -352,7 +357,8 @@ interface MergeDialogProps {
 /** Pick the voice that stays; the sentence says exactly what will happen before anything moves. */
 const MergeDialog: React.FC<MergeDialogProps> = ({ result, from, fragments, busy, onCancel, onConfirm }) => {
   const others = result.speakers.filter((s) => s.id !== from);
-  const [into, setInto] = useState<string>(others[0]?.id ?? "");
+  // No voice chosen up front: joining is a decision, not a default
+  const [into, setInto] = useState<string>("");
   const firstRef = useRef<HTMLInputElement | null>(null);
   const groupId = useId();
   const fromName = resolveSpeakerDisplayName(from, result);
@@ -403,9 +409,15 @@ const MergeDialog: React.FC<MergeDialogProps> = ({ result, from, fragments, busy
           </div>
         </fieldset>
         <p className="mt-3 text-sm text-ink-700 dark:text-ink-300" aria-live="polite">
-          {fragments === 1 ? "El fragmento" : `Los ${fragments} fragmentos`} de <strong>{fromName}</strong> (
-          {formatClock(seconds)} de habla) {fragments === 1 ? "pasa" : "pasan"} a <strong>{intoName}</strong>, y{" "}
-          {fromName} deja de aparecer. Podés separarlas de nuevo cuando quieras.
+          {into ? (
+            <>
+              {fragments === 1 ? "El fragmento" : `Los ${fragments} fragmentos`} de <strong>{fromName}</strong> (
+              {formatClock(seconds)} de habla) {fragments === 1 ? "pasa" : "pasan"} a <strong>{intoName}</strong>, y{" "}
+              {fromName} deja de aparecer. Podés separarlas de nuevo cuando quieras.
+            </>
+          ) : (
+            "Elegí con qué voz unirla para ver qué va a pasar."
+          )}
         </p>
         <div className="mt-4 flex justify-end gap-2">
           <button type="button" onClick={onCancel} className={btnSecondary}>

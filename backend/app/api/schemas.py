@@ -204,6 +204,8 @@ class SegmentUpdateRequest(BaseModel):
     translated_text: str | None = Field(default=None, max_length=4000)
     speaker: str | None = Field(default=None, max_length=64)
     reviewed: bool | None = None
+    # With reviewed=false (undoing "Está bien"): the review marks to put back
+    restore_flags: list[Annotated[str, Field(max_length=64)]] | None = Field(default=None, max_length=8)
     discarded: bool | None = None
     base_revision: int | None = Field(default=None, ge=0)
 

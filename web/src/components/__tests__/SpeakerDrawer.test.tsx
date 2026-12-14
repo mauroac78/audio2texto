@@ -102,9 +102,13 @@ describe("SpeakerDrawer · voces", () => {
     render(makeResult(), acts);
     await click(host.querySelector('[aria-label="Unir Voz 4 con otra voz"]')!);
     const dialog = document.querySelector('[role="dialog"]')!;
+    // Nothing is chosen up front, so "Unir" waits for a decision
+    expect(dialog.textContent).toContain("Elegí con qué voz unirla");
+    expect(byText("Unir")?.hasAttribute("disabled")).toBe(true);
+    const radios = Array.from(dialog.querySelectorAll<HTMLInputElement>('input[type="radio"]'));
+    await click(radios[0]);
     expect(dialog.textContent).toContain("Los 2 fragmentos de Voz 4");
     expect(dialog.textContent).toContain("pasan a Ana");
-    const radios = Array.from(dialog.querySelectorAll<HTMLInputElement>('input[type="radio"]'));
     await click(radios[1]);
     expect(dialog.textContent).toContain("pasan a Voz 2");
     await click(byText("Unir")!);
