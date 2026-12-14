@@ -444,6 +444,14 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       ),
     [frames, paragraphs]
   );
+  // Rendered paragraphs that are not playing. The playhead moves ~60 times a second; on a long meeting
+  // re-rendering every paragraph each frame is what made the karaoke stutter, so only the paragraph that
+  // holds the active (or edited) fragment is rebuilt. Anything else a paragraph shows starts a new cache.
+  const paragraphCache = useMemo(
+    () => new Map<number, React.ReactNode>(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [paragraphs, effLang, q, currentMatchSeg, editingSegId, playbackUrl, result, frameCache, paragraphFrames, frames, hasSegmentTranslation]
+  );
   const frameMarkerTimes = useMemo(() => frames.map((f) => f.time), [frames]);
   const matchTimes = useMemo(() => matchIndices.map((i) => segments[i].start), [matchIndices, segments]);
   const reviewTimes = useMemo(() => reviewIndices.map((i) => segments[i].start), [reviewIndices, segments]);
@@ -712,17 +720,19 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     }
   }, [replayEntry, showNotice, failNotice, redo]);
 
+  const autoFollowRef = useRef(autoFollow);
+  autoFollowRef.current = autoFollow;
   const openEditor = useCallback(
     (id: number) => {
       if (!resultRef.current) return;
       controlsRef.current?.pause();
-      if (followBeforeEditRef.current === null) followBeforeEditRef.current = autoFollow;
+      if (followBeforeEditRef.current === null) followBeforeEditRef.current = autoFollowRef.current;
       setAutoFollow(false);
       setEditedInfoId(null);
       returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setEditingSegId(id);
     },
-    [autoFollow]
+    []
   );
 
   const closeEditor = useCallback(() => {
@@ -1031,6 +1041,156 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           </button>
         )}
       </span>
+    );
+  };
+
+  // One paragraph of the document view (a run of fragments by the same voice)
+  const buildParagraph = (grp: (typeof paragraphs)[number], gIdx: number) => {
+    if (!result) return null;
+    const palette = getSpeakerPalette(grp.speaker);
+    const label = grp.speaker ? resolveSpeakerDisplayName(grp.speaker, result) : null;
+    const firstStart = grp.items[0].seg.start;
+    const showsOriginal = effLang !== "translation";
+    type Item = (typeof grp.items)[number];
+    const originalTextFor = (items: Item[]) => (
+      <p className="text-base leading-7 text-slate-800 dark:text-slate-200">
+        {items.map(({ seg, segIdx }, itemIdx) => (
+          <React.Fragment key={seg.id}>
+            {itemIdx > 0 ? " " : ""}
+            {segmentSpan(
+              seg,
+              segIdx,
+              renderWords(seg, segIdx, activePos, activePos.segmentIndex === segIdx, segIdx === currentMatchSeg),
+              true
+            )}
+          </React.Fragment>
+        ))}
+      </p>
+    );
+    const translatedTextFor = (items: Item[]) => (
+      <p
+        lang={result.translated_to || undefined}
+        className={`text-base leading-7 text-slate-700 dark:text-slate-300 ${
+          effLang === "both"
+            ? "border-t border-slate-200 pt-2 dark:border-slate-800 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0"
+            : ""
+        }`}
+      >
+        {items.map(({ seg, segIdx }, itemIdx) =>
+          seg.translated_text ? (
+            <React.Fragment key={seg.id}>
+              {itemIdx > 0 ? " " : ""}
+              <span
+                onClick={() => {
+                  if (!selectingText()) seekTo(seg.start, true);
+                }}
+                className={playbackUrl ? "cursor-pointer" : ""}
+              >
+                {segmentSpan(
+                  seg,
+                  segIdx,
+                  renderTranslatedWords(
+                    seg,
+                    activePos.segmentIndex === segIdx,
+                    segIdx === currentMatchSeg,
+                    effLang === "translation"
+                  ),
+                  !showsOriginal,
+                  "translation"
+                )}
+              </span>
+            </React.Fragment>
+          ) : seg.flags.includes("translation_pending") ? (
+            <React.Fragment key={seg.id}>
+              {itemIdx > 0 ? " " : ""}
+              <button
+                type="button"
+                onClick={() => openEditor(seg.id)}
+                className={`rounded-sm text-sm italic text-amber-800 underline decoration-amber-400 decoration-dotted underline-offset-4 hover:decoration-amber-700 dark:text-amber-300 ${focusRing}`}
+              >
+                [falta traducir esta parte]
+              </button>
+            </React.Fragment>
+          ) : null
+        )}
+      </p>
+    );
+    const textBlock = (items: Item[]) =>
+      effLang === "both" ? (
+        <div className="grid grid-cols-1 gap-2 lg:grid-cols-2 lg:gap-5">
+          {originalTextFor(items)}
+          {translatedTextFor(items)}
+        </div>
+      ) : effLang === "translation" ? (
+        translatedTextFor(items)
+      ) : (
+        originalTextFor(items)
+      );
+    const editAt = editingSegId === null ? -1 : grp.items.findIndex((it) => it.seg.id === editingSegId);
+    return (
+      <section
+        key={`p-${gIdx}`}
+        aria-label={label ? `${label}, ${formatClock(firstStart)}` : formatClock(firstStart)}
+        className={`grid grid-cols-1 gap-1.5 sm:gap-5 ${
+          effLang === "both" ? "sm:grid-cols-[150px_1fr] lg:grid-cols-[150px_1fr_1fr]" : "sm:grid-cols-[150px_1fr]"
+        }`}
+      >
+        <div className="flex flex-wrap items-start gap-2 pt-1 sm:flex-col sm:flex-nowrap sm:gap-0.5">
+          {label && grp.speaker ? (
+            <button
+              type="button"
+              onClick={() => requestRename(grp.speaker as string)}
+              title="Cambiar el nombre"
+              aria-label={`${label}: cambiar el nombre`}
+              className={`flex min-w-0 items-center gap-1.5 rounded-sm text-left text-sm font-semibold hover:underline ${palette.textClass} ${focusRing}`}
+            >
+              <span aria-hidden="true" className={`h-2.5 w-2.5 shrink-0 rounded-full ${palette.dotClass}`} />
+              <span className="truncate">{label}</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => seekTo(firstStart, true)}
+            disabled={!playbackUrl}
+            aria-label={`Reproducir desde ${formatClock(firstStart)}`}
+            className={`rounded-sm font-mono text-xs text-slate-600 enabled:hover:text-indigo-700 dark:text-slate-400 dark:enabled:hover:text-indigo-300 sm:pl-4 ${focusRing}`}
+          >
+            {formatClock(firstStart)}
+          </button>
+          {frameCache && (paragraphFrames[gIdx]?.length ?? 0) > 0 && (
+            <div className="mt-2 flex w-full max-w-[134px] flex-col gap-1.5 sm:ml-4 sm:w-[118px]">
+              {paragraphFrames[gIdx].slice(0, 3).map((pos) => (
+                <FrameThumb
+                  key={frames[pos].index}
+                  cache={frameCache}
+                  frame={frames[pos]}
+                  onOpen={() => setLightboxPos(pos)}
+                />
+              ))}
+              {paragraphFrames[gIdx].length > 3 && (
+                <button
+                  type="button"
+                  onClick={() => setLightboxPos(paragraphFrames[gIdx][3])}
+                  className={`rounded-md border border-dashed border-slate-400 py-1 text-xs font-medium text-slate-700 transition hover:border-indigo-500 hover:text-indigo-700 dark:border-slate-600 dark:text-slate-300 dark:hover:text-indigo-300 ${focusRing}`}
+                >
+                  {paragraphFrames[gIdx].length - 3} capturas más
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        <div className={effLang === "both" ? "min-w-0 sm:col-span-1 lg:col-span-2" : "min-w-0"}>
+          {editAt < 0 ? (
+            textBlock(grp.items)
+          ) : (
+            <>
+              {editAt > 0 && textBlock(grp.items.slice(0, editAt))}
+              {renderEditor(grp.items[editAt].seg, true)}
+              {editAt < grp.items.length - 1 && textBlock(grp.items.slice(editAt + 1))}
+            </>
+          )}
+        </div>
+      </section>
     );
   };
 
@@ -1757,151 +1917,16 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                 ) : null}
                 {!(effLang === "translation" && !hasSegmentTranslation) &&
                   paragraphs.map((grp, gIdx) => {
-                    const palette = getSpeakerPalette(grp.speaker);
-                    const label = grp.speaker ? resolveSpeakerDisplayName(grp.speaker, result) : null;
-                    const firstStart = grp.items[0].seg.start;
-                    const showsOriginal = effLang !== "translation";
-                    type Item = (typeof grp.items)[number];
-                    const originalTextFor = (items: Item[]) => (
-                      <p className="text-base leading-7 text-slate-800 dark:text-slate-200">
-                        {items.map(({ seg, segIdx }, itemIdx) => (
-                          <React.Fragment key={seg.id}>
-                            {itemIdx > 0 ? " " : ""}
-                            {segmentSpan(
-                              seg,
-                              segIdx,
-                              renderWords(seg, segIdx, activePos, activePos.segmentIndex === segIdx, segIdx === currentMatchSeg),
-                              true
-                            )}
-                          </React.Fragment>
-                        ))}
-                      </p>
+                    const live = grp.items.some(
+                      (it) => it.segIdx === activePos.segmentIndex || it.seg.id === editingSegId
                     );
-                    const translatedTextFor = (items: Item[]) => (
-                      <p
-                        lang={result.translated_to || undefined}
-                        className={`text-base leading-7 text-slate-700 dark:text-slate-300 ${
-                          effLang === "both"
-                            ? "border-t border-slate-200 pt-2 dark:border-slate-800 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0"
-                            : ""
-                        }`}
-                      >
-                        {items.map(({ seg, segIdx }, itemIdx) =>
-                          seg.translated_text ? (
-                            <React.Fragment key={seg.id}>
-                              {itemIdx > 0 ? " " : ""}
-                              <span
-                                onClick={() => {
-                                  if (!selectingText()) seekTo(seg.start, true);
-                                }}
-                                className={playbackUrl ? "cursor-pointer" : ""}
-                              >
-                                {segmentSpan(
-                                  seg,
-                                  segIdx,
-                                  renderTranslatedWords(
-                                    seg,
-                                    activePos.segmentIndex === segIdx,
-                                    segIdx === currentMatchSeg,
-                                    effLang === "translation"
-                                  ),
-                                  !showsOriginal,
-                                  "translation"
-                                )}
-                              </span>
-                            </React.Fragment>
-                          ) : seg.flags.includes("translation_pending") ? (
-                            <React.Fragment key={seg.id}>
-                              {itemIdx > 0 ? " " : ""}
-                              <button
-                                type="button"
-                                onClick={() => openEditor(seg.id)}
-                                className={`rounded-sm text-sm italic text-amber-800 underline decoration-amber-400 decoration-dotted underline-offset-4 hover:decoration-amber-700 dark:text-amber-300 ${focusRing}`}
-                              >
-                                [falta traducir esta parte]
-                              </button>
-                            </React.Fragment>
-                          ) : null
-                        )}
-                      </p>
-                    );
-                    const textBlock = (items: Item[]) =>
-                      effLang === "both" ? (
-                        <div className="grid grid-cols-1 gap-2 lg:grid-cols-2 lg:gap-5">
-                          {originalTextFor(items)}
-                          {translatedTextFor(items)}
-                        </div>
-                      ) : effLang === "translation" ? (
-                        translatedTextFor(items)
-                      ) : (
-                        originalTextFor(items)
-                      );
-                    const editAt = editingSegId === null ? -1 : grp.items.findIndex((it) => it.seg.id === editingSegId);
-                    return (
-                      <section
-                        key={`p-${gIdx}`}
-                        aria-label={label ? `${label}, ${formatClock(firstStart)}` : formatClock(firstStart)}
-                        className={`grid grid-cols-1 gap-1.5 sm:gap-5 ${
-                          effLang === "both" ? "sm:grid-cols-[150px_1fr] lg:grid-cols-[150px_1fr_1fr]" : "sm:grid-cols-[150px_1fr]"
-                        }`}
-                      >
-                        <div className="flex flex-wrap items-start gap-2 pt-1 sm:flex-col sm:flex-nowrap sm:gap-0.5">
-                          {label && grp.speaker ? (
-                            <button
-                              type="button"
-                              onClick={() => requestRename(grp.speaker as string)}
-                              title="Cambiar el nombre"
-                              aria-label={`${label}: cambiar el nombre`}
-                              className={`flex min-w-0 items-center gap-1.5 rounded-sm text-left text-sm font-semibold hover:underline ${palette.textClass} ${focusRing}`}
-                            >
-                              <span aria-hidden="true" className={`h-2.5 w-2.5 shrink-0 rounded-full ${palette.dotClass}`} />
-                              <span className="truncate">{label}</span>
-                            </button>
-                          ) : null}
-                          <button
-                            type="button"
-                            onClick={() => seekTo(firstStart, true)}
-                            disabled={!playbackUrl}
-                            aria-label={`Reproducir desde ${formatClock(firstStart)}`}
-                            className={`rounded-sm font-mono text-xs text-slate-600 enabled:hover:text-indigo-700 dark:text-slate-400 dark:enabled:hover:text-indigo-300 sm:pl-4 ${focusRing}`}
-                          >
-                            {formatClock(firstStart)}
-                          </button>
-                          {frameCache && (paragraphFrames[gIdx]?.length ?? 0) > 0 && (
-                            <div className="mt-2 flex w-full max-w-[134px] flex-col gap-1.5 sm:ml-4 sm:w-[118px]">
-                              {paragraphFrames[gIdx].slice(0, 3).map((pos) => (
-                                <FrameThumb
-                                  key={frames[pos].index}
-                                  cache={frameCache}
-                                  frame={frames[pos]}
-                                  onOpen={() => setLightboxPos(pos)}
-                                />
-                              ))}
-                              {paragraphFrames[gIdx].length > 3 && (
-                                <button
-                                  type="button"
-                                  onClick={() => setLightboxPos(paragraphFrames[gIdx][3])}
-                                  className={`rounded-md border border-dashed border-slate-400 py-1 text-xs font-medium text-slate-700 transition hover:border-indigo-500 hover:text-indigo-700 dark:border-slate-600 dark:text-slate-300 dark:hover:text-indigo-300 ${focusRing}`}
-                                >
-                                  {paragraphFrames[gIdx].length - 3} capturas más
-                                </button>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                        <div className={effLang === "both" ? "min-w-0 sm:col-span-1 lg:col-span-2" : "min-w-0"}>
-                          {editAt < 0 ? (
-                            textBlock(grp.items)
-                          ) : (
-                            <>
-                              {editAt > 0 && textBlock(grp.items.slice(0, editAt))}
-                              {renderEditor(grp.items[editAt].seg, true)}
-                              {editAt < grp.items.length - 1 && textBlock(grp.items.slice(editAt + 1))}
-                            </>
-                          )}
-                        </div>
-                      </section>
-                    );
+                    if (!live) {
+                      const cached = paragraphCache.get(gIdx);
+                      if (cached !== undefined) return cached;
+                    }
+                    const node = buildParagraph(grp, gIdx);
+                    if (!live) paragraphCache.set(gIdx, node);
+                    return node;
                   })}
               </article>
             </div>
