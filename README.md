@@ -2,7 +2,7 @@
 
 Plataforma privada y **100 % operativa offline** (una vez descargados los modelos) para transcribir audio y video local (desde minutos hasta grabaciones de varias horas), detectar automáticamente el idioma, identificar hablantes (diarización), traducir por bloques con contexto y exportar en `.txt`, `.srt`, `.vtt` y `.json`.
 
-> **Versión 0.5.0** ([registro de cambios](CHANGELOG.md)): editor pulido, con más espacio para el texto, deshacer en todas las correcciones, qué se corrigió a la vista, mejor uso con teclado y la identidad del logo en toda la app. La 0.4.0 trajo el traductor de mejor calidad (Hy-MT3) y su elección en cada transcripción. La 0.3 trajo el actualizador con respaldo y vuelta atrás automática. La 0.2.0 trajo la corrección a mano en el editor, las acciones sobre el texto seleccionado y el cambio de la cantidad de voces.
+> **Versión 0.5.1** ([registro de cambios](CHANGELOG.md)): arreglo del formulario que quedaba tapado en la vista por fragmentos. La 0.5.0 trajo el editor pulido, con más espacio para el texto, deshacer en todas las correcciones, qué se corrigió a la vista, mejor uso con teclado y la identidad del logo en toda la app. La 0.4.0 trajo el traductor de mejor calidad (Hy-MT3) y su elección en cada transcripción. La 0.3 trajo el actualizador con respaldo y vuelta atrás automática. La 0.2.0 trajo la corrección a mano en el editor, las acciones sobre el texto seleccionado y el cambio de la cantidad de voces.
 >
 > **Estado actual:** **Etapa 1 + Etapa 2 completas (Docker, PostgreSQL, Rate Limiting, Google Colab e instalador de Windows)** — Web + API REST `/api/v1` + Worker local o en contenedores (`SQLite` / `PostgreSQL`) con ASR (`faster-whisper`), diarización (`pyannote-community-1` por defecto, `pyannote-3.1` opcional), traducción elegible por transcripción (`Hy-MT3` en GPU, `Argos OPUS-MT` / `CTranslate2`), suite de benchmarks local, notebook GPU en Colab e instalador de un solo archivo para Windows (Docker, GPU NVIDIA o CPU) con actualizador y vuelta atrás, probado en una RTX 5080.
 
@@ -10,7 +10,7 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 
 ## Tabla de contenidos
 
-1. [Qué está implementado hoy (versión 0.5.0)](#qué-está-implementado-hoy-versión-050)
+1. [Qué está implementado hoy (versión 0.5.1)](#qué-está-implementado-hoy-versión-051)
 2. [Arquitectura y estructura del proyecto](#arquitectura-y-estructura-del-proyecto)
 3. [Cómo reproducirlo en otra computadora](#cómo-reproducirlo-en-otra-computadora)
    - [Requisitos previos](#requisitos-previos)
@@ -29,7 +29,7 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 
 ---
 
-## Qué está implementado hoy (versión 0.5.0)
+## Qué está implementado hoy (versión 0.5.1)
 
 ### Hito 1A — Núcleo backend y pipeline ASR
 - API REST versionada bajo `/api/v1` (`FastAPI`) con autenticación `X-API-Key` (claves `a2t_...` almacenadas como hash SHA-256), `GET /api/v1/health`, `GET /api/v1/system/status` y manejo uniforme de errores (`VALIDATION_ERROR`, `MODEL_NOT_ALLOWED`, `INSUFFICIENT_STORAGE`, etc.).
@@ -96,6 +96,10 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 - **Teclado y contraste:** una parada de Tab por párrafo, «Saltar al reproductor», el foco vuelve a su lugar al cerrar formularios y las marcas de la línea de tiempo se distinguen por forma además de color.
 - **Rendimiento:** en una reunión de 2 horas la reproducción pasó de 13 a 58 cuadros por segundo.
 - **Identidad:** el violeta del logo en toda la app y la onda del logo en la carga y los estados vacíos. El sistema de diseño está en [`DESIGN.md`](DESIGN.md).
+
+### Versión 0.5.1 — Arreglo del formulario en la vista por fragmentos
+- Al abrir el formulario para corregir, a veces los fragmentos siguientes quedaban encima: la lista virtual a veces no se enteraba de que la fila había crecido. Ahora la fila del formulario informa su alto mientras está abierta y al cerrarse.
+- La tecla `E` abre el fragmento que tiene el foco, también en la vista por fragmentos.
 
 ---
 

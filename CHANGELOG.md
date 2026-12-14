@@ -3,6 +3,13 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
+## [0.5.1] - 2026-12-14
+
+### Arreglos
+
+- En la vista por fragmentos, al abrir el formulario para corregir, a veces los fragmentos siguientes quedaban encima y lo tapaban. Ahora el formulario siempre tiene su lugar, al abrirlo y al cerrarlo.
+- En la vista por fragmentos, la tecla E abría el fragmento que estaba sonando en vez del que tenía el foco.
+
 ## [0.5.0] - 2026-12-14
 
 Pulido del editor: más espacio para el texto, más fácil de corregir y de usar con el teclado, y la identidad del logo en toda la app.
@@ -138,6 +145,7 @@ Pulido del editor: más espacio para el texto, más fácil de corregir y de usar
 
 Primera versión: transcripción local con Whisper, separación de voces con pyannote, traducción, editor con línea de tiempo, exportaciones e instalador para Windows con GPU.
 
+[0.5.1]: https://github.com/mauroac78/audio2texto/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/mauroac78/audio2texto/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/mauroac78/audio2texto/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/mauroac78/audio2texto/compare/v0.3.0...v0.3.1
