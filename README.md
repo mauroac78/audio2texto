@@ -2,7 +2,7 @@
 
 Plataforma privada y **100 % operativa offline** (una vez descargados los modelos) para transcribir audio y video local (desde minutos hasta grabaciones de varias horas), detectar automáticamente el idioma, identificar hablantes (diarización), traducir por bloques con contexto y exportar en `.txt`, `.srt`, `.vtt` y `.json`.
 
-> **Versión 0.4.0** ([registro de cambios](CHANGELOG.md)): traductor de mejor calidad (Hy-MT3) y elección del traductor en cada transcripción. La 0.3 trajo el actualizador con respaldo y vuelta atrás automática. La 0.2.0 trajo la corrección a mano en el editor, las acciones sobre el texto seleccionado y el cambio de la cantidad de voces.
+> **Versión 0.5.0** ([registro de cambios](CHANGELOG.md)): editor pulido, con más espacio para el texto, deshacer en todas las correcciones, qué se corrigió a la vista, mejor uso con teclado y la identidad del logo en toda la app. La 0.4.0 trajo el traductor de mejor calidad (Hy-MT3) y su elección en cada transcripción. La 0.3 trajo el actualizador con respaldo y vuelta atrás automática. La 0.2.0 trajo la corrección a mano en el editor, las acciones sobre el texto seleccionado y el cambio de la cantidad de voces.
 >
 > **Estado actual:** **Etapa 1 + Etapa 2 completas (Docker, PostgreSQL, Rate Limiting, Google Colab e instalador de Windows)** — Web + API REST `/api/v1` + Worker local o en contenedores (`SQLite` / `PostgreSQL`) con ASR (`faster-whisper`), diarización (`pyannote-community-1` por defecto, `pyannote-3.1` opcional), traducción elegible por transcripción (`Hy-MT3` en GPU, `Argos OPUS-MT` / `CTranslate2`), suite de benchmarks local, notebook GPU en Colab e instalador de un solo archivo para Windows (Docker, GPU NVIDIA o CPU) con actualizador y vuelta atrás, probado en una RTX 5080.
 
@@ -10,7 +10,7 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 
 ## Tabla de contenidos
 
-1. [Qué está implementado hoy (versión 0.4.0)](#qué-está-implementado-hoy-versión-040)
+1. [Qué está implementado hoy (versión 0.5.0)](#qué-está-implementado-hoy-versión-050)
 2. [Arquitectura y estructura del proyecto](#arquitectura-y-estructura-del-proyecto)
 3. [Cómo reproducirlo en otra computadora](#cómo-reproducirlo-en-otra-computadora)
    - [Requisitos previos](#requisitos-previos)
@@ -29,7 +29,7 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 
 ---
 
-## Qué está implementado hoy (versión 0.4.0)
+## Qué está implementado hoy (versión 0.5.0)
 
 ### Hito 1A — Núcleo backend y pipeline ASR
 - API REST versionada bajo `/api/v1` (`FastAPI`) con autenticación `X-API-Key` (claves `a2t_...` almacenadas como hash SHA-256), `GET /api/v1/health`, `GET /api/v1/system/status` y manejo uniforme de errores (`VALIDATION_ERROR`, `MODEL_NOT_ALLOWED`, `INSUFFICIENT_STORAGE`, etc.).
@@ -65,7 +65,7 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 - **Instalador de Windows ([install/Instalar-Audio2text.bat](install/Instalar-Audio2text.bat))**: un solo archivo deja la app funcionando en Docker en una PC nueva. Elige GPU NVIDIA (RTX 20 / GTX 16 o posterior, driver ≥ 570) o CPU, instala WSL2 y Docker Desktop, descarga el código, construye las imágenes, descarga los modelos (revisando el token de Hugging Face al pegarlo), crea la API key y un acceso directo, y corre una prueba de rendimiento. Muestra avance con tiempo estimado, guarda un log por ejecución y retoma sola tras un reinicio. Detalle en [docs/deployment.md](docs/deployment.md#6-instalador-de-windows-una-pc-nueva-gpu-o-cpu).
 
 ### Versión 0.2.0 — Revisión y corrección en el editor
-- **Corrección a mano de fragmentos**: doble clic (o `E`) abre un formulario para cambiar el texto, la traducción y quién habla, o para quitar el fragmento. El original se guarda en el propio `result.json`, así que todo se puede volver a como lo transcribió la app; `Ctrl+Z` / `Ctrl+Mayús+Z` deshacen y rehacen. Al cambiar el texto solo se recalculan los tiempos de las palabras que cambiaron.
+- **Corrección a mano de fragmentos**: doble clic, `E` o el lápiz «Corregir» que aparece al pasar el mouse abren un formulario para cambiar el texto, la traducción y quién habla, o para quitar el fragmento. El original se guarda en el propio `result.json`, así que todo se puede volver a como lo transcribió la app; `Ctrl+Z` / `Ctrl+Mayús+Z` deshacen y rehacen. Al cambiar el texto solo se recalculan los tiempos de las palabras que cambiaron.
 - **Acciones sobre el texto seleccionado**: al seleccionar palabras aparece una barra con «Corregir» (también entre varios fragmentos, con un campo por fragmento y un solo deshacer) y «Lo dice…», que parte el fragmento en los tiempos de las palabras y le da esa parte a otra voz. La parte más larga conserva la traducción; las demás quedan en «para revisar» con «Falta traducir esta parte».
 - **Cantidad de voces**: «Unir con…» junta una voz con otra (se deshace con «Separar de nuevo»), «Agregar voz» / «Nueva voz…» crean voces, incluso en transcripciones hechas sin separar voces, y una voz sin fragmentos se puede quitar. Las voces sin nombre se muestran como «Voz 1», «Voz 2»…
 - **Lista de transcripciones**: un lápiz indica cuántos fragmentos se corrigieron a mano (columna `edited_segments`, migración Alembic `0003`).
@@ -88,6 +88,15 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 - El editor muestra con qué traductor se tradujo. Traducir de nuevo con otro traductor reutiliza la transcripción y solo traduce.
 - El instalador baja Hy-MT3 y lo deja por defecto en el modo GPU (en CPU sigue Argos). El actualizador lo baja al actualizar.
 
+### Versión 0.5.0 — Editor pulido e identidad visual
+- **Deshacer en todo:** Ctrl+Z (y «Deshacer» en el aviso) cubre también «Está bien» y el nombre de una voz. La API acepta `reviewed: false` con `restore_flags` en `PATCH /api/v1/jobs/{id}/segments/{seg}` para devolver solo las marcas de revisión.
+- **Qué se corrigió:** «Fragmento corregido a mano» marca las palabras agregadas y quitadas, y el cambio de voz.
+- **Más fácil de corregir:** lápiz «Corregir» al pasar el mouse, el doble clic abre el formulario sin mover el audio, resumen antes de exportar (correcciones incluidas, fragmentos para revisar, partes sin traducción).
+- **Más espacio para el texto:** la barra de vista va dentro del panel del texto, «Pistas» oculta las pistas de la línea de tiempo y en el teléfono el texto tiene casi el doble de alto.
+- **Teclado y contraste:** una parada de Tab por párrafo, «Saltar al reproductor», el foco vuelve a su lugar al cerrar formularios y las marcas de la línea de tiempo se distinguen por forma además de color.
+- **Rendimiento:** en una reunión de 2 horas la reproducción pasó de 13 a 58 cuadros por segundo.
+- **Identidad:** el violeta del logo en toda la app y la onda del logo en la carga y los estados vacíos. El sistema de diseño está en [`DESIGN.md`](DESIGN.md).
+
 ---
 
 ## Arquitectura y estructura del proyecto
@@ -97,6 +106,7 @@ Audio2text/
 ├── README.md
 ├── CHANGELOG.md                  # Registro de cambios por versión
 ├── PRODUCT.md                    # Para quién es la app y cómo debe sentirse (guía de diseño)
+├── DESIGN.md                     # Sistema visual: colores, tipografía, componentes y reglas
 ├── start_audio2text.bat          # Lanzador todo-en-uno para Windows
 ├── backend/
 │   ├── pyproject.toml            # Extras: api, worker-cpu, worker-gpu, postgres, diarization, translation, alignment, bench, dev
@@ -450,6 +460,7 @@ Todo modelo descargable se declara en [backend/app/models/registry.yaml](backend
 ## Documentación relacionada
 
 - [Registro de cambios](CHANGELOG.md)
+- [Sistema de diseño](DESIGN.md) y [producto: para quién es y cómo debe sentirse](PRODUCT.md)
 - [Especificación de diseño v3](docs/superpowers/specs/2026-12-03-audio2text-design-v2.md)
 - [Guía de despliegue Docker / GPU / HTTPS](docs/deployment.md)
 - [Actualizador: diseño](docs/superpowers/specs/2026-12-13-actualizador-design.md)

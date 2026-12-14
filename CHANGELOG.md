@@ -3,6 +3,50 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
+## [0.5.0] - 2026-12-14
+
+Pulido del editor: más espacio para el texto, más fácil de corregir y de usar con el teclado, y la identidad del logo en toda la app.
+
+### Nuevo
+
+- **Deshacer «Está bien» y los nombres de voz.** Marcar un fragmento como revisado y cambiarle el nombre a una voz entran en Ctrl+Z, y el aviso ofrece «Deshacer».
+- **Ver qué se corrigió.** «Fragmento corregido a mano» marca las palabras agregadas (subrayadas) y quitadas (tachadas), y si cambió quién habla.
+- **Corregir se descubre solo.** En la vista por párrafos, al pasar el mouse por un fragmento aparece un lápiz «Corregir» al lado; antes solo se podía con doble clic, E o seleccionando palabras.
+- **Resumen antes de exportar:** cuántas correcciones a mano van incluidas, cuántos fragmentos quedan para revisar (con «Ir a revisar») y qué partes no tienen traducción.
+- **«Pistas»** oculta las pistas de la línea de tiempo y deja solo los controles de reproducción; se recuerda la elección y en el teléfono empiezan ocultas.
+- Identidad visual: el violeta del logo en toda la app, la onda del logo donde el sonido espera o se procesa, y una nota a la vista de que todo se procesa en este servidor, sin nube.
+
+### Cambios
+
+- La barra de vista (idioma, «Ver por fragmentos», revisión, «Seguir desde») pasa al panel del texto y queda alineada con la columna que controla.
+- El panel de voces se abre solo desde 1280 px de ancho, y «Ambos» pone los idiomas lado a lado solo cuando entran dos columnas legibles.
+- Panel de voces: el menú «…» de un solo ítem pasa a ser el botón directo «Unir con…» o, si la voz está vacía, «Quitar voz». Al unir voces no viene ninguna elegida: «Unir» espera a que elijas.
+- La ayuda de atajos agrupa las teclas por tarea y suma las de la línea de tiempo que faltaban.
+- Las métricas usan verbos llanos («Pasar a texto», «Separar voces») y muestran el traductor; el encabezado del editor ya no lo nombra.
+- Los colores de las voces dejan libres el violeta de la marca y los amarillos de revisión y búsqueda.
+
+### Arreglos
+
+- El doble clic abre el formulario sin mover el audio.
+- «Copiar texto» ya no incluye los fragmentos quitados de la transcripción.
+- Al partir un fragmento con «Lo dice…», la parte que se quedó con toda la traducción queda marcada para revisar.
+- Corregir palabras desde una selección avisa que la traducción no se actualiza sola.
+- En el teléfono ya no aparece una segunda barra de desplazamiento, y el texto tiene casi el doble de alto.
+- La reproducción va fluida en grabaciones largas: en una reunión de 2 horas pasó de 13 a 58 cuadros por segundo.
+- La palabra que suena se sigue leyendo al pasarle el mouse.
+- Si el editor no carga, ofrece «Reintentar».
+
+### Accesibilidad
+
+- En la vista por párrafos hay una parada de Tab por párrafo (la mitad que antes) y un «Saltar al reproductor».
+- E corrige el fragmento que tiene el foco, y al cerrar el formulario el foco vuelve a donde estaba.
+- En la línea de tiempo, las marcas de revisión son triángulos y las de búsqueda, barras: ya no se distinguen solo por el tono de amarillo.
+- Anillo de foco sólido en los campos de texto, interruptor apagado más visible en el tema claro y controles chicos de al menos 24 px de alto.
+
+### Para quien actualiza
+
+- No hay migraciones de base de datos ni modelos nuevos para bajar.
+
 ## [0.4.0] - 2026-12-13
 
 ### Nuevo
@@ -94,6 +138,7 @@ Los números siguen [versionado semántico](https://semver.org/lang/es/): el del
 
 Primera versión: transcripción local con Whisper, separación de voces con pyannote, traducción, editor con línea de tiempo, exportaciones e instalador para Windows con GPU.
 
+[0.5.0]: https://github.com/mauroac78/audio2texto/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/mauroac78/audio2texto/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/mauroac78/audio2texto/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/mauroac78/audio2texto/compare/v0.2.0...v0.3.0
