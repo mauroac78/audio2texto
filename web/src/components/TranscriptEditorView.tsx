@@ -69,6 +69,7 @@ import { MultiTrackTimeline, SeekRequest, TimelineControls } from "./MultiTrackT
 import { SegmentEditor, SpeakerChoice } from "./SegmentEditor";
 import { SelectionActions } from "./SelectionActions";
 import { SpeakerActions, SpeakerDrawer } from "./SpeakerDrawer";
+import { Wave } from "./Wave";
 
 interface TranscriptEditorViewProps {
   client: Audio2TextClient;
@@ -87,10 +88,10 @@ const SUSPECT_MARK =
 
 const NO_POS: ActiveKaraokePosition = { segmentIndex: -1, wordIndex: -1 };
 const ACTIVE = new Set(["queued", "running", "cancelling"]);
-const SEARCH_MARK = "rounded-sm bg-yellow-200 text-slate-950 dark:bg-yellow-400/35 dark:text-yellow-50";
+const SEARCH_MARK = "rounded-sm bg-yellow-200 text-ink-950 dark:bg-yellow-400/35 dark:text-yellow-50";
 const SEARCH_MARK_CURRENT =
-  "rounded-sm bg-amber-300 text-slate-950 shadow-[0_0_0_2px] shadow-amber-500 dark:bg-amber-400 dark:text-slate-950";
-const UPCOMING_WORD = "text-slate-600 dark:text-slate-400";
+  "rounded-sm bg-amber-300 text-ink-950 shadow-[0_0_0_2px] shadow-amber-500 dark:bg-amber-400 dark:text-ink-950";
+const UPCOMING_WORD = "text-ink-600 dark:text-ink-400";
 const POS_KEY = (jobId: string) => `a2t_pos_${jobId}`;
 
 /** In the review list: may not match the audio, or a split part whose translation needs a person. */
@@ -1061,7 +1062,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
               seekTo(w.start, true);
             }}
             className={`transition-colors ${cls} ${
-              playbackUrl ? "cursor-pointer hover:text-indigo-700 dark:hover:text-indigo-300" : ""
+              playbackUrl ? "cursor-pointer hover:text-brand-700 dark:hover:text-brand-300" : ""
             }`}
           >
             {w.word.trim()}
@@ -1124,7 +1125,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
         className={`rounded-sm [box-decoration-break:clone] ${suspect ? SUSPECT_MARK : ""} ${
           isCurrentMatch
             ? "bg-amber-100 dark:bg-amber-400/15"
-            : "sm:hover:bg-slate-200/60 dark:sm:hover:bg-slate-800/70"
+            : "sm:hover:bg-ink-200/60 dark:sm:hover:bg-ink-800/70"
         }`}
       >
         {content}
@@ -1138,7 +1139,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             }}
             aria-label={`Corregido a mano, ${formatClock(seg.start)}: ver el original`}
             title="Corregido a mano · ver el original"
-            className={`mx-0.5 -my-1 inline-flex h-6 w-6 items-center justify-center rounded align-middle text-indigo-700 hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-500/15 ${focusRing}`}
+            className={`mx-0.5 -my-1 inline-flex h-6 w-6 items-center justify-center rounded align-middle text-brand-700 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-500/15 ${focusRing}`}
           >
             <IconPencil className="h-3.5 w-3.5" />
           </button>
@@ -1156,7 +1157,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     const showsOriginal = effLang !== "translation";
     type Item = (typeof grp.items)[number];
     const originalTextFor = (items: Item[]) => (
-      <p className="text-base leading-7 text-slate-800 dark:text-slate-200">
+      <p className="text-base leading-7 text-ink-800 dark:text-ink-200">
         {items.map(({ seg, segIdx }, itemIdx) => (
           <React.Fragment key={seg.id}>
             {itemIdx > 0 ? " " : ""}
@@ -1173,11 +1174,11 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     const translatedTextFor = (items: Item[]) => (
       <p
         lang={result.translated_to || undefined}
-        className={`text-base leading-7 text-slate-700 dark:text-slate-300 ${
+        className={`text-base leading-7 text-ink-700 dark:text-ink-300 ${
           effLang === "both"
             ? wideBoth
-              ? "border-l border-slate-200 pl-5 dark:border-slate-800"
-              : "border-t border-slate-200 pt-2 dark:border-slate-800"
+              ? "border-l border-ink-200 pl-5 dark:border-ink-800"
+              : "border-t border-ink-200 pt-2 dark:border-ink-800"
             : ""
         }`}
       >
@@ -1259,7 +1260,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             onClick={() => seekTo(firstStart, true)}
             disabled={!playbackUrl}
             aria-label={`Reproducir desde ${formatClock(firstStart)}`}
-            className={`inline-flex min-h-6 items-center rounded-sm font-mono text-xs text-slate-600 enabled:hover:text-indigo-700 dark:text-slate-400 dark:enabled:hover:text-indigo-300 sm:pl-4 ${focusRing}`}
+            className={`inline-flex min-h-6 items-center rounded-sm font-mono text-xs text-ink-600 enabled:hover:text-brand-700 dark:text-ink-400 dark:enabled:hover:text-brand-300 sm:pl-4 ${focusRing}`}
           >
             {formatClock(firstStart)}
           </button>
@@ -1277,7 +1278,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setLightboxPos(paragraphFrames[gIdx][3])}
-                  className={`rounded-md border border-dashed border-slate-400 py-1 text-xs font-medium text-slate-700 transition hover:border-indigo-500 hover:text-indigo-700 dark:border-slate-600 dark:text-slate-300 dark:hover:text-indigo-300 ${focusRing}`}
+                  className={`rounded-md border border-dashed border-ink-400 py-1 text-xs font-medium text-ink-700 transition hover:border-brand-500 hover:text-brand-700 dark:border-ink-600 dark:text-ink-300 dark:hover:text-brand-300 ${focusRing}`}
                 >
                   {paragraphFrames[gIdx].length - 3} capturas más
                 </button>
@@ -1328,7 +1329,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
 
   if (!detail) {
     return (
-      <div role="status" className="flex h-full items-center justify-center text-sm text-slate-600 dark:text-slate-400">
+      <div role="status" className="flex h-full items-center justify-center text-sm text-ink-600 dark:text-ink-400">
         Abriendo la transcripción…
       </div>
     );
@@ -1361,7 +1362,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   const viewControls = result ? (
     <>
       {langOptions.length > 0 && (
-        <div role="radiogroup" aria-label="Idioma del texto" className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+        <div role="radiogroup" aria-label="Idioma del texto" className="flex items-center gap-1 rounded-lg bg-ink-100 p-1 dark:bg-ink-800">
           {langOptions.map((key, i) => (
             <button
               key={key}
@@ -1373,8 +1374,8 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
               onKeyDown={(e) => onLangKey(e, i)}
               className={`min-h-8 rounded-md px-3 py-1 text-sm font-medium transition-colors ${focusRing} ${
                 effLang === key
-                  ? "bg-white text-slate-900 shadow-sm dark:bg-slate-950 dark:text-white"
-                  : "text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+                  ? "bg-white text-ink-900 shadow-sm dark:bg-ink-950 dark:text-white"
+                  : "text-ink-700 hover:text-ink-900 dark:text-ink-300 dark:hover:text-white"
               }`}
             >
               {langLabel[key]}
@@ -1388,13 +1389,13 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
         aria-checked={segmentMode}
         onClick={() => setSegmentMode((v) => !v)}
         title={segmentMode ? "Volver a la lectura por párrafos" : "Un fragmento por fila, con inicio y fin exactos"}
-        className={`group flex min-h-8 items-center gap-2 rounded-md px-1.5 py-1 text-sm font-medium text-slate-700 transition-colors hover:text-slate-900 dark:text-slate-300 dark:hover:text-white ${focusRing}`}
+        className={`group flex min-h-8 items-center gap-2 rounded-md px-1.5 py-1 text-sm font-medium text-ink-700 transition-colors hover:text-ink-900 dark:text-ink-300 dark:hover:text-white ${focusRing}`}
       >
         <span>Ver por fragmentos</span>
         <span
           aria-hidden="true"
           className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 ${
-            segmentMode ? "bg-indigo-600" : "bg-slate-500"
+            segmentMode ? "bg-brand-600" : "bg-ink-500"
           }`}
         >
           <span
@@ -1598,7 +1599,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   return (
     <div className="flex h-full min-w-0 flex-col">
       {/* Top bar */}
-      <header className="shrink-0 border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+      <header className="shrink-0 border-b border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-2 px-2 py-2 sm:px-4">
           <button
             type="button"
@@ -1611,10 +1612,10 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           </button>
           <FavoriteButton isFavorite={detail.is_favorite} onToggle={() => void toggleFavorite()} />
           <div className="min-w-[11rem] flex-1 basis-0">
-            <h1 title={detail.original_filename} className="truncate text-base font-semibold text-slate-900 dark:text-white">
+            <h1 title={detail.original_filename} className="truncate text-base font-semibold text-ink-900 dark:text-white">
               {detail.original_filename}
             </h1>
-            <p className="truncate text-xs text-slate-600 dark:text-slate-400">{metaParts.join(" · ")}</p>
+            <p className="truncate text-xs text-ink-600 dark:text-ink-400">{metaParts.join(" · ")}</p>
           </div>
 
           {result && (
@@ -1623,7 +1624,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                 <label htmlFor="editor-search" className="sr-only">
                   Buscar en la transcripción
                 </label>
-                <IconSearch className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
+                <IconSearch className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-500 dark:text-ink-400" />
                 <input
                   id="editor-search"
                   ref={searchRef}
@@ -1652,7 +1653,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                   <span
                     id="editor-search-count"
                     aria-live="polite"
-                    className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs tabular-nums text-slate-600 dark:text-slate-400"
+                    className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs tabular-nums text-ink-600 dark:text-ink-400"
                   >
                     {matchCount === 0 ? "Sin resultados" : `${Math.min(matchCursor, matchCount - 1) + 1} de ${matchCount}`}
                   </span>
@@ -1705,7 +1706,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
               >
                 <IconUsers className="h-4 w-4" />
                 <span className="hidden xl:inline">Hablantes</span>
-                <span aria-hidden="true" className="rounded-full bg-slate-200 px-1.5 text-xs text-slate-800 dark:bg-slate-700 dark:text-slate-100">
+                <span aria-hidden="true" className="rounded-full bg-ink-200 px-1.5 text-xs text-ink-800 dark:bg-ink-700 dark:text-ink-100">
                   {speakerCount}
                 </span>
               </button>
@@ -1751,7 +1752,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       {/* Body */}
       <div className="relative flex min-h-0 flex-1">
         {result && drawerOpen && drawerOverlay && (
-          <div aria-hidden="true" className="fixed inset-0 z-30 bg-slate-900/40" onClick={() => setDrawerOpen(false)} />
+          <div aria-hidden="true" className="fixed inset-0 z-30 bg-ink-900/40" onClick={() => setDrawerOpen(false)} />
         )}
         {result && drawerOpen && (
           <SpeakerDrawer
@@ -1771,7 +1772,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           ref={sectionRef}
           tabIndex={-1}
           aria-label="Transcripción"
-          className="relative flex min-w-0 flex-1 flex-col bg-slate-50 outline-none dark:bg-slate-950"
+          className="relative flex min-w-0 flex-1 flex-col bg-ink-50 outline-none dark:bg-ink-950"
         >
           {result && (
             <SelectionActions
@@ -1790,7 +1791,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             {notice && (
               <div
                 key={notice.nonce}
-                className="pointer-events-auto flex items-center gap-3 rounded-full bg-slate-900 px-4 py-2 text-sm text-white shadow-lg dark:bg-slate-100 dark:text-slate-900"
+                className="pointer-events-auto flex items-center gap-3 rounded-full bg-ink-900 px-4 py-2 text-sm text-white shadow-lg dark:bg-ink-100 dark:text-ink-900"
               >
                 <span>{notice.message}</span>
                 {notice.action && notice.actionLabel && (
@@ -1801,7 +1802,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                       setNotice(null);
                       act?.();
                     }}
-                    className={`rounded-sm font-semibold text-indigo-300 underline-offset-2 hover:underline dark:text-indigo-700 ${focusRing}`}
+                    className={`rounded-sm font-semibold text-brand-300 underline-offset-2 hover:underline dark:text-brand-700 ${focusRing}`}
                   >
                     {notice.actionLabel}
                   </button>
@@ -1812,7 +1813,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           {/* View toolbar: in the transcript pane, lined up with the text column it controls */}
           {result && (
             <div
-              className={`shrink-0 overflow-hidden border-b border-slate-200 bg-white [scrollbar-gutter:stable] dark:border-slate-800 dark:bg-slate-900 ${column.outer}`}
+              className={`shrink-0 overflow-hidden border-b border-ink-200 bg-white [scrollbar-gutter:stable] dark:border-ink-800 dark:bg-ink-900 ${column.outer}`}
             >
               <div className={`mx-auto flex min-h-11 items-center gap-x-4 gap-y-2 overflow-x-auto py-1.5 [&>*]:shrink-0 sm:flex-wrap sm:overflow-visible ${column.inner}`}>
                 {keyIdeasOpen ? (
@@ -1937,7 +1938,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                 );
               })}
               {detail.status === "completed" && !detail.has_playback && (
-                <div className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+                <div className="rounded-lg border border-ink-200 bg-white px-3 py-1.5 text-sm text-ink-700 dark:border-ink-800 dark:bg-ink-900 dark:text-ink-300">
                   Esta transcripción es anterior a la reproducción integrada: el texto está completo, pero sin audio ni
                   línea de tiempo. Las nuevas guardan el audio automáticamente.
                 </div>
@@ -1948,24 +1949,25 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           {/* Live progress */}
           {isActiveJob && (
             <div className="flex flex-1 items-center justify-center p-6 sm:p-8">
-              <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <div className="w-full max-w-md rounded-2xl border border-ink-200 bg-white p-6 shadow-sm dark:border-ink-800 dark:bg-ink-900">
                 <div className="flex items-start justify-between gap-4">
-                  <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                  <h2 className="text-base font-semibold text-ink-900 dark:text-white">
                     {detail.status === "queued" ? "En cola" : detail.status === "cancelling" ? "Cancelando…" : "Transcribiendo"}
                   </h2>
                   {elapsed && (
                     <div className="text-right">
-                      <p className="font-mono text-lg font-semibold leading-none tabular-nums text-slate-900 dark:text-white">
+                      <p className="font-mono text-lg font-semibold leading-none tabular-nums text-ink-900 dark:text-white">
                         {formatElapsed(elapsed.seconds)}
                       </p>
-                      <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                      <p className="mt-1 text-xs text-ink-600 dark:text-ink-400">
                         {detail.status === "queued" ? "esperando" : "transcurrido"}
                       </p>
                     </div>
                   )}
                 </div>
-                <div className="mt-3 flex justify-between gap-3 text-sm text-slate-700 dark:text-slate-300">
-                  <span>
+                <div className="mt-3 flex justify-between gap-3 text-sm text-ink-700 dark:text-ink-300">
+                  <span className="flex items-center gap-2">
+                    {detail.status === "running" && <Wave animated className="h-4 w-12" />}
                     {detail.status === "queued"
                       ? detail.queue_position
                         ? `Hay ${detail.queue_position} antes`
@@ -1981,14 +1983,14 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                   aria-valuemax={100}
                   aria-valuenow={detail.progress_pct}
                   aria-valuetext={`${detail.progress_pct} %, ${stageLabel(detail.stage).toLowerCase()}`}
-                  className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"
+                  className="mt-2 h-2 w-full overflow-hidden rounded-full bg-ink-200 dark:bg-ink-800"
                 >
                   <div
-                    className="h-full rounded-full bg-indigo-600 transition-[width] dark:bg-indigo-400"
+                    className="h-full rounded-full bg-gradient-to-r from-brand-500 to-brand-700 dark:from-brand-500 dark:to-brand-300 transition-[width]"
                     style={{ width: `${detail.progress_pct}%` }}
                   />
                 </div>
-                <p className="mt-3 text-sm text-slate-600 dark:text-slate-400">
+                <p className="mt-3 text-sm text-ink-600 dark:text-ink-400">
                   {remaining !== null ? `Quedan ${formatRemaining(remaining)} (estimado). ` : ""}
                   Podés cerrar esta pantalla: el texto, el audio y la línea de tiempo aparecen solos al terminar.
                 </p>
@@ -1997,7 +1999,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           )}
 
           {!isActiveJob && !result && detail.status !== "completed" && (
-            <div className="flex flex-1 items-center justify-center p-8 text-sm text-slate-700 dark:text-slate-300">
+            <div className="flex flex-1 items-center justify-center p-8 text-sm text-ink-700 dark:text-ink-300">
               {detail.status === "cancelled"
                 ? "Esta transcripción se canceló antes de terminar. Podés reintentarla desde la lista."
                 : "Esta transcripción no tiene texto. Podés reintentarla desde la lista."}
@@ -2005,7 +2007,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           )}
 
           {!isActiveJob && !result && detail.status === "completed" && (
-            <div role="status" className="flex flex-1 items-center justify-center text-sm text-slate-600 dark:text-slate-400">
+            <div role="status" className="flex flex-1 items-center justify-center text-sm text-ink-600 dark:text-ink-400">
               Cargando el texto…
             </div>
           )}
@@ -2054,18 +2056,18 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
               )}
               <article className={`mx-auto space-y-5 px-4 pb-20 pt-6 sm:px-6 ${wideBoth ? "max-w-6xl" : "max-w-4xl"}`}>
                 {wideBoth && paragraphs.length > 0 && (
-                  <div className="grid grid-cols-[150px_1fr_1fr] gap-5 border-b border-slate-200 pb-2 text-sm font-medium text-slate-700 dark:border-slate-800 dark:text-slate-300">
+                  <div className="grid grid-cols-[150px_1fr_1fr] gap-5 border-b border-ink-200 pb-2 text-sm font-medium text-ink-700 dark:border-ink-800 dark:text-ink-300">
                     <span />
                     <span>{originalLangName}</span>
                     <span className="pl-5">{translatedLangName}</span>
                   </div>
                 )}
                 {effLang === "translation" && !hasSegmentTranslation ? (
-                  <p className="whitespace-pre-wrap text-base leading-7 text-slate-800 dark:text-slate-200">
+                  <p className="whitespace-pre-wrap text-base leading-7 text-ink-800 dark:text-ink-200">
                     {result.translated_full_text}
                   </p>
                 ) : paragraphs.length === 0 ? (
-                  <p className="whitespace-pre-wrap text-base leading-7 text-slate-800 dark:text-slate-200">
+                  <p className="whitespace-pre-wrap text-base leading-7 text-ink-800 dark:text-ink-200">
                     {effLang === "translation" ? result.translated_full_text : result.full_text}
                   </p>
                 ) : null}
@@ -2095,7 +2097,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                   aria-label={`Corregir el fragmento de ${formatClock(segById(pen.segId)?.start ?? 0)}`}
                   title="Corregir este fragmento (también con doble clic)"
                   style={{ top: pen.top, left: pen.left }}
-                  className={`absolute z-10 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md border border-slate-200 bg-white text-indigo-700 shadow-sm hover:border-indigo-300 hover:bg-indigo-50 dark:border-slate-700 dark:bg-slate-800 dark:text-indigo-300 dark:hover:bg-slate-700 ${focusRing}`}
+                  className={`absolute z-10 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md border border-ink-200 bg-white text-brand-700 shadow-sm hover:border-brand-300 hover:bg-brand-50 dark:border-ink-700 dark:bg-ink-800 dark:text-brand-300 dark:hover:bg-ink-700 ${focusRing}`}
                 >
                   <IconPencil className="h-3.5 w-3.5" />
                 </button>
@@ -2143,17 +2145,17 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                           window.getSelection()?.removeAllRanges();
                           openEditor(seg.id);
                         }}
-                        className={`group rounded-xl border bg-white px-4 py-2.5 text-sm transition-colors dark:bg-slate-900 ${
+                        className={`group rounded-xl border bg-white px-4 py-2.5 text-sm transition-colors dark:bg-ink-900 ${
                           isCurrentMatch
                             ? "border-amber-500 ring-2 ring-amber-500/40"
                             : isCurrent
-                            ? "border-indigo-500 shadow-sm dark:border-indigo-400"
+                            ? "border-brand-500 shadow-sm dark:border-brand-400"
                             : suspect
                             ? "border-amber-400 dark:border-amber-500/50"
-                            : "border-slate-200 dark:border-slate-800"
-                        } ${playbackUrl ? "cursor-pointer hover:border-indigo-400 dark:hover:border-indigo-500/50" : ""}`}
+                            : "border-ink-200 dark:border-ink-800"
+                        } ${playbackUrl ? "cursor-pointer hover:border-brand-400 dark:hover:border-brand-500/50" : ""}`}
                       >
-                        <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
+                        <div className="flex items-center justify-between gap-2 text-xs text-ink-600 dark:text-ink-400">
                           <span className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
@@ -2163,7 +2165,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                                 seekTo(seg.start, true);
                               }}
                               aria-label={`Reproducir desde ${formatClock(seg.start)}`}
-                              className={`rounded-sm font-mono enabled:hover:text-indigo-700 dark:enabled:hover:text-indigo-300 ${focusRing}`}
+                              className={`rounded-sm font-mono enabled:hover:text-brand-700 dark:enabled:hover:text-brand-300 ${focusRing}`}
                             >
                               {formatClock(seg.start)} – {formatClock(seg.end)}
                             </button>
@@ -2200,7 +2202,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                                   setEditedInfoId(seg.id);
                                 }}
                                 aria-label={`Corregido a mano, ${formatClock(seg.start)}: ver el original`}
-                                className={`flex items-center gap-1 rounded bg-indigo-50 px-1.5 py-0.5 text-xs font-medium text-indigo-800 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25 ${focusRing}`}
+                                className={`flex items-center gap-1 rounded bg-brand-50 px-1.5 py-0.5 text-xs font-medium text-brand-800 hover:bg-brand-100 dark:bg-brand-500/15 dark:text-brand-200 dark:hover:bg-brand-500/25 ${focusRing}`}
                               >
                                 <IconPencil className="h-3 w-3" />
                                 Editado
@@ -2214,7 +2216,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                               }}
                               aria-label={`Corregir el fragmento de ${formatClock(seg.start)}`}
                               title="Corregir (doble clic o E)"
-                              className={`flex h-7 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-slate-700 opacity-100 hover:bg-slate-100 hover:text-slate-900 focus-visible:opacity-100 group-hover:opacity-100 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white sm:opacity-0 ${focusRing}`}
+                              className={`flex h-7 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-ink-700 opacity-100 hover:bg-ink-100 hover:text-ink-900 focus-visible:opacity-100 group-hover:opacity-100 dark:text-ink-300 dark:hover:bg-ink-800 dark:hover:text-white sm:opacity-0 ${focusRing}`}
                             >
                               <IconPencil className="h-3.5 w-3.5" />
                               Corregir
@@ -2223,16 +2225,16 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                         </div>
                         {(() => {
                           const original = (
-                            <p className="leading-relaxed text-slate-800 dark:text-slate-100">
+                            <p className="leading-relaxed text-ink-800 dark:text-ink-100">
                               {renderWords(seg, vRow.index, activePos, isCurrent, isCurrentMatch)}
                             </p>
                           );
                           const translated = (
-                            <p lang={result.translated_to || undefined} className="leading-relaxed text-slate-700 dark:text-slate-300">
+                            <p lang={result.translated_to || undefined} className="leading-relaxed text-ink-700 dark:text-ink-300">
                               {seg.translated_text ? (
                                 renderTranslatedWords(seg, isCurrent, isCurrentMatch, effLang === "translation")
                               ) : (
-                                <span className="text-slate-500 dark:text-slate-500">
+                                <span className="text-ink-500 dark:text-ink-500">
                                   {seg.flags.includes("translation_pending") ? "Falta traducir esta parte" : "Sin traducción"}
                                 </span>
                               )}
@@ -2243,7 +2245,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                           return (
                             <div className={`mt-1 grid gap-1 ${wideText ? "grid-cols-2 gap-5" : "grid-cols-1"}`}>
                               {original}
-                              <div className={wideText ? "border-l border-slate-100 pl-5 dark:border-slate-800" : "border-t border-slate-100 pt-1 dark:border-slate-800"}>
+                              <div className={wideText ? "border-l border-ink-100 pl-5 dark:border-ink-800" : "border-t border-ink-100 pt-1 dark:border-ink-800"}>
                                 {translated}
                               </div>
                             </div>
@@ -2312,24 +2314,24 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           <>
             <dl className="space-y-3 text-sm">
               <div>
-                <dt className="font-medium text-slate-900 dark:text-white">Ahora</dt>
-                <dd className="mt-1 text-slate-800 dark:text-slate-200">
+                <dt className="font-medium text-ink-900 dark:text-white">Ahora</dt>
+                <dd className="mt-1 text-ink-800 dark:text-ink-200">
                   {editedInfo.speaker ? <strong>{resolveSpeakerDisplayName(editedInfo.speaker, result)}: </strong> : null}
                   {editedInfo.text.trim()}
                   {editedInfo.translated_text ? (
-                    <span className="mt-1 block text-slate-600 dark:text-slate-400">{editedInfo.translated_text}</span>
+                    <span className="mt-1 block text-ink-600 dark:text-ink-400">{editedInfo.translated_text}</span>
                   ) : null}
                 </dd>
               </div>
               <div>
-                <dt className="font-medium text-slate-900 dark:text-white">Generado por el sistema</dt>
-                <dd className="mt-1 text-slate-700 dark:text-slate-300">
+                <dt className="font-medium text-ink-900 dark:text-white">Generado por el sistema</dt>
+                <dd className="mt-1 text-ink-700 dark:text-ink-300">
                   {editedInfo.original.speaker ? (
                     <strong>{resolveSpeakerDisplayName(editedInfo.original.speaker, result)}: </strong>
                   ) : null}
                   {editedInfo.original.text.trim()}
                   {editedInfo.original.translated_text ? (
-                    <span className="mt-1 block text-slate-600 dark:text-slate-400">{editedInfo.original.translated_text}</span>
+                    <span className="mt-1 block text-ink-600 dark:text-ink-400">{editedInfo.original.translated_text}</span>
                   ) : null}
                 </dd>
               </div>
@@ -2367,9 +2369,9 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
       >
         <ul className="max-h-[50vh] space-y-2 overflow-y-auto">
           {discardedSegments.map((sg) => (
-            <li key={sg.id} className="flex items-start gap-3 rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-700">
-              <span className="shrink-0 font-mono text-xs text-slate-600 dark:text-slate-400">{formatClock(sg.start)}</span>
-              <span className="min-w-0 flex-1 text-slate-800 dark:text-slate-200">{sg.text.trim()}</span>
+            <li key={sg.id} className="flex items-start gap-3 rounded-lg border border-ink-200 p-3 text-sm dark:border-ink-700">
+              <span className="shrink-0 font-mono text-xs text-ink-600 dark:text-ink-400">{formatClock(sg.start)}</span>
+              <span className="min-w-0 flex-1 text-ink-800 dark:text-ink-200">{sg.text.trim()}</span>
               <button type="button" onClick={() => void restoreDiscarded(sg.id)} className={btnSecondarySm}>
                 Restaurar
               </button>
@@ -2395,24 +2397,24 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
         <div ref={shortcutsTopRef} tabIndex={-1} className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-4 focus:outline-none">
           {SHORTCUT_GROUPS.map((group) => (
             <section key={group.title} className="col-span-2 grid grid-cols-subgrid">
-              <h3 className="col-span-2 mb-1.5 text-sm font-semibold text-slate-900 dark:text-white">{group.title}</h3>
+              <h3 className="col-span-2 mb-1.5 text-sm font-semibold text-ink-900 dark:text-white">{group.title}</h3>
               <dl className="col-span-2 grid grid-cols-subgrid items-baseline gap-y-1.5 text-sm">
                 {group.items.map(([k, v]) => (
                   <div key={k} className="contents">
                     <dt className="whitespace-nowrap">
-                      <kbd className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-xs text-slate-800 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100">
+                      <kbd className="rounded border border-ink-300 bg-ink-50 px-1.5 py-0.5 font-mono text-xs text-ink-800 dark:border-ink-600 dark:bg-ink-800 dark:text-ink-100">
                         {k}
                       </kbd>
                     </dt>
-                    <dd className="text-slate-700 dark:text-slate-300">{v}</dd>
+                    <dd className="text-ink-700 dark:text-ink-300">{v}</dd>
                   </div>
                 ))}
               </dl>
             </section>
           ))}
         </div>
-        <h3 className="mt-5 text-sm font-semibold text-slate-900 dark:text-white">Qué significa cada marca</h3>
-        <ul className="mt-2 space-y-1.5 text-sm text-slate-700 dark:text-slate-300">
+        <h3 className="mt-5 text-sm font-semibold text-ink-900 dark:text-white">Qué significa cada marca</h3>
+        <ul className="mt-2 space-y-1.5 text-sm text-ink-700 dark:text-ink-300">
           <li>
             Hacé clic en cualquier palabra para escuchar desde ahí; con el teclado, usá la hora de cada párrafo.
           </li>
@@ -2424,7 +2426,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             <span className={SEARCH_MARK}>Resaltado amarillo</span>: coincide con la búsqueda; la actual tiene borde.
           </li>
           <li>
-            <IconPencil className="inline h-3.5 w-3.5 text-indigo-700 dark:text-indigo-300" /> Corregido a mano: tocalo
+            <IconPencil className="inline h-3.5 w-3.5 text-brand-700 dark:text-brand-300" /> Corregido a mano: tocalo
             para ver lo que había generado el sistema o volver a eso.
           </li>
           <li>

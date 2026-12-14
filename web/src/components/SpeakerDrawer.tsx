@@ -150,12 +150,12 @@ export const SpeakerDrawer: React.FC<SpeakerDrawerProps> = ({
   return (
     <aside
       aria-label="Hablantes"
-      className={`flex w-80 max-w-[85vw] shrink-0 flex-col overflow-y-auto border-r border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900 lg:w-72 ${
+      className={`flex w-80 max-w-[85vw] shrink-0 flex-col overflow-y-auto border-r border-ink-200 bg-ink-50 dark:border-ink-800 dark:bg-ink-900 lg:w-72 ${
         overlay ? "fixed inset-y-0 left-0 z-40 shadow-2xl" : ""
       }`}
     >
       <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-4">
-        <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Hablantes</h2>
+        <h2 className="text-sm font-semibold text-ink-900 dark:text-white">Hablantes</h2>
         <button type="button" onClick={onClose} aria-label="Cerrar el panel de hablantes" className={btnGhostIcon}>
           <IconX />
         </button>
@@ -163,7 +163,7 @@ export const SpeakerDrawer: React.FC<SpeakerDrawerProps> = ({
 
       <div className="px-4 pb-4">
         {result.speakers.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-slate-300 px-3 py-3 text-sm text-slate-700 dark:border-slate-700 dark:text-slate-300">
+          <div className="rounded-lg border border-dashed border-ink-300 px-3 py-3 text-sm text-ink-700 dark:border-ink-700 dark:text-ink-300">
             <p>Esta transcripción no separó las voces.</p>
             <p className={`mt-1.5 ${hintText}`}>
               Podés separarlas a mano: todo lo dicho hasta ahora queda en Voz 1 y después pasás a la voz nueva los
@@ -195,18 +195,18 @@ export const SpeakerDrawer: React.FC<SpeakerDrawerProps> = ({
                 return (
                   <li
                     key={spk.id}
-                    className={`rounded-lg border bg-white p-3 dark:bg-slate-950/60 ${
+                    className={`rounded-lg border bg-white p-3 dark:bg-ink-950/60 ${
                       focusedSpeakerId === spk.id
-                        ? "border-indigo-400 dark:border-indigo-500/60"
-                        : "border-slate-200 dark:border-slate-800"
+                        ? "border-brand-400 dark:border-brand-500/60"
+                        : "border-ink-200 dark:border-ink-800"
                     }`}
                   >
                     <div className="-mr-1.5 -mt-1.5 flex items-center justify-between gap-2 text-xs">
-                      <label htmlFor={inputId} className="flex items-center gap-1.5 font-medium text-slate-800 dark:text-slate-200">
+                      <label htmlFor={inputId} className="flex items-center gap-1.5 font-medium text-ink-800 dark:text-ink-200">
                         <span aria-hidden="true" className={`h-2.5 w-2.5 rounded-full ${palette.dotClass}`} />
                         {voiceLabel(spk.id)}
                       </label>
-                      <span className="ml-auto tabular-nums text-slate-600 dark:text-slate-400" title={spk.id}>
+                      <span className="ml-auto tabular-nums text-ink-600 dark:text-ink-400" title={spk.id}>
                         {empty ? "Todavía sin fragmentos" : `${formatClock(spk.total_speech_seconds)} · ${pct} %`}
                       </span>
                       {/* One action per voice, so it is a button and not a menu that hides it */}
@@ -226,7 +226,7 @@ export const SpeakerDrawer: React.FC<SpeakerDrawerProps> = ({
                           disabled={busy !== null}
                           onClick={() => setMergeFrom(spk.id)}
                           aria-label={`Unir ${nameOf(spk.id)} con otra voz`}
-                          className={`${voiceAction} text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white`}
+                          className={`${voiceAction} text-ink-700 hover:bg-ink-100 hover:text-ink-900 dark:text-ink-300 dark:hover:bg-ink-800 dark:hover:text-white`}
                         >
                           Unir con…
                         </button>
@@ -289,13 +289,13 @@ export const SpeakerDrawer: React.FC<SpeakerDrawerProps> = ({
             </button>
 
             {merges.length > 0 && (
-              <section aria-label="Voces unidas" className="mt-5 border-t border-slate-200 pt-3 dark:border-slate-800">
-                <h3 className="text-xs font-semibold text-slate-800 dark:text-slate-200">Voces unidas</h3>
+              <section aria-label="Voces unidas" className="mt-5 border-t border-ink-200 pt-3 dark:border-ink-800">
+                <h3 className="text-xs font-semibold text-ink-800 dark:text-ink-200">Voces unidas</h3>
                 <ul className="mt-2 space-y-2">
                   {merges.map((m) => {
                     const fromName = m.name || voiceLabel(m.from);
                     return (
-                      <li key={`${m.from}-${m.at ?? ""}`} className="text-xs leading-5 text-slate-700 dark:text-slate-300">
+                      <li key={`${m.from}-${m.at ?? ""}`} className="text-xs leading-5 text-ink-700 dark:text-ink-300">
                         <span className="font-medium">{fromName}</span> se unió a{" "}
                         <span className="font-medium">{nameOf(m.into)}</span>
                         <button
@@ -304,7 +304,7 @@ export const SpeakerDrawer: React.FC<SpeakerDrawerProps> = ({
                           onClick={() =>
                             void run(`undo-${m.from}`, () => actions.undoMerge(m.from), "No se pudo separar la voz.")
                           }
-                          className="ml-1.5 font-medium text-indigo-700 underline decoration-indigo-300 underline-offset-2 hover:decoration-indigo-600 disabled:opacity-60 dark:text-indigo-300"
+                          className="ml-1.5 font-medium text-brand-700 underline decoration-brand-300 underline-offset-2 hover:decoration-brand-600 disabled:opacity-60 dark:text-brand-300"
                         >
                           {busy === `undo-${m.from}` ? "Separando…" : "Separar de nuevo"}
                         </button>
@@ -375,14 +375,14 @@ const MergeDialog: React.FC<MergeDialogProps> = ({ result, from, fragments, busy
         }}
       >
         <fieldset>
-          <legend id={groupId} className="text-sm font-medium text-slate-800 dark:text-slate-200">
+          <legend id={groupId} className="text-sm font-medium text-ink-800 dark:text-ink-200">
             Es la misma persona que
           </legend>
           <div className="mt-2 space-y-1.5">
             {others.map((o, i) => (
               <label
                 key={o.id}
-                className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm has-[:checked]:border-indigo-400 has-[:checked]:bg-indigo-50 dark:border-slate-700 dark:has-[:checked]:border-indigo-500/60 dark:has-[:checked]:bg-indigo-500/10"
+                className="flex cursor-pointer items-center gap-2 rounded-lg border border-ink-200 px-3 py-2 text-sm has-[:checked]:border-brand-400 has-[:checked]:bg-brand-50 dark:border-ink-700 dark:has-[:checked]:border-brand-500/60 dark:has-[:checked]:bg-brand-500/10"
               >
                 <input
                   ref={i === 0 ? firstRef : undefined}
@@ -391,18 +391,18 @@ const MergeDialog: React.FC<MergeDialogProps> = ({ result, from, fragments, busy
                   value={o.id}
                   checked={into === o.id}
                   onChange={() => setInto(o.id)}
-                  className="accent-indigo-600"
+                  className="accent-brand-600"
                 />
                 <span aria-hidden="true" className={`h-2.5 w-2.5 rounded-full ${getSpeakerPalette(o.id).dotClass}`} />
-                <span className="font-medium text-slate-900 dark:text-white">{resolveSpeakerDisplayName(o.id, result)}</span>
-                <span className="ml-auto tabular-nums text-xs text-slate-600 dark:text-slate-400">
+                <span className="font-medium text-ink-900 dark:text-white">{resolveSpeakerDisplayName(o.id, result)}</span>
+                <span className="ml-auto tabular-nums text-xs text-ink-600 dark:text-ink-400">
                   {formatClock(o.total_speech_seconds)}
                 </span>
               </label>
             ))}
           </div>
         </fieldset>
-        <p className="mt-3 text-sm text-slate-700 dark:text-slate-300" aria-live="polite">
+        <p className="mt-3 text-sm text-ink-700 dark:text-ink-300" aria-live="polite">
           {fragments === 1 ? "El fragmento" : `Los ${fragments} fragmentos`} de <strong>{fromName}</strong> (
           {formatClock(seconds)} de habla) {fragments === 1 ? "pasa" : "pasan"} a <strong>{intoName}</strong>, y{" "}
           {fromName} deja de aparecer. Podés separarlas de nuevo cuando quieras.

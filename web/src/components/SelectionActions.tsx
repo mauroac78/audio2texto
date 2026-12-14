@@ -198,7 +198,7 @@ export const SelectionActions: React.FC<SelectionActionsProps> = ({
         ref={boxRef}
         role="status"
         style={placeBelow(mode.rect, width)}
-        className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-medium text-white shadow-lg dark:bg-slate-700"
+        className="rounded-lg bg-ink-900 px-3 py-2 text-xs font-medium text-white shadow-lg dark:bg-ink-700"
       >
         Para corregir de una vez, seleccioná hasta {MAX_SELECTION_PARTS} fragmentos.
       </div>
@@ -289,7 +289,7 @@ export const SelectionActions: React.FC<SelectionActionsProps> = ({
     </p>
   );
 
-  const panel = "rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900";
+  const panel = "rounded-xl border border-ink-200 bg-white p-1.5 shadow-xl dark:border-ink-700 dark:bg-ink-900";
 
   if (mode.kind === "bar") {
     return (
@@ -301,13 +301,13 @@ export const SelectionActions: React.FC<SelectionActionsProps> = ({
         onMouseDown={keepSelection}
         className={`${panel} flex items-center gap-1`}
       >
-        <span className="px-1.5 text-xs tabular-nums text-slate-600 dark:text-slate-400">
+        <span className="px-1.5 text-xs tabular-nums text-ink-600 dark:text-ink-400">
           {count === 1 ? "1 palabra" : `${count} palabras`}
         </span>
         <button
           type="button"
           onClick={() => setMode({ kind: "correct", sel, text: picked.join(" ") })}
-          className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium text-slate-800 hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-800 ${focusRing}`}
+          className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium text-ink-800 hover:bg-ink-100 dark:text-ink-100 dark:hover:bg-ink-800 ${focusRing}`}
         >
           <IconPencil className="h-3.5 w-3.5" />
           Corregir
@@ -315,7 +315,7 @@ export const SelectionActions: React.FC<SelectionActionsProps> = ({
         <button
           type="button"
           onClick={() => setMode({ kind: "assign", sel, newVoice: null })}
-          className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium text-slate-800 hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-800 ${focusRing}`}
+          className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium text-ink-800 hover:bg-ink-100 dark:text-ink-100 dark:hover:bg-ink-800 ${focusRing}`}
         >
           <IconUsers className="h-3.5 w-3.5" />
           Lo dice…
@@ -345,7 +345,7 @@ export const SelectionActions: React.FC<SelectionActionsProps> = ({
             void run(() => onCorrect(sel, mode.text), "No se pudo guardar la corrección. Probá de nuevo.");
           }}
         >
-          <label htmlFor={`${uid}-fix`} className="text-xs font-medium text-slate-700 dark:text-slate-300">
+          <label htmlFor={`${uid}-fix`} className="text-xs font-medium text-ink-700 dark:text-ink-300">
             {count === 1 ? "Cambiar la palabra por" : `Cambiar estas ${count} palabras por`}
           </label>
           <input
@@ -360,7 +360,7 @@ export const SelectionActions: React.FC<SelectionActionsProps> = ({
             className={`${inputBase} mt-1 py-1.5 text-sm`}
           />
           {empty && (
-            <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-400">
+            <p className="mt-1.5 text-xs text-ink-600 dark:text-ink-400">
               {wholeFragment
                 ? "El fragmento no puede quedar vacío. Para sacarlo entero, abrilo con doble clic y usá «Quitar fragmento»."
                 : "Al guardar vacío, estas palabras se borran del fragmento."}
@@ -368,7 +368,7 @@ export const SelectionActions: React.FC<SelectionActionsProps> = ({
           )}
           {errorLine}
           <div className="mt-2 flex items-center justify-end gap-2">
-            <span className="mr-auto text-xs text-slate-600 dark:text-slate-400">El resto del fragmento no cambia.</span>
+            <span className="mr-auto text-xs text-ink-600 dark:text-ink-400">El resto del fragmento no cambia.</span>
             <button type="button" onClick={() => close(false)} className={btnSecondarySm}>
               Cancelar
             </button>
@@ -393,13 +393,13 @@ export const SelectionActions: React.FC<SelectionActionsProps> = ({
       className={`${panel} w-64 max-w-[calc(100vw-16px)]`}
     >
       {!canSplit ? (
-        <p className="p-2 text-xs text-slate-700 dark:text-slate-300">
+        <p className="p-2 text-xs text-ink-700 dark:text-ink-300">
           Para cambiar quién lo dice, seleccioná las palabras en el texto en {originalLangName.toLowerCase()}: ahí están sus
           tiempos.
         </p>
       ) : (
         <>
-          <p className="px-2 pb-1 pt-1 text-xs font-medium text-slate-700 dark:text-slate-300">
+          <p className="px-2 pb-1 pt-1 text-xs font-medium text-ink-700 dark:text-ink-300">
             {wholeFragment ? "Todo el fragmento lo dice" : `«${picked.join(" ")}» lo dice`}
           </p>
           <ul className="max-h-56 overflow-y-auto">
@@ -411,11 +411,11 @@ export const SelectionActions: React.FC<SelectionActionsProps> = ({
                     type="button"
                     disabled={busy || current}
                     onClick={() => void run(() => onAssign(sel, s.id), "No se pudo cambiar quién lo dice. Probá de nuevo.")}
-                    className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-slate-800 hover:bg-slate-100 disabled:cursor-default disabled:opacity-60 disabled:hover:bg-transparent dark:text-slate-100 dark:hover:bg-slate-800 ${focusRing}`}
+                    className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-ink-800 hover:bg-ink-100 disabled:cursor-default disabled:opacity-60 disabled:hover:bg-transparent dark:text-ink-100 dark:hover:bg-ink-800 ${focusRing}`}
                   >
                     <span aria-hidden="true" className={`h-2.5 w-2.5 shrink-0 rounded-full ${s.dotClass}`} />
                     <span className="truncate">{s.label}</span>
-                    {current && <span className="ml-auto text-xs text-slate-500 dark:text-slate-400">ya lo dice</span>}
+                    {current && <span className="ml-auto text-xs text-ink-500 dark:text-ink-400">ya lo dice</span>}
                   </button>
                 </li>
               );
@@ -426,14 +426,14 @@ export const SelectionActions: React.FC<SelectionActionsProps> = ({
               type="button"
               disabled={busy}
               onClick={() => setMode({ ...mode, newVoice: "" })}
-              className={`mt-1 flex w-full items-center gap-2 rounded-lg border-t border-slate-100 px-2 py-1.5 text-left text-sm text-indigo-700 hover:bg-slate-100 dark:border-slate-800 dark:text-indigo-300 dark:hover:bg-slate-800 ${focusRing}`}
+              className={`mt-1 flex w-full items-center gap-2 rounded-lg border-t border-ink-100 px-2 py-1.5 text-left text-sm text-brand-700 hover:bg-ink-100 dark:border-ink-800 dark:text-brand-300 dark:hover:bg-ink-800 ${focusRing}`}
             >
               <IconPlus className="h-3.5 w-3.5" />
               Nueva voz…
             </button>
           ) : (
             <form
-              className="mt-1 flex items-center gap-1.5 border-t border-slate-100 p-1.5 dark:border-slate-800"
+              className="mt-1 flex items-center gap-1.5 border-t border-ink-100 p-1.5 dark:border-ink-800"
               onSubmit={(e) => {
                 e.preventDefault();
                 if (busy) return;
@@ -511,7 +511,7 @@ const ManyFragments: React.FC<ManyFragmentsProps> = ({
   onSave,
 }) => {
   const uid = useId();
-  const panel = "rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900";
+  const panel = "rounded-xl border border-ink-200 bg-white p-1.5 shadow-xl dark:border-ink-700 dark:bg-ink-900";
   if (mode.kind === "many") {
     return (
       <div
@@ -524,11 +524,11 @@ const ManyFragments: React.FC<ManyFragmentsProps> = ({
         }}
         className={`${panel} flex items-center gap-1`}
       >
-        <span className="px-1.5 text-xs tabular-nums text-slate-600 dark:text-slate-400">{mode.parts.length} fragmentos</span>
+        <span className="px-1.5 text-xs tabular-nums text-ink-600 dark:text-ink-400">{mode.parts.length} fragmentos</span>
         <button
           type="button"
           onClick={onStart}
-          className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium text-slate-800 hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-800 ${focusRing}`}
+          className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium text-ink-800 hover:bg-ink-100 dark:text-ink-100 dark:hover:bg-ink-800 ${focusRing}`}
         >
           <IconPencil className="h-3.5 w-3.5" />
           Corregir
@@ -553,7 +553,7 @@ const ManyFragments: React.FC<ManyFragmentsProps> = ({
           onSave();
         }}
       >
-        <p className="mb-2 text-xs text-slate-600 dark:text-slate-400">
+        <p className="mb-2 text-xs text-ink-600 dark:text-ink-400">
           Cada fragmento conserva su voz y sus tiempos. Enter guarda todo · Mayús+Enter, salto de línea · Esc cancela.
         </p>
         <ol className="min-h-0 space-y-2.5 overflow-y-auto pr-1">
@@ -567,11 +567,11 @@ const ManyFragments: React.FC<ManyFragmentsProps> = ({
             const empty = !mode.texts[i].trim();
             return (
               <li key={part.segId}>
-                <label htmlFor={id} className="mb-1 flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+                <label htmlFor={id} className="mb-1 flex items-center gap-1.5 text-xs font-medium text-ink-700 dark:text-ink-300">
                   {who && <span aria-hidden="true" className={`h-2 w-2 rounded-full ${who.dotClass}`} />}
                   {who?.label ?? "Fragmento"}
-                  <span className="font-mono font-normal text-slate-500 dark:text-slate-400">{formatClock(seg.start)}</span>
-                  {!whole && <span className="font-normal text-slate-500 dark:text-slate-400">· solo lo seleccionado</span>}
+                  <span className="font-mono font-normal text-ink-500 dark:text-ink-400">{formatClock(seg.start)}</span>
+                  {!whole && <span className="font-normal text-ink-500 dark:text-ink-400">· solo lo seleccionado</span>}
                 </label>
                 <AutoTextarea
                   id={id}
@@ -589,7 +589,7 @@ const ManyFragments: React.FC<ManyFragmentsProps> = ({
                   className={`${inputBase} resize-none py-1.5 text-sm leading-6`}
                 />
                 {empty && (
-                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                  <p className="mt-1 text-xs text-ink-600 dark:text-ink-400">
                     {whole
                       ? "Un fragmento no puede quedar vacío: para sacarlo entero, abrilo con doble clic y usá «Quitar fragmento»."
                       : "Al guardar vacío, estas palabras se borran del fragmento."}

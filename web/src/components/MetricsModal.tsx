@@ -27,9 +27,9 @@ interface MetricsModalProps {
   error?: string | null;
 }
 
-const card = "rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/70";
-const cardLabel = "text-xs text-slate-600 dark:text-slate-400";
-const cardFoot = "mt-0.5 text-xs text-slate-600 dark:text-slate-400";
+const card = "rounded-xl border border-ink-200 bg-ink-50 p-3 dark:border-ink-800 dark:bg-ink-950/70";
+const cardLabel = "text-xs text-ink-600 dark:text-ink-400";
+const cardFoot = "mt-0.5 text-xs text-ink-600 dark:text-ink-400";
 
 function Skeleton() {
   return (
@@ -81,7 +81,7 @@ const Body: React.FC<{ detail: JobDetail; result: JobResult | null }> = ({ detai
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className={card}>
           <p className={cardLabel}>Duración</p>
-          <p className="mt-1 text-xl font-bold tabular-nums text-slate-900 dark:text-white">
+          <p className="mt-1 text-xl font-bold tabular-nums text-ink-900 dark:text-white">
             {formatClock(summary.durationSeconds)}
           </p>
           <p className={cardFoot}>{detail.media_type === "video" ? "Video" : "Audio"}</p>
@@ -89,7 +89,7 @@ const Body: React.FC<{ detail: JobDetail; result: JobResult | null }> = ({ detai
 
         <div className={card}>
           <p className={cardLabel}>Tiempo de proceso</p>
-          <p className="mt-1 text-xl font-bold tabular-nums text-indigo-700 dark:text-indigo-300">
+          <p className="mt-1 text-xl font-bold tabular-nums text-brand-700 dark:text-brand-300">
             {formatProcessingSeconds(summary.totalProcessingSeconds)}
           </p>
           <p className={cardFoot} title={summary.rtf !== null ? `Factor de tiempo real (RTF): ${summary.rtf}` : undefined}>
@@ -99,7 +99,7 @@ const Body: React.FC<{ detail: JobDetail; result: JobResult | null }> = ({ detai
 
         <div className={card}>
           <p className={cardLabel}>Palabras</p>
-          <p className="mt-1 text-xl font-bold tabular-nums text-slate-900 dark:text-white">
+          <p className="mt-1 text-xl font-bold tabular-nums text-ink-900 dark:text-white">
             {formatNumber(summary.wordCount)}
           </p>
           <p className={cardFoot}>
@@ -117,13 +117,13 @@ const Body: React.FC<{ detail: JobDetail; result: JobResult | null }> = ({ detai
         </div>
       </div>
 
-      <section className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950/50">
+      <section className="mt-5 rounded-xl border border-ink-200 bg-ink-50 p-4 dark:border-ink-800 dark:bg-ink-950/50">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Tiempos por etapa</h3>
+          <h3 className="text-sm font-semibold text-ink-900 dark:text-white">Tiempos por etapa</h3>
           {summary.modelLoadSeconds !== null && (
-            <span className="text-xs text-slate-600 dark:text-slate-400">
+            <span className="text-xs text-ink-600 dark:text-ink-400">
               <span title="Tiempo de cargar el modelo en memoria antes de empezar">Preparar el modelo:</span>{" "}
-              <strong className="text-slate-800 dark:text-slate-200">
+              <strong className="text-ink-800 dark:text-ink-200">
                 {formatProcessingSeconds(summary.modelLoadSeconds)}
               </strong>
             </span>
@@ -134,15 +134,15 @@ const Body: React.FC<{ detail: JobDetail; result: JobResult | null }> = ({ detai
           <ul className="mt-3 space-y-2.5">
             {summary.stages.map((st) => (
               <li key={st.key}>
-                <div className="flex justify-between text-xs text-slate-700 dark:text-slate-300">
+                <div className="flex justify-between text-xs text-ink-700 dark:text-ink-300">
                   <span title={STAGE_TECH[st.key]}>{st.label}</span>
                   <span className="tabular-nums">
                     {formatProcessingSeconds(st.seconds)} ({st.pct} %)
                   </span>
                 </div>
-                <div aria-hidden="true" className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                <div aria-hidden="true" className="mt-1 h-2 w-full overflow-hidden rounded-full bg-ink-200 dark:bg-ink-800">
                   <div
-                    className="h-full rounded-full bg-indigo-600 dark:bg-indigo-400"
+                    className="h-full rounded-full bg-brand-600 dark:bg-brand-400"
                     style={{ width: `${Math.max(2, Math.min(100, st.pct))}%` }}
                   />
                 </div>
@@ -150,7 +150,7 @@ const Body: React.FC<{ detail: JobDetail; result: JobResult | null }> = ({ detai
             ))}
           </ul>
         ) : (
-          <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">
+          <p className="mt-2 text-xs text-ink-600 dark:text-ink-400">
             Se reutilizó un resultado anterior: no hubo tiempos nuevos de procesamiento.
           </p>
         )}
@@ -165,11 +165,11 @@ const Body: React.FC<{ detail: JobDetail; result: JobResult | null }> = ({ detai
       </section>
 
       {summary.speakerStats.length > 0 && (
-        <section className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950/50">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Por hablante</h3>
+        <section className="mt-5 rounded-xl border border-ink-200 bg-ink-50 p-4 dark:border-ink-800 dark:bg-ink-950/50">
+          <h3 className="text-sm font-semibold text-ink-900 dark:text-white">Por hablante</h3>
           <div className="mt-2.5 overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-400">
+              <thead className="border-b border-ink-200 text-xs text-ink-600 dark:border-ink-800 dark:text-ink-400">
                 <tr>
                   <th scope="col" className="py-1.5 pr-3 font-medium">Hablante</th>
                   <th scope="col" className="py-1.5 pr-3 font-medium">Tiempo hablado</th>
@@ -179,7 +179,7 @@ const Body: React.FC<{ detail: JobDetail; result: JobResult | null }> = ({ detai
               </thead>
               <tbody>
                 {summary.speakerStats.map((spk) => (
-                  <tr key={spk.id} className="border-b border-slate-100 text-slate-800 last:border-0 dark:border-slate-800/50 dark:text-slate-200">
+                  <tr key={spk.id} className="border-b border-ink-100 text-ink-800 last:border-0 dark:border-ink-800/50 dark:text-ink-200">
                     <th scope="row" className="py-1.5 pr-3 text-left font-medium">
                       <span
                         aria-hidden="true"
@@ -200,13 +200,13 @@ const Body: React.FC<{ detail: JobDetail; result: JobResult | null }> = ({ detai
         </section>
       )}
 
-      <section className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950/40">
-        <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Detalles técnicos</h3>
+      <section className="mt-5 rounded-xl border border-ink-200 bg-ink-50 p-4 dark:border-ink-800 dark:bg-ink-950/40">
+        <h3 className="text-sm font-semibold text-ink-900 dark:text-white">Detalles técnicos</h3>
         <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
           {facts.map(([k, v]) => (
             <div key={k}>
-              <dt className="text-xs text-slate-600 dark:text-slate-400">{k}</dt>
-              <dd className="font-medium text-slate-900 dark:text-slate-100">{v}</dd>
+              <dt className="text-xs text-ink-600 dark:text-ink-400">{k}</dt>
+              <dd className="font-medium text-ink-900 dark:text-ink-100">{v}</dd>
             </div>
           ))}
         </dl>
@@ -225,12 +225,12 @@ export const MetricsModal: React.FC<MetricsModalProps> = ({ isOpen, onClose, det
       initialFocusRef={closeRef}
       panelClassName="w-full max-w-3xl p-6"
     >
-      <div className="mb-4 flex items-start justify-between gap-4 border-b border-slate-200 pb-4 dark:border-slate-800">
+      <div className="mb-4 flex items-start justify-between gap-4 border-b border-ink-200 pb-4 dark:border-ink-800">
         <div className="min-w-0">
-          <h2 id="metrics-modal-title" className="text-lg font-semibold text-slate-900 dark:text-white">
+          <h2 id="metrics-modal-title" className="text-lg font-semibold text-ink-900 dark:text-white">
             Métricas de procesamiento
           </h2>
-          <p className="mt-0.5 truncate text-sm text-slate-600 dark:text-slate-400">
+          <p className="mt-0.5 truncate text-sm text-ink-600 dark:text-ink-400">
             {detail ? (
               <>
                 {detail.original_filename} · {statusLabel(detail.status)}

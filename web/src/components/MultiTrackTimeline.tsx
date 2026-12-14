@@ -375,14 +375,14 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
 
     const dark = theme === "dark";
     const colors = {
-      bg: dark ? "#0F172A" : "#FFFFFF",
+      bg: dark ? "#181526" : "#FFFFFF",
       laneAlt: dark ? "rgba(30, 41, 59, 0.35)" : "rgba(248, 250, 252, 1)",
-      grid: dark ? "rgba(51, 65, 85, 0.7)" : "#E2E8F0",
-      rulerBg: dark ? "#0F172A" : "#FFFFFF",
-      rulerText: dark ? "#94A3B8" : "#64748B",
-      snippet: dark ? "#E2E8F0" : "#334155",
-      playhead: dark ? "#F8FAFC" : "#0F172A",
-      pillText: dark ? "#0F172A" : "#FFFFFF",
+      grid: dark ? "rgba(51, 65, 85, 0.7)" : "#E7E6EE",
+      rulerBg: dark ? "#181526" : "#FFFFFF",
+      rulerText: dark ? "#A29FB3" : "#737086",
+      snippet: dark ? "#E7E6EE" : "#403D51",
+      playhead: dark ? "#FAF9FC" : "#181526",
+      pillText: dark ? "#181526" : "#FFFFFF",
     };
 
     const left = view.left;
@@ -504,13 +504,13 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
         ctx.lineTo(x, H);
         ctx.stroke();
         ctx.setLineDash([]);
-        // Down-pointing triangle in neutral slate: never confused with a speaker colour
+        // Down-pointing triangle in neutral ink: never confused with a speaker colour
         ctx.beginPath();
         ctx.moveTo(x - 5, RULER_H - 10);
         ctx.lineTo(x + 5, RULER_H - 10);
         ctx.lineTo(x, RULER_H - 2);
         ctx.closePath();
-        ctx.fillStyle = dark ? "#CBD5E1" : "#334155";
+        ctx.fillStyle = dark ? "#D4D2DE" : "#403D51";
         ctx.fill();
       }
       ctx.restore();
@@ -633,8 +633,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
     window.addEventListener("mouseup", onUp);
   };
 
-  const transportBtn = `flex min-h-8 items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-white hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white ${focusRing}`;
-  const zoomBtn = `flex h-8 w-8 items-center justify-center rounded-md border border-slate-300 bg-white font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 ${focusRing}`;
+  const transportBtn = `flex min-h-8 items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-ink-700 transition-colors hover:bg-white hover:text-ink-900 dark:text-ink-300 dark:hover:bg-ink-800 dark:hover:text-white ${focusRing}`;
+  const zoomBtn = `flex h-8 w-8 items-center justify-center rounded-md border border-ink-300 bg-white font-semibold text-ink-700 hover:bg-ink-50 dark:border-ink-700 dark:bg-ink-900 dark:text-ink-200 dark:hover:bg-ink-800 ${focusRing}`;
 
   // Publish the panel height (the sidebar footer matches it so their top borders align)
   const playBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -657,8 +657,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
   const pill = (on: boolean) =>
     `min-h-8 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${focusRing} ${
       on
-        ? "border-indigo-400 bg-white text-indigo-800 dark:border-indigo-500/50 dark:bg-indigo-500/15 dark:text-indigo-100"
-        : "border-slate-300 bg-white/60 text-slate-700 hover:text-slate-900 dark:border-slate-700 dark:bg-transparent dark:text-slate-300 dark:hover:text-white"
+        ? "border-brand-400 bg-white text-brand-800 dark:border-brand-500/50 dark:bg-brand-500/15 dark:text-brand-100"
+        : "border-ink-300 bg-white/60 text-ink-700 hover:text-ink-900 dark:border-ink-700 dark:bg-transparent dark:text-ink-300 dark:hover:text-white"
     }`;
 
   return (
@@ -666,7 +666,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       ref={panelRef}
       role="region"
       aria-label="Reproductor"
-      className="shrink-0 border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
+      className="shrink-0 border-t border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900"
     >
       <audio
         ref={audioRef}
@@ -699,7 +699,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       />
 
       {/* Transport bar */}
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 bg-indigo-50/80 px-3 py-2 dark:bg-indigo-500/10 sm:grid sm:grid-cols-[1fr_auto_1fr] sm:px-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 bg-brand-50/80 px-3 py-2 dark:bg-brand-500/10 sm:grid sm:grid-cols-[1fr_auto_1fr] sm:px-4">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -737,7 +737,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             aria-label="Velocidad de reproducción"
             value={playbackRate}
             onChange={(e) => setPlaybackRate(Number(e.target.value))}
-            className={`min-h-8 rounded-md border border-slate-300 bg-white px-1.5 py-1 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 ${focusRing}`}
+            className={`min-h-8 rounded-md border border-ink-300 bg-white px-1.5 py-1 text-xs text-ink-800 dark:border-ink-700 dark:bg-ink-900 dark:text-ink-200 ${focusRing}`}
           >
             {SPEED_OPTIONS.map((r) => (
               <option key={r} value={r}>
@@ -760,7 +760,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             onClick={togglePlay}
             aria-label={isPlaying ? "Pausar" : "Reproducir"}
             aria-keyshortcuts="Space"
-            className={`flex h-10 w-10 items-center justify-center rounded-full bg-indigo-600 text-white shadow transition-colors hover:bg-indigo-700 dark:hover:bg-indigo-500 ${focusRing}`}
+            className={`flex h-10 w-10 items-center justify-center rounded-full bg-brand-600 text-white shadow transition-colors hover:bg-brand-700 dark:hover:bg-brand-500 ${focusRing}`}
           >
             {isPlaying ? <IconPause /> : <IconPlay className="ml-0.5 h-4 w-4" />}
           </button>
@@ -773,12 +773,12 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             5s
             <IconForward5 className="h-3.5 w-3.5" />
           </button>
-          <span className="ml-1 font-mono text-xs tabular-nums text-slate-800 dark:text-slate-200">
+          <span className="ml-1 font-mono text-xs tabular-nums text-ink-800 dark:text-ink-200">
             {formatClock(currentTime)} / {formatClock(duration)}
           </span>
         </div>
 
-        <div className={`hidden items-center justify-end gap-1.5 text-xs text-slate-700 dark:text-slate-300 ${tracksShown ? "sm:flex" : ""}`}>
+        <div className={`hidden items-center justify-end gap-1.5 text-xs text-ink-700 dark:text-ink-300 ${tracksShown ? "sm:flex" : ""}`}>
           <button
             type="button"
             onClick={() => setZoom((z) => Math.max(1, z - 0.5))}
@@ -796,7 +796,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
             step={0.5}
             value={zoom}
             onChange={(e) => setZoom(Number(e.target.value))}
-            className="w-24 accent-indigo-600"
+            className="w-24 accent-brand-600"
           />
           <button
             type="button"
@@ -811,10 +811,10 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
       </div>
 
       {/* Multi-track timeline (hidden with CSS so the canvas keeps its size observer) */}
-      <div className={`relative border-t border-slate-200 dark:border-slate-800 ${tracksShown ? "flex" : "hidden"}`}>
+      <div className={`relative border-t border-ink-200 dark:border-ink-800 ${tracksShown ? "flex" : "hidden"}`}>
         {hoverMarker && frameMarkerTimes && (
           <div
-            className="pointer-events-none absolute bottom-full z-20 mb-1 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg dark:border-slate-700 dark:bg-slate-900"
+            className="pointer-events-none absolute bottom-full z-20 mb-1 overflow-hidden rounded-lg border border-ink-200 bg-white shadow-lg dark:border-ink-700 dark:bg-ink-900"
             style={{
               width: PREVIEW_W,
               // Centered on the mark, but kept inside the timeline so it is never cut at the edges
@@ -824,27 +824,27 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
               ),
             }}
           >
-            <div className="aspect-video bg-slate-200 dark:bg-slate-800">
+            <div className="aspect-video bg-ink-200 dark:bg-ink-800">
               {hoverMarker.url && <img src={hoverMarker.url} alt="" className="h-full w-full object-cover" />}
             </div>
-            <p className="px-2 py-1 font-mono text-xs text-slate-700 dark:text-slate-300">
+            <p className="px-2 py-1 font-mono text-xs text-ink-700 dark:text-ink-300">
               Captura · {formatClock(frameMarkerTimes[hoverMarker.pos])} · clic para ampliar
             </p>
           </div>
         )}
         {/* Sticky track headers */}
         <div
-          className="hidden w-36 shrink-0 overflow-hidden border-r border-slate-200 dark:border-slate-800 sm:block"
+          className="hidden w-36 shrink-0 overflow-hidden border-r border-ink-200 dark:border-ink-800 sm:block"
           style={{ height: view.h || scrollerH }}
         >
-          <div style={{ height: RULER_H }} className="border-b border-slate-200 dark:border-slate-800" />
+          <div style={{ height: RULER_H }} className="border-b border-ink-200 dark:border-ink-800" />
           <div className="overflow-hidden" style={{ height: Math.max(0, (view.h || scrollerH) - RULER_H) }}>
             <div style={{ transform: `translateY(${-view.top}px)` }}>
               {tracks.map((track) => (
                 <div
                   key={track.id}
                   style={{ height: TRACK_H }}
-                  className="flex flex-col justify-center border-b border-slate-200 px-3 dark:border-slate-800"
+                  className="flex flex-col justify-center border-b border-ink-200 px-3 dark:border-ink-800"
                 >
                   <button
                     type="button"
@@ -852,13 +852,13 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                     onClick={() => track.speakerId && onRequestRenameSpeaker?.(track.speakerId)}
                     title={track.speakerId ? "Cambiar el nombre" : undefined}
                     aria-label={track.speakerId ? `Cambiar el nombre de ${track.label}` : undefined}
-                    className={`flex min-w-0 items-center gap-1.5 rounded-sm text-left text-xs font-semibold text-slate-900 enabled:hover:text-indigo-700 dark:text-slate-100 dark:enabled:hover:text-indigo-300 ${focusRing}`}
+                    className={`flex min-w-0 items-center gap-1.5 rounded-sm text-left text-xs font-semibold text-ink-900 enabled:hover:text-brand-700 dark:text-ink-100 dark:enabled:hover:text-brand-300 ${focusRing}`}
                   >
-                    <span aria-hidden="true" className={`h-2.5 w-2.5 shrink-0 rounded-full ${compact && allTracks.length > 1 ? "bg-slate-400" : track.palette.dotClass}`} />
+                    <span aria-hidden="true" className={`h-2.5 w-2.5 shrink-0 rounded-full ${compact && allTracks.length > 1 ? "bg-ink-400" : track.palette.dotClass}`} />
                     <span className="truncate">{track.label}</span>
                   </button>
                   {!compact && (
-                    <span className="pl-4 font-mono text-xs text-slate-600 dark:text-slate-400">
+                    <span className="pl-4 font-mono text-xs text-ink-600 dark:text-ink-400">
                       {formatClock(track.speechSeconds)}
                     </span>
                   )}
@@ -890,7 +890,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({
                 : { ...v, left: el.scrollLeft, top: el.scrollTop }
             );
           }}
-          className="relative min-w-0 flex-1 cursor-pointer overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500"
+          className="relative min-w-0 flex-1 cursor-pointer overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500"
           style={{ height: scrollerH + 12 }}
         >
           <div

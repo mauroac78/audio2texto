@@ -44,7 +44,7 @@ export const Dialog: React.FC<DialogProps> = ({
   panelClassName = "w-full max-w-lg p-6",
   hideHeader = false,
   closeOnOverlay = true,
-  overlayClassName = "bg-slate-900/40 backdrop-blur-sm dark:bg-slate-950/80",
+  overlayClassName = "bg-ink-900/40 backdrop-blur-sm dark:bg-ink-950/80",
   surface = true,
 }) => {
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -115,16 +115,16 @@ export const Dialog: React.FC<DialogProps> = ({
         aria-describedby={description ? descId : undefined}
         tabIndex={-1}
         className={`max-h-[90vh] ${/\boverflow-/.test(panelClassName) ? "" : "overflow-y-auto"} focus:outline-none ${
-          surface ? "rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900" : ""
+          surface ? "rounded-2xl border border-ink-200 bg-white shadow-2xl dark:border-ink-700 dark:bg-ink-900" : ""
         } ${panelClassName}`}
       >
         {title !== undefined && (
         <div className={hideHeader ? "sr-only" : "mb-4"}>
-          <h2 id={titleId} className="text-lg font-semibold text-slate-900 dark:text-white">
+          <h2 id={titleId} className="text-lg font-semibold text-ink-900 dark:text-white">
             {title}
           </h2>
           {description && (
-            <div id={descId} className="mt-0.5 text-sm text-slate-600 dark:text-slate-400">
+            <div id={descId} className="mt-0.5 text-sm text-ink-600 dark:text-ink-400">
               {description}
             </div>
           )}

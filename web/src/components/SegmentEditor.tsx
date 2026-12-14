@@ -205,7 +205,7 @@ export const SegmentEditor: React.FC<SegmentEditorProps> = ({
     empty?: boolean
   ) => (
     <div className="min-w-0 flex-1">
-      <label htmlFor={id} className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+      <label htmlFor={id} className="mb-1 block text-xs font-medium text-ink-700 dark:text-ink-300">
         {label}
       </label>
       <textarea
@@ -238,14 +238,14 @@ export const SegmentEditor: React.FC<SegmentEditorProps> = ({
       aria-label={`Corregir el fragmento de ${formatClock(segment.start)}`}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
-      className="my-2 rounded-xl border border-indigo-300 bg-white p-3 shadow-sm dark:border-indigo-500/50 dark:bg-slate-900"
+      className="my-2 rounded-xl border border-brand-300 bg-white p-3 shadow-sm dark:border-brand-500/50 dark:bg-ink-900"
     >
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <span className="font-mono text-xs text-slate-600 dark:text-slate-400">
+        <span className="font-mono text-xs text-ink-600 dark:text-ink-400">
           {formatClock(segment.start)} – {formatClock(segment.end)}
         </span>
         {speakers.length > 0 && (
-          <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+          <label className="flex items-center gap-1.5 text-xs font-medium text-ink-700 dark:text-ink-300">
             <span>Habla</span>
             <select
               value={newVoice ? NEW_VOICE : speaker ?? ""}
@@ -332,7 +332,7 @@ export const SegmentEditor: React.FC<SegmentEditorProps> = ({
         <div role="group" aria-label="Palabras seleccionadas" className="mt-2 flex flex-wrap items-center gap-2 text-xs">
           {textUnchanged && !dirty ? (
             <>
-              <label className="flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300">
+              <label className="flex items-center gap-1.5 font-medium text-ink-700 dark:text-ink-300">
                 <span>
                   «{savedTokens.slice(picked.from, picked.to + 1).join(" ")}» lo dice
                 </span>
@@ -358,10 +358,10 @@ export const SegmentEditor: React.FC<SegmentEditorProps> = ({
                     ))}
                 </select>
               </label>
-              <span className="text-slate-600 dark:text-slate-400">El fragmento se parte en esas palabras.</span>
+              <span className="text-ink-600 dark:text-ink-400">El fragmento se parte en esas palabras.</span>
             </>
           ) : (
-            <span className="text-slate-600 dark:text-slate-400">
+            <span className="text-ink-600 dark:text-ink-400">
               Guardá o cancelá tus cambios para pasarle palabras a otra voz.
             </span>
           )}

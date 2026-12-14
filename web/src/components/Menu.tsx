@@ -96,7 +96,7 @@ export const Menu: React.FC<MenuProps> = ({ label, trigger, items, triggerClassN
             openAt("last");
           }
         }}
-        className={`inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white ${focusRing} ${triggerClassName}`}
+        className={`inline-flex h-9 w-9 items-center justify-center rounded-lg text-ink-600 transition-colors hover:bg-ink-100 hover:text-ink-900 dark:text-ink-300 dark:hover:bg-ink-800 dark:hover:text-white ${focusRing} ${triggerClassName}`}
       >
         {trigger}
       </button>
@@ -106,7 +106,7 @@ export const Menu: React.FC<MenuProps> = ({ label, trigger, items, triggerClassN
           role="menu"
           aria-label={label}
           onKeyDown={onMenuKey}
-          className={`absolute top-full z-30 mt-1 min-w-[11rem] rounded-xl border border-slate-200 bg-white p-1 shadow-xl dark:border-slate-700 dark:bg-slate-900 ${
+          className={`absolute top-full z-30 mt-1 min-w-[11rem] rounded-xl border border-ink-200 bg-white p-1 shadow-xl dark:border-ink-700 dark:bg-ink-900 ${
             align === "right" ? "right-0" : "left-0"
           }`}
         >
@@ -126,7 +126,7 @@ export const Menu: React.FC<MenuProps> = ({ label, trigger, items, triggerClassN
               className={`flex min-h-9 w-full items-center rounded-lg px-3 py-2 text-left text-sm transition-colors focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${
                 it.danger
                   ? "text-rose-700 hover:bg-rose-50 focus:bg-rose-50 dark:text-rose-300 dark:hover:bg-rose-950/40 dark:focus:bg-rose-950/40"
-                  : "text-slate-800 hover:bg-slate-100 focus:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-800 dark:focus:bg-slate-800"
+                  : "text-ink-800 hover:bg-ink-100 focus:bg-ink-100 dark:text-ink-100 dark:hover:bg-ink-800 dark:focus:bg-ink-800"
               }`}
             >
               {it.label}

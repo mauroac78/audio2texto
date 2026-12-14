@@ -27,7 +27,7 @@ export const FavoriteButton: React.FC<FavoriteButtonProps> = ({ isFavorite, onTo
       className={`relative z-10 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md transition-colors ${focusRing} ${
         isFavorite
           ? "text-amber-500 hover:text-amber-600 dark:text-amber-400 dark:hover:text-amber-300"
-          : "text-slate-500 hover:text-amber-600 dark:text-slate-400 dark:hover:text-amber-400"
+          : "text-ink-500 hover:text-amber-600 dark:text-ink-400 dark:hover:text-amber-400"
       } ${className || ""}`}
     >
       <IconStar filled={isFavorite} className="h-4 w-4" />
