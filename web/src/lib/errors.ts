@@ -21,6 +21,7 @@ const MESSAGES: Record<string, string> = {
   JOB_NOT_CANCELLABLE: "Esta transcripción ya terminó; no hay nada que cancelar.",
   JOB_NOT_PAUSABLE: "Esta transcripción ya terminó o se está cancelando; no se puede pausar ni reanudar.",
   FORBIDDEN: "Eso lo puede hacer solo un administrador.",
+  KEY_REVOKED: "Esa clave ya está anulada. Creá una nueva para esa persona.",
   LAST_ADMIN: "Es el último administrador. Hacé administrador a otra persona antes de cambiar esta clave.",
   CONFLICT: "Alguien cambió esta transcripción al mismo tiempo. Actualizá y probá de nuevo.",
   INVALID_MEDIA: "El archivo no tiene audio legible. Probá con otra pista de audio en Opciones avanzadas o con otro archivo.",

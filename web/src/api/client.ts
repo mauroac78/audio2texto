@@ -619,11 +619,16 @@ export class Audio2TextClient {
     return this.postJson("/admin/keys", { label, role });
   }
 
-  setKeyRole(keyId: string, role: ApiKeyRole): Promise<ApiKeyInfo> {
+  /** The old key stops working; the new one comes only in this answer. */
+  regenerateKey(keyId: string): Promise<{ key: ApiKeyInfo; api_key: string }> {
+    return this.request(`/admin/keys/${keyId}/regenerate`, { method: "POST" });
+  }
+
+  updateKey(keyId: string, changes: { label?: string; role?: ApiKeyRole }): Promise<ApiKeyInfo> {
     return this.request(`/admin/keys/${keyId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ role }),
+      body: JSON.stringify(changes),
     });
   }
 

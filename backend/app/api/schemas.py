@@ -131,8 +131,11 @@ class ApiKeyListResponse(BaseModel):
     items: list[ApiKeyInfo]
 
 
+KeyLabel = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+
+
 class ApiKeyCreateRequest(BaseModel):
-    label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    label: KeyLabel
     role: Literal["user", "admin"] = "user"
 
 
@@ -142,8 +145,17 @@ class ApiKeyCreateResponse(BaseModel):
     api_key: str
 
 
-class ApiKeyRoleRequest(BaseModel):
-    role: Literal["user", "admin"]
+class ApiKeyUpdateRequest(BaseModel):
+    """Omitted fields stay as they are."""
+
+    label: KeyLabel | None = None
+    role: Literal["user", "admin"] | None = None
+
+    @model_validator(mode="after")
+    def _something_to_change(self) -> ApiKeyUpdateRequest:
+        if self.label is None and self.role is None:
+            raise ValueError("Nothing to change.")
+        return self
 
 
 class QueueStateResponse(BaseModel):

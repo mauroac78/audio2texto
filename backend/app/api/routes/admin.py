@@ -9,7 +9,7 @@ from app.api.schemas import (
     ApiKeyCreateResponse,
     ApiKeyInfo,
     ApiKeyListResponse,
-    ApiKeyRoleRequest,
+    ApiKeyUpdateRequest,
     QueueStateResponse,
 )
 from app.core.errors import AppError
@@ -17,6 +17,8 @@ from app.core.security import (
     LastAdminError,
     create_api_key,
     list_api_keys,
+    regenerate_api_key,
+    rename_api_key,
     revoke_api_key,
     set_api_key_role,
 )
@@ -71,19 +73,40 @@ def create_key(
 
 
 @router.patch("/keys/{key_id}", response_model=ApiKeyInfo)
-def change_key_role(
+def update_key(
     key_id: str,
-    body: ApiKeyRoleRequest,
+    body: ApiKeyUpdateRequest,
     admin: ApiKey = Depends(require_admin),
     session: Session = Depends(get_db),
 ) -> ApiKeyInfo:
+    record = session.get(ApiKey, key_id)
     try:
-        record = set_api_key_role(session, key_id, body.role, keep_an_admin=True)
+        # The role goes first: if it is refused, nothing has changed
+        if body.role is not None:
+            record = set_api_key_role(session, key_id, body.role, keep_an_admin=True)
     except LastAdminError as exc:
         raise _last_admin() from exc
+    if body.label is not None:
+        record = rename_api_key(session, key_id, body.label)
     if record is None:
         raise _key_not_found(key_id)
     return _key_info(record, admin)
+
+
+@router.post("/keys/{key_id}/regenerate", response_model=ApiKeyCreateResponse)
+def regenerate_key(
+    key_id: str,
+    admin: ApiKey = Depends(require_admin),
+    session: Session = Depends(get_db),
+) -> ApiKeyCreateResponse:
+    """For a lost key: the old secret stops working and the new one is shown once."""
+    record = session.get(ApiKey, key_id)
+    if record is None:
+        raise _key_not_found(key_id)
+    if not record.is_active:
+        raise AppError("KEY_REVOKED", "A revoked key cannot be used again.", status_code=409)
+    raw = regenerate_api_key(session, record)
+    return ApiKeyCreateResponse(key=_key_info(record, admin), api_key=raw)
 
 
 @router.post("/keys/{key_id}/revoke", response_model=ApiKeyInfo)

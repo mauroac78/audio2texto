@@ -1,24 +1,34 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { ApiKeyInfo, ApiKeyRole, Audio2TextClient } from "../api/client";
 import { describeError } from "../lib/errors";
 import { formatDateTime, relativeTime, ROLE_LABEL } from "../lib/format";
 import { btnPrimary, btnSecondary, btnSecondarySm, hintText, inputBase, labelText, panelHeading } from "../lib/ui";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { IconAlert, IconCheck, IconCopy } from "./icons";
+import { Dialog } from "./Dialog";
+import { Menu } from "./Menu";
+import { IconAlert, IconCheck, IconCopy, IconMore } from "./icons";
 
 interface UsersViewProps {
   client: Audio2TextClient;
   /** The key in use lost its role or was revoked: the app has to ask again who it is. */
   onOwnKeyChanged: () => void;
+  /** The key in use was replaced: the old one no longer works, the app has to go on with this one. */
+  onOwnKeyReplaced: (key: string) => void;
+  onOwnKeyRenamed: () => void;
 }
 
-type PendingChange = { kind: "revoke" | "promote" | "demote"; target: ApiKeyInfo };
+type PendingChange = { kind: "revoke" | "regenerate" | "promote" | "demote"; target: ApiKeyInfo };
 
 const CHANGE_TEXT: Record<PendingChange["kind"], { title: string; confirm: string; body: string }> = {
   revoke: {
     title: "¿Anular esta clave?",
     confirm: "Anular clave",
     body: "Quien la usa pierde el acceso enseguida y no se puede reactivar. Sus transcripciones no se borran.",
+  },
+  regenerate: {
+    title: "¿Generar una clave nueva?",
+    confirm: "Generar clave nueva",
+    body: "La clave anterior deja de funcionar enseguida. Conserva el nombre, el rol y las transcripciones.",
   },
   promote: {
     title: "¿Hacer administrador?",
@@ -33,7 +43,12 @@ const CHANGE_TEXT: Record<PendingChange["kind"], { title: string; confirm: strin
 };
 
 /** The administrator's screen: who can use Audio2text, one API key per person. */
-export const UsersView: React.FC<UsersViewProps> = ({ client, onOwnKeyChanged }) => {
+export const UsersView: React.FC<UsersViewProps> = ({
+  client,
+  onOwnKeyChanged,
+  onOwnKeyReplaced,
+  onOwnKeyRenamed,
+}) => {
   const [keys, setKeys] = useState<ApiKeyInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [label, setLabel] = useState("");
@@ -41,6 +56,9 @@ export const UsersView: React.FC<UsersViewProps> = ({ client, onOwnKeyChanged })
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<{ label: string; apiKey: string } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [renaming, setRenaming] = useState<ApiKeyInfo | null>(null);
+  const [newLabel, setNewLabel] = useState("");
+  const renameRef = useRef<HTMLInputElement | null>(null);
   const [pending, setPending] = useState<PendingChange | null>(null);
 
   const load = useCallback(async () => {
@@ -81,8 +99,16 @@ export const UsersView: React.FC<UsersViewProps> = ({ client, onOwnKeyChanged })
     setBusy(true);
     setError(null);
     try {
+      if (kind === "regenerate") {
+        const resp = await client.regenerateKey(target.id);
+        setCreated({ label: resp.key.label, apiKey: resp.api_key });
+        setCopied(false);
+        if (target.is_current) onOwnKeyReplaced(resp.api_key); // the list reloads with the new client
+        else await load();
+        return;
+      }
       if (kind === "revoke") await client.revokeKey(target.id);
-      else await client.setKeyRole(target.id, kind === "promote" ? "admin" : "user");
+      else await client.updateKey(target.id, { role: kind === "promote" ? "admin" : "user" });
       if (target.is_current) onOwnKeyChanged();
       else await load();
     } catch (err) {
@@ -90,6 +116,24 @@ export const UsersView: React.FC<UsersViewProps> = ({ client, onOwnKeyChanged })
     } finally {
       setBusy(false);
       setPending(null);
+    }
+  };
+
+  const rename = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newLabel.trim();
+    if (!renaming || !name || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await client.updateKey(renaming.id, { label: name });
+      if (renaming.is_current) onOwnKeyRenamed();
+      await load();
+    } catch (err) {
+      setError(describeError(err, "No se pudo cambiar el nombre.").message);
+    } finally {
+      setBusy(false);
+      setRenaming(null);
     }
   };
 
@@ -127,6 +171,38 @@ export const UsersView: React.FC<UsersViewProps> = ({ client, onOwnKeyChanged })
         }}
       />
 
+      <Dialog
+        open={renaming !== null}
+        onClose={() => setRenaming(null)}
+        title="Cambiar nombre"
+        initialFocusRef={renameRef}
+        panelClassName="w-full max-w-sm p-5"
+      >
+        <form onSubmit={(e) => void rename(e)}>
+          <label htmlFor="rename-key" className={labelText}>
+            Nombre de usuario
+          </label>
+          <input
+            ref={renameRef}
+            id="rename-key"
+            type="text"
+            autoComplete="off"
+            maxLength={120}
+            value={newLabel}
+            onChange={(e) => setNewLabel(e.target.value)}
+            className={`${inputBase} mt-1 px-3 py-2`}
+          />
+          <div className="mt-4 flex justify-end gap-2">
+            <button type="button" onClick={() => setRenaming(null)} className={btnSecondary}>
+              Cancelar
+            </button>
+            <button type="submit" disabled={busy || !newLabel.trim()} className={btnPrimary}>
+              Guardar
+            </button>
+          </div>
+        </form>
+      </Dialog>
+
       <h1 className="text-2xl font-bold tracking-tight text-ink-900 dark:text-white">Usuarios</h1>
       <p className="mt-0.5 text-sm text-ink-600 dark:text-ink-400">Cada persona entra con su propia clave.</p>
 
@@ -149,7 +225,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ client, onOwnKeyChanged })
             Clave de {created.label}
           </h2>
           <p className="mt-1 text-sm text-ink-700 dark:text-ink-300">
-            Copiala y pasásela a esa persona ahora: no se vuelve a mostrar.
+            Copiala y guardala ahora, o pasásela a esa persona: no se vuelve a mostrar.
           </p>
           <code className="mt-3 block select-all break-all rounded-lg bg-white px-3 py-2 font-mono text-sm text-ink-900 dark:bg-ink-900 dark:text-ink-100">
             {created.apiKey}
@@ -171,7 +247,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ client, onOwnKeyChanged })
         >
           <div className="min-w-[12rem] flex-1">
             <label htmlFor="new-key-label" className={labelText}>
-              Nombre de la persona
+              Nombre de usuario
             </label>
             <input
               id="new-key-label"
@@ -235,6 +311,10 @@ export const UsersView: React.FC<UsersViewProps> = ({ client, onOwnKeyChanged })
                 <p className="mt-0.5 text-sm text-ink-600 dark:text-ink-400">
                   {k.is_active ? ROLE_LABEL[k.role] : "Anulada"}
                   {" · "}
+                  <span title="Comienzo de la clave, para reconocerla" className="font-mono text-xs">
+                    {k.key_prefix}…
+                  </span>
+                  {" · "}
                   {k.last_used_at ? (
                     <span title={formatDateTime(k.last_used_at)}>Último uso {relativeTime(k.last_used_at, Date.now())}</span>
                   ) : (
@@ -243,23 +323,32 @@ export const UsersView: React.FC<UsersViewProps> = ({ client, onOwnKeyChanged })
                 </p>
               </div>
               {k.is_active && (
-                <div className="flex shrink-0 flex-wrap gap-2">
+                <div className="flex shrink-0 items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => setPending({ kind: k.role === "admin" ? "demote" : "promote", target: k })}
+                    onClick={() => setPending({ kind: "regenerate", target: k })}
                     className={btnSecondarySm}
                   >
-                    {k.role === "admin" ? "Quitar administrador" : "Hacer administrador"}
-                    <span className="sr-only"> a {k.label}</span>
+                    Generar clave nueva
+                    <span className="sr-only"> para {k.label}</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setPending({ kind: "revoke", target: k })}
-                    className={`${btnSecondarySm} border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-500/40 dark:text-rose-300 dark:hover:bg-rose-950/40`}
-                  >
-                    Anular
-                    <span className="sr-only"> la clave de {k.label}</span>
-                  </button>
+                  <Menu
+                    label={`Más acciones para ${k.label}`}
+                    trigger={<IconMore className="h-5 w-5" />}
+                    items={[
+                      {
+                        label: "Cambiar nombre…",
+                        onSelect: () => {
+                          setNewLabel(k.label);
+                          setRenaming(k);
+                        },
+                      },
+                      k.role === "admin"
+                        ? { label: "Quitar administrador…", onSelect: () => setPending({ kind: "demote", target: k }) }
+                        : { label: "Hacer administrador…", onSelect: () => setPending({ kind: "promote", target: k }) },
+                      { label: "Anular…", danger: true, onSelect: () => setPending({ kind: "revoke", target: k }) },
+                    ]}
+                  />
                 </div>
               )}
             </li>

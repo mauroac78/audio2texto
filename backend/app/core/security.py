@@ -85,6 +85,22 @@ def _refuse_if_last_admin(session: Session, key_id: str) -> None:
         raise LastAdminError
 
 
+def rename_api_key(session: Session, key_id: str, label: str) -> ApiKey | None:
+    record = session.get(ApiKey, key_id)
+    if record is not None:
+        record.label = label
+        session.commit()
+    return record
+
+
+def regenerate_api_key(session: Session, record: ApiKey) -> str:
+    """Give the same person a new secret: the old one stops working, the jobs stay with them."""
+    raw_key, record.key_hash, record.key_prefix = generate_api_key()
+    record.last_used_at = None  # so the list tells whether the new one has been used
+    session.commit()
+    return raw_key
+
+
 def set_api_key_role(
     session: Session, key_id: str, role: str, *, keep_an_admin: bool = False
 ) -> ApiKey | None:

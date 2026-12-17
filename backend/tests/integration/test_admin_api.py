@@ -109,3 +109,30 @@ def test_pausing_the_queue_is_seen_by_everyone(client):
     assert seen() == (True, True)
     assert client.post("/api/v1/admin/queue/resume", headers=ADMIN).json() == {"queue_paused": False}
     assert seen() == (False, False)
+
+
+def test_a_new_key_replaces_the_lost_one_and_keeps_the_person(client):
+    created = client.post("/api/v1/admin/keys", headers=ADMIN, json={"label": "Ana"}).json()
+    key_id, old = created["key"]["id"], created["api_key"]
+    r = client.post(f"/api/v1/admin/keys/{key_id}/regenerate", headers=ADMIN)
+    assert r.status_code == 200
+    new = r.json()["api_key"]
+    assert new != old and new.startswith(r.json()["key"]["key_prefix"])
+    # Same id, so the jobs stay with the person
+    assert (r.json()["key"]["id"], r.json()["key"]["label"], r.json()["key"]["role"]) == (key_id, "Ana", "user")
+    assert client.post("/api/v1/auth/verify", headers={"X-API-Key": old}).status_code == 401
+    assert client.post("/api/v1/auth/verify", headers={"X-API-Key": new}).status_code == 200
+
+    assert client.post("/api/v1/admin/keys/nope/regenerate", headers=ADMIN).status_code == 404
+    client.post(f"/api/v1/admin/keys/{key_id}/revoke", headers=ADMIN)
+    r = client.post(f"/api/v1/admin/keys/{key_id}/regenerate", headers=ADMIN)  # revoking is final
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "KEY_REVOKED")
+
+
+def test_renaming_a_key_leaves_its_role_alone(client):
+    key_id = _keys(client)["bootstrap"]["id"]
+    r = client.patch(f"/api/v1/admin/keys/{key_id}", headers=ADMIN, json={"label": "  Jefa "})
+    assert r.status_code == 200 and (r.json()["label"], r.json()["role"]) == ("Jefa", "admin")
+    for body in ({}, {"label": "  "}, {"label": None}, {"role": None}):
+        assert client.patch(f"/api/v1/admin/keys/{key_id}", headers=ADMIN, json=body).status_code == 422
+    assert client.patch("/api/v1/admin/keys/nope", headers=ADMIN, json={"label": "x"}).status_code == 404

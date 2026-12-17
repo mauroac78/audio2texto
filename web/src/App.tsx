@@ -11,7 +11,7 @@ import { AboutDialog } from "./components/AboutDialog";
 import { BrandLogo } from "./components/BrandLogo";
 import { IconMenu, IconPause } from "./components/icons";
 import { btnGhostIcon, btnSecondarySm } from "./lib/ui";
-import { clearStoredApiKey, readStoredApiKey, storeApiKey } from "./lib/apiKey";
+import { clearStoredApiKey, readStoredApiKey, replaceStoredApiKey, storeApiKey } from "./lib/apiKey";
 import { describeError } from "./lib/errors";
 import { isInProgress } from "./lib/progress";
 import { applyTheme, getInitialTheme, ThemeMode, toggleThemeMode } from "./lib/theme";
@@ -247,6 +247,11 @@ export function App() {
               navigate("jobs");
               setStatusSignal((n) => n + 1);
             }}
+            onOwnKeyReplaced={(key) => {
+              replaceStoredApiKey(key);
+              setApiKey(key);
+            }}
+            onOwnKeyRenamed={() => setStatusSignal((n) => n + 1)}
           />
         )}
 
