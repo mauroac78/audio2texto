@@ -88,3 +88,20 @@ describe("Sidebar playback indicator", () => {
     }
   });
 });
+
+describe("Sidebar session", () => {
+  const status = (role: "user" | "admin") =>
+    ({ key_label: "ana", role }) as unknown as React.ComponentProps<typeof Sidebar>["systemStatus"];
+
+  it("says whose key is in use and its role", () => {
+    renderSidebar({ systemStatus: status("admin") });
+    expect(host.querySelector("[data-session]")!.textContent).toBe("anaAdministrador");
+    renderSidebar({ systemStatus: status("user") });
+    expect(host.querySelector("[data-session]")!.textContent).toBe("anaUsuario");
+  });
+
+  it("keeps it at hand when the menu is collapsed", () => {
+    renderSidebar({ systemStatus: status("user"), collapsed: true });
+    expect(host.querySelector("[data-session]")!.getAttribute("title")).toBe("ana (Usuario)");
+  });
+});

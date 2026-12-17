@@ -84,6 +84,8 @@ export function formatMegabytes(bytes: number): string {
   return `${numberFmt.format(bytes / (1024 * 1024))} MB`;
 }
 
+export const ROLE_LABEL: Record<"user" | "admin", string> = { user: "Usuario", admin: "Administrador" };
+
 export type JobStatus = "queued" | "running" | "cancelling" | "completed" | "failed" | "cancelled";
 
 /** Status of a transcription (feminine: "la transcripción"). */

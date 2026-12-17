@@ -61,6 +61,7 @@ def system_status(
         "queue_paused": is_queue_paused(session),
         # Role of the key that asks: the web shows the administrator's screens with it
         "role": key.role,
+        "key_label": key.label,
         "capabilities": model_manager.get_capabilities(),
         "licenses": model_manager.get_license_summary(),
     }

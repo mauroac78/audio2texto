@@ -157,5 +157,9 @@ def test_without_private_jobs_everyone_still_sees_everything(world):
 
 
 def test_system_status_tells_the_web_who_is_asking(world):
-    assert world.client.get("/api/v1/system/status", headers=world.ana).json()["role"] == "user"
-    assert world.client.get("/api/v1/system/status", headers=world.admin).json()["role"] == "admin"
+    def who(headers):
+        body = world.client.get("/api/v1/system/status", headers=headers).json()
+        return body["key_label"], body["role"]
+
+    assert who(world.ana) == ("ana", "user")
+    assert who(world.admin) == ("bootstrap", "admin")

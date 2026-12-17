@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import { SystemStatus } from "../api/client";
 import { ThemeMode } from "../lib/theme";
+import { ROLE_LABEL } from "../lib/format";
 import { focusRing } from "../lib/ui";
 import { BrandLogo } from "./BrandLogo";
 import {
@@ -62,6 +63,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   totalJobsCount,
   theme,
   onToggleTheme,
+  systemStatus,
   onOpenLicenses,
   onLogout,
   footerHeight = null,
@@ -282,6 +284,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <IconInfo />
             {!collapsed && <span>Acerca de</span>}
           </button>
+          {systemStatus?.key_label && (
+            <div
+              data-session
+              title={`${systemStatus.key_label} (${ROLE_LABEL[systemStatus.role ?? "user"]})`}
+              className={`flex min-h-10 items-center gap-3 text-sm text-ink-700 dark:text-ink-300 ${
+                collapsed ? "justify-center" : "px-3 py-1"
+              }`}
+            >
+              <IconUsers />
+              <span className={collapsed ? "sr-only" : "min-w-0 flex-1 leading-5"}>
+                <span className="block truncate font-medium text-ink-900 dark:text-ink-100">{systemStatus.key_label}</span>
+                <span className="block text-xs">{ROLE_LABEL[systemStatus.role ?? "user"]}</span>
+              </span>
+            </div>
+          )}
           <button
             type="button"
             onClick={onLogout}

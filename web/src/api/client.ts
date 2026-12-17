@@ -244,6 +244,8 @@ export interface SystemStatus {
   queue_paused?: boolean;
   /** Role of the key in use (absent on older servers). */
   role?: ApiKeyRole;
+  /** Name of the key in use (absent on older servers). */
+  key_label?: string;
   capabilities: {
     asr_models_allowed: string[];
     asr_models_cached: string[];

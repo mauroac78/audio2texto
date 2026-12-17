@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import type { ApiKeyInfo, ApiKeyRole, Audio2TextClient } from "../api/client";
 import { describeError } from "../lib/errors";
-import { formatDateTime, relativeTime } from "../lib/format";
+import { formatDateTime, relativeTime, ROLE_LABEL } from "../lib/format";
 import { btnPrimary, btnSecondary, btnSecondarySm, hintText, inputBase, labelText, panelHeading } from "../lib/ui";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { IconAlert, IconCheck, IconCopy } from "./icons";
@@ -13,8 +13,6 @@ interface UsersViewProps {
 }
 
 type PendingChange = { kind: "revoke" | "promote" | "demote"; target: ApiKeyInfo };
-
-const ROLE_LABEL: Record<ApiKeyRole, string> = { user: "Usuario", admin: "Administrador" };
 
 const CHANGE_TEXT: Record<PendingChange["kind"], { title: string; confirm: string; body: string }> = {
   revoke: {
