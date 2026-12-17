@@ -200,3 +200,38 @@ def test_a_worker_that_dies_while_pausing_leaves_the_job_paused_not_failed(world
     assert world.queue.reap_expired_leases(world.storage) == 1
     job = _get(world, job_id)
     assert (job.status, job.is_paused, job.attempts, job.warnings) == ("queued", True, 1, [])
+
+
+@pytest.mark.parametrize("ending", ["cancel_queued", "cancel_running", "failed", "worker_lost"])
+def test_a_job_waiting_for_a_duplicate_runs_when_that_one_ends_badly(world, ending):
+    first = _add(world, 5)
+    waiting = _add(world, 4, depends_on_job_id=first)
+    if ending != "cancel_queued":
+        assert world.queue.claim_next("w1").job_id == first
+        assert world.queue.claim_next("w2") is None  # still waiting
+
+    if ending == "failed":
+        world.queue.fail_job(first, "INTERNAL_ERROR", "boom")
+    elif ending == "worker_lost":
+        _set(world, first, attempts=9, lease_expires_at=utcnow() - timedelta(minutes=1))
+        world.queue.reap_expired_leases(world.storage)
+        assert _get(world, first).status == "failed"
+    else:
+        assert world.client.post(f"/api/v1/jobs/{first}/cancel").status_code in (200, 202)
+        if ending == "cancel_running":
+            assert world.queue.claim_next("w2") is None  # not until it has really stopped
+            world.queue.mark_cancelled(first)
+
+    claimed = world.queue.claim_next("w1")
+    assert claimed is not None and claimed.job_id == waiting
+    assert _get(world, waiting).depends_on_job_id is None
+
+
+def test_a_job_waits_while_its_duplicate_is_queued_or_paused(world):
+    first = _add(world, 4)
+    waiting = _add(world, 5, depends_on_job_id=first)  # older, so only the wait holds it back
+    _set(world, first, is_paused=True)
+    assert world.queue.claim_next("w1") is None
+    _set(world, first, is_paused=False)
+    assert world.queue.claim_next("w1").job_id == first
+    assert _get(world, waiting).status == "queued"

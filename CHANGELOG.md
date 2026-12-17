@@ -14,6 +14,7 @@ Los números siguen [versionado semántico](https://semver.org/lang/es/): el del
 ### Arreglos
 
 - Al actualizar una instalación sin Docker a la 0.5, la app no abría la lista: «no such column: jobs.edited_segments».
+- Si subías un archivo igual a otro que se estaba procesando, y ese otro se cancelaba o fallaba, el tuyo quedaba en cola para siempre. Ahora se procesa por su cuenta, también los que ya estaban trabados.
 
 ## [0.5.1] - 2026-12-14
 

@@ -23,6 +23,15 @@ _BACK_IN_QUEUE: dict[str, Any] = {
 }
 
 
+# A job waits for a duplicate only while that one may still give it a result. However it ends
+# (cancelled, failed, its worker lost), the job is free to run on its own.
+NOT_WAITING_SQL = """NOT EXISTS (
+    SELECT 1 FROM jobs AS awaited
+    WHERE awaited.id = jobs.depends_on_job_id
+      AND awaited.status IN ('queued', 'running', 'cancelling')
+)"""
+
+
 def build_claimed_job(row: Any) -> ClaimedJob:
     """Convert a RETURNING row from claim_next into a ClaimedJob instance."""
     raw_options = row[3]
