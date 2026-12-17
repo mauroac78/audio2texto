@@ -68,3 +68,8 @@ def _add_missing_sqlite_columns(engine: Engine) -> None:
             conn.exec_driver_sql(
                 "ALTER TABLE jobs ADD COLUMN is_favorite BOOLEAN NOT NULL DEFAULT 0"
             )
+    if "edited_segments" not in job_columns:
+        with engine.begin() as conn:
+            conn.exec_driver_sql(
+                "ALTER TABLE jobs ADD COLUMN edited_segments INTEGER NOT NULL DEFAULT 0"
+            )

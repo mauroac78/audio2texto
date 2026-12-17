@@ -91,6 +91,36 @@ def test_init_db_adds_is_favorite_to_legacy_sqlite_jobs_table(tmp_path):
     assert cols["is_favorite"]["nullable"] is False
 
 
+def test_init_db_adds_edited_segments_to_legacy_sqlite_jobs_table_and_keeps_its_jobs(tmp_path):
+    engine = create_db_engine(f"sqlite:///{(tmp_path / 'legacy.db').as_posix()}")
+    init_db(engine)
+    Session = create_session_factory(engine)
+    with Session() as session:
+        session.add(
+            Job(
+                id="job-old",
+                status="completed",
+                original_filename="vieja.wav",
+                file_size_bytes=100,
+                upload_source="direct",
+                options={},
+                reuse_mode="auto",
+            )
+        )
+        session.commit()
+    with engine.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE jobs DROP COLUMN edited_segments")
+
+    init_db(engine)  # must re-add it
+    init_db(engine)  # idempotent on restart
+
+    with Session() as session:
+        job = session.get(Job, "job-old")
+        assert job.original_filename == "vieja.wav"
+        assert job.edited_segments == 0
+    engine.dispose()
+
+
 def test_jobs_is_favorite_default_compiles_for_postgresql():
     from sqlalchemy.dialects import postgresql
     from sqlalchemy.schema import CreateTable
