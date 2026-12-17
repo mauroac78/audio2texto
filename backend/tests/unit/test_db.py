@@ -139,3 +139,72 @@ def test_init_db_leaves_the_postgresql_schema_to_alembic():
     engine = create_engine("postgresql+psycopg://u:p@127.0.0.1:1/nada", connect_args={"connect_timeout": 2})
     init_db(engine)
     engine.dispose()
+
+
+def _alembic_config(url: str):
+    from pathlib import Path
+
+    from alembic.config import Config
+
+    backend_root = Path(__file__).resolve().parents[2]
+    cfg = Config()  # no ini file: env.py would reconfigure logging for the whole test run
+    cfg.set_main_option("script_location", str(backend_root / "alembic"))
+    cfg.set_main_option("sqlalchemy.url", url)
+    return cfg
+
+
+def _seed_first_release_database(url: str):
+    """A database as the first release created it, with one key and one job."""
+    from alembic import command
+
+    command.upgrade(_alembic_config(url), "0001_initial")
+    engine = create_db_engine(url)
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "INSERT INTO api_keys (id, label, key_hash, key_prefix, is_active, created_at) "
+            "VALUES ('key-old', 'vieja', 'hash', 'a2t_abcd', 1, '2026-12-01 10:00:00')"
+        )
+        conn.exec_driver_sql(
+            "INSERT INTO jobs (id, status, progress_pct, cancel_requested, attempts, owner_key_id, upload_source, "
+            "original_filename, file_size_bytes, options, warnings, reuse_mode, created_at, updated_at) "
+            "VALUES ('job-old', 'completed', 100, 0, 1, 'key-old', 'direct', 'vieja.wav', 100, '{}', '[]', 'auto', "
+            "'2026-12-01 10:00:00', '2026-12-01 10:00:00')"
+        )
+    return engine
+
+
+def _assert_matches_models_and_kept_rows(engine) -> None:
+    from app.db.base import Base
+    from app.db.models import AppSetting
+
+    inspector = inspect(engine)
+    for table in Base.metadata.sorted_tables:
+        existing = {c["name"] for c in inspector.get_columns(table.name)}
+        missing = {c.name for c in table.columns} - existing
+        assert not missing, f"{table.name} lacks {missing}"
+    with create_session_factory(engine)() as session:
+        job = session.get(Job, "job-old")
+        assert job.original_filename == "vieja.wav"
+        assert job.is_paused is False
+        assert job.owner_key_id == "key-old"
+        # Nobody becomes an administrator by upgrading
+        assert session.get(ApiKey, "key-old").role == "user"
+        assert session.query(AppSetting).count() == 0
+
+
+def test_init_db_brings_a_first_release_database_up_to_the_models(tmp_path):
+    engine = _seed_first_release_database(f"sqlite:///{(tmp_path / 'v1.db').as_posix()}")
+    init_db(engine)
+    init_db(engine)  # idempotent on restart
+    _assert_matches_models_and_kept_rows(engine)
+    engine.dispose()
+
+
+def test_alembic_brings_a_first_release_database_up_to_the_models(tmp_path):
+    from alembic import command
+
+    url = f"sqlite:///{(tmp_path / 'v1.db').as_posix()}"
+    engine = _seed_first_release_database(url)
+    command.upgrade(_alembic_config(url), "head")
+    _assert_matches_models_and_kept_rows(engine)
+    engine.dispose()

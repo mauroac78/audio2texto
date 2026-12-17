@@ -55,6 +55,15 @@ def init_db(engine: Engine) -> None:
     _add_missing_sqlite_columns(engine)
 
 
+# (table, column, SQL type): every column added to an existing table after the first release
+_SQLITE_ADDED_COLUMNS = (
+    ("jobs", "is_favorite", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("jobs", "edited_segments", "INTEGER NOT NULL DEFAULT 0"),
+    ("jobs", "is_paused", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("api_keys", "role", "VARCHAR(16) NOT NULL DEFAULT 'user'"),
+)
+
+
 def _add_missing_sqlite_columns(engine: Engine) -> None:
     """create_all() never alters existing tables: add columns introduced after a DB was created.
 
@@ -62,14 +71,12 @@ def _add_missing_sqlite_columns(engine: Engine) -> None:
     """
     if engine.dialect.name != "sqlite":
         return
-    job_columns = {c["name"] for c in inspect(engine).get_columns("jobs")}
-    if "is_favorite" not in job_columns:
-        with engine.begin() as conn:
-            conn.exec_driver_sql(
-                "ALTER TABLE jobs ADD COLUMN is_favorite BOOLEAN NOT NULL DEFAULT 0"
-            )
-    if "edited_segments" not in job_columns:
-        with engine.begin() as conn:
-            conn.exec_driver_sql(
-                "ALTER TABLE jobs ADD COLUMN edited_segments INTEGER NOT NULL DEFAULT 0"
-            )
+    inspector = inspect(engine)
+    existing = {
+        table: {c["name"] for c in inspector.get_columns(table)}
+        for table in {t for t, _, _ in _SQLITE_ADDED_COLUMNS}
+    }
+    for table, column, sql_type in _SQLITE_ADDED_COLUMNS:
+        if column not in existing[table]:
+            with engine.begin() as conn:
+                conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}")
