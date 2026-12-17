@@ -63,9 +63,9 @@ python scripts/download_models.py --models pyannote-3.1
 
 4. **Creá la primera API Key de administración:**
    ```bash
-   docker compose -f docker/docker-compose.yml exec api python -m app.cli keys create --label prod-web
+   docker compose -f docker/docker-compose.yml exec api python -m app.cli keys create --label prod-web --admin
    ```
-   Guardá la clave `a2t_...` (se muestra una única vez).
+   Guardá la clave `a2t_...` (se muestra una única vez). Las demás se crean desde la app, en **Usuarios**. Para que cada persona vea solo sus trabajos, poné `SCOPE_JOBS_BY_KEY=true` en `docker/.env` antes de compartirla.
 
 ---
 

@@ -363,6 +363,20 @@ docker compose -f docker/docker-compose.yml --profile gpu --profile https up -d 
 - Detalle completo de variables, migración Alembic inicial, VPN privada recomendada (Tailscale / WireGuard), Caddy HTTPS y *rate limiting*: [docs/deployment.md](docs/deployment.md) y [docker/docker-compose.yml](docker/docker-compose.yml).
 - Benchmark GPU remoto en Google Colab: abrí [notebooks/benchmark_colab.ipynb](notebooks/benchmark_colab.ipynb) para medir `medium`, `large-v3` y `large-v3-turbo` en CUDA (`float16` / `int8_float16`, `sequential` / `batched`) y comparar traducción (`argos`, `madlad`, `m2m100`, `translategemma`) por `chrF`.
 
+### Administrador y trabajos privados
+
+- **Roles.** Un *administrador* ve, pausa, cancela, edita y borra los trabajos de todos, pausa el procesamiento y crea o anula claves en **Usuarios**. Un *usuario* maneja los suyos. La primera clave de una instalación nueva es de administrador.
+- **Trabajos privados.** Por defecto (`SCOPE_JOBS_BY_KEY=false`) todas las claves ven todos los trabajos. Con `SCOPE_JOBS_BY_KEY=true` en `backend/.env` (o `docker/.env`) y un reinicio, cada clave ve solo los suyos. Los trabajos de una clave anulada los ve solo el administrador.
+- **Si actualizás desde la 0.5.1 o anterior**, tus claves quedan como usuario y no hay ningún administrador. Elegí una, desde `backend/`:
+
+  ```powershell
+  .\.venv\Scripts\python.exe -m app.cli keys list
+  .\.venv\Scripts\python.exe -m app.cli keys set-role <KEY_UUID> admin
+  ```
+
+  Con Docker: `docker compose -f docker/docker-compose.yml exec api python -m app.cli keys set-role <KEY_UUID> admin`.
+- **Pausar** una transcripción que se está procesando la detiene; al reanudar empieza de nuevo desde el principio. Pausar todo el procesamiento deja terminar las que ya empezaron.
+
 ---
 
 ## Comandos CLI, tests y benchmarks
@@ -375,6 +389,8 @@ Todos los comandos Python se ejecutan dentro de `backend/` usando el intérprete
 
 # Gestión de API Keys
 .\.venv\Scripts\python.exe -m app.cli keys create --label otro-dispositivo
+.\.venv\Scripts\python.exe -m app.cli keys create --label otra-persona --admin
+.\.venv\Scripts\python.exe -m app.cli keys set-role <KEY_UUID> admin   # o user
 .\.venv\Scripts\python.exe -m app.cli keys list
 .\.venv\Scripts\python.exe -m app.cli keys revoke <KEY_UUID>
 

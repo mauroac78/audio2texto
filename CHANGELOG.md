@@ -3,6 +3,18 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
+## [Sin publicar]
+
+### Nuevo
+
+- **Administrador.** Ve los trabajos de todos con el nombre de quien los subió, y crea o anula claves en la pantalla **Usuarios**. Al actualizar, las claves existentes quedan como usuario: hay que elegir un administrador con `keys set-role` (ver el README).
+- **Trabajos privados.** Con `SCOPE_JOBS_BY_KEY=true` cada persona ve solo los suyos; ahora también se puede configurar en Docker.
+- **Pausar y reanudar** una transcripción, o todo el procesamiento (solo el administrador). Una que ya se estaba procesando empieza de nuevo al reanudarla.
+
+### Arreglos
+
+- Al actualizar una instalación sin Docker a la 0.5, la app no abría la lista: «no such column: jobs.edited_segments».
+
 ## [0.5.1] - 2026-12-14
 
 ### Arreglos

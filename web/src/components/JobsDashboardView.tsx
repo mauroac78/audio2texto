@@ -378,6 +378,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
           </>
         }
         confirmLabel="Pausar"
+        cancelLabel="Seguir procesando"
         onConfirm={() => {
           if (pendingPause) void pauseJob(pendingPause);
           setPendingPause(null);
