@@ -14,10 +14,11 @@ import {
   IconPlus,
   IconShield,
   IconSun,
+  IconUsers,
   IconX,
 } from "./icons";
 
-export type AppView = "jobs" | "editor" | "upload";
+export type AppView = "jobs" | "editor" | "upload" | "users";
 
 interface SidebarProps {
   activeView: AppView;
@@ -25,6 +26,8 @@ interface SidebarProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
   hasSelectedJob: boolean;
+  /** Shows the administrator's sections */
+  isAdmin?: boolean;
   /** Audio is playing in the editor */
   isPlaying?: boolean;
   activeJobsCount: number;
@@ -53,6 +56,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   collapsed: collapsedProp,
   onToggleCollapse,
   hasSelectedJob,
+  isAdmin = false,
   isPlaying = false,
   activeJobsCount,
   totalJobsCount,
@@ -216,6 +220,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <p id="sidebar-editor-hint" className="px-3 pb-1 text-xs leading-5 text-ink-600 dark:text-ink-400">
               {editorHint}
             </p>
+          )}
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => go("users")}
+              title={collapsed ? "Usuarios" : undefined}
+              aria-label={collapsed ? "Usuarios" : undefined}
+              aria-current={activeView === "users" ? "page" : undefined}
+              className={`${navBase} ${activeView === "users" ? navActive : navIdle} ${collapsed ? "justify-center !px-0" : ""}`}
+            >
+              <IconUsers />
+              {!collapsed && <span>Usuarios</span>}
+            </button>
           )}
         </nav>
 

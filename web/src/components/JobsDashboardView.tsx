@@ -3,7 +3,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { FavoriteButton } from "./FavoriteButton";
 import { Menu } from "./Menu";
 import { Audio2TextClient, JobSummary } from "../api/client";
-import { IconAlert, IconAudioFile, IconMore, IconPencil, IconPlus, IconRefresh, IconSearch, IconVideoFile } from "./icons";
+import { IconAlert, IconAudioFile, IconMore, IconPause, IconPencil, IconPlus, IconRefresh, IconSearch, IconVideoFile } from "./icons";
 import { resolveMediaKind } from "../lib/mediaKind";
 import { PendingFavorites, settlePendingFavorite, withPendingFavorite } from "../lib/favorites";
 import {
@@ -11,12 +11,14 @@ import {
   estimateRemainingSeconds,
   formatElapsed,
   formatRemaining,
+  isHeld,
+  isInProgress,
   stageLabel,
   useNow,
 } from "../lib/progress";
-import { formatClock, formatDateTime, languageName, relativeTime, STATUS_LABEL } from "../lib/format";
+import { formatClock, formatDateTime, jobStatusLabel, languageName, relativeTime, STATUS_LABEL } from "../lib/format";
 import { describeError, messageForCode } from "../lib/errors";
-import { btnPrimary, btnSecondary, btnSecondarySm, focusRing, inputBase } from "../lib/ui";
+import { btnPrimary, btnSecondary, btnSecondarySm, focusRing, inputBase, toggleOff, toggleOn } from "../lib/ui";
 import { Wave } from "./Wave";
 
 interface JobsDashboardViewProps {
@@ -27,6 +29,9 @@ interface JobsDashboardViewProps {
   onNewTranscription: () => void;
   onCountsChange?: (counts: { total: number; active: number }) => void;
   refreshSignal: number;
+  /** Shows whose each job is, the "Mías" filter and the pause of the whole queue */
+  isAdmin?: boolean;
+  onQueuePausedChange?: (paused: boolean) => void;
 }
 
 type StatusFilter = "all" | "favorites" | "active" | "completed" | "failed" | "cancelled";
@@ -111,6 +116,8 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
   onNewTranscription,
   onCountsChange,
   refreshSignal,
+  isAdmin = false,
+  onQueuePausedChange,
 }) => {
   const [jobs, setJobs] = useState<JobSummary[]>([]);
   const [total, setTotal] = useState(0);
@@ -122,6 +129,9 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<{ message: string; detail: string | null } | null>(null);
   const [pendingDelete, setPendingDelete] = useState<JobSummary[] | null>(null);
+  const [mine, setMine] = useState(false);
+  const [queuePaused, setQueuePaused] = useState(false);
+  const [pendingPause, setPendingPause] = useState<JobSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [announcement, setAnnouncement] = useState("");
@@ -130,6 +140,8 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
   const filterRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const onCountsChangeRef = useRef(onCountsChange);
   onCountsChangeRef.current = onCountsChange;
+  const onQueuePausedChangeRef = useRef(onQueuePausedChange);
+  onQueuePausedChangeRef.current = onQueuePausedChange;
 
   const fetchJobs = useCallback(async () => {
     try {
@@ -144,9 +156,13 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
             status: serverStatus,
             q,
             favorite: filter === "favorites",
+            mine,
           })
         )
       );
+      const paused = responses[0]?.queue_paused === true;
+      setQueuePaused(paused);
+      onQueuePausedChangeRef.current?.(paused);
       const seen = new Set<string>();
       const rawItems = responses.flatMap((r) => r.items).filter((j) => (seen.has(j.id) ? false : (seen.add(j.id), true)));
       const respTotal = responses[0]?.total ?? 0;
@@ -174,17 +190,17 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
       setLoaded(true);
       setLoadError(null);
 
-      if (filter === "all" && !q) {
+      if (filter === "all" && !q && !mine) {
         onCountsChangeRef.current?.({
           total: respTotal,
-          active: rawItems.filter((j) => ACTIVE_STATUSES.has(j.status)).length,
+          active: rawItems.filter(isInProgress).length,
         });
       }
     } catch (err) {
       // Polling keeps going; the message says the list may be stale
       setLoadError(describeError(err, "No se pudo actualizar la lista.").message);
     }
-  }, [client, filter, search, pages]);
+  }, [client, filter, search, pages, mine]);
 
   useEffect(() => {
     void fetchJobs();
@@ -194,16 +210,18 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
   useEffect(() => {
     setPages(1);
     setSelected(new Set());
-  }, [filter, search]);
+  }, [filter, search, mine]);
 
   const hasActive = jobs.some((j) => ACTIVE_STATUSES.has(j.status));
-  const now = useNow(hasActive);
+  // Paused jobs change only when somebody resumes them, maybe from another window: look less often
+  const hasInProgress = jobs.some(isInProgress);
+  const now = useNow(hasInProgress);
 
   useEffect(() => {
     if (!hasActive) return;
     let timerId: number | undefined;
     const schedule = () => {
-      const delay = document.hidden ? 10000 : 2000;
+      const delay = document.hidden || !hasInProgress ? 10000 : 2000;
       timerId = window.setTimeout(async () => {
         await fetchJobs();
         schedule();
@@ -218,7 +236,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
       if (timerId !== undefined) window.clearTimeout(timerId);
       document.removeEventListener("visibilitychange", onVis);
     };
-  }, [hasActive, fetchJobs]);
+  }, [hasActive, hasInProgress, fetchJobs]);
 
   const sortedJobs = useMemo(() => sortJobs(jobs, sort), [jobs, sort]);
   const selectedJobs = sortedJobs.filter((j) => selected.has(j.id));
@@ -233,6 +251,8 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
       setActionError(describeError(err, fallback));
     }
   };
+
+  const pauseJob = (job: JobSummary) => runAction(() => client.pauseJob(job.id), "No se pudo pausar.");
 
   const toggleFavorite = async (job: JobSummary) => {
     const pending = pendingFavoritesRef.current;
@@ -348,6 +368,23 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
         onCancel={cancelDelete}
       />
 
+      <ConfirmDialog
+        open={pendingPause !== null}
+        title="¿Pausar esta transcripción?"
+        message={
+          <>
+            <p className="break-all font-medium text-ink-900 dark:text-white">{pendingPause?.original_filename}</p>
+            <p className="mt-2">Se detiene ahora. Al reanudar empieza de nuevo desde el principio.</p>
+          </>
+        }
+        confirmLabel="Pausar"
+        onConfirm={() => {
+          if (pendingPause) void pauseJob(pendingPause);
+          setPendingPause(null);
+        }}
+        onCancel={() => setPendingPause(null)}
+      />
+
       <p aria-live="polite" className="sr-only">
         {announcement}
       </p>
@@ -366,7 +403,20 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
               : "Cargando…"}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {isAdmin && loaded && !queuePaused && (
+            <button
+              type="button"
+              onClick={() =>
+                void runAction(() => client.setQueuePaused(true), "No se pudo pausar el procesamiento.")
+              }
+              title="No empieza ninguna transcripción nueva; las que ya se están procesando terminan."
+              className={btnSecondary}
+            >
+              <IconPause className="h-4 w-4" />
+              Pausar procesamiento
+            </button>
+          )}
           <button type="button" onClick={() => void fetchJobs()} className={btnSecondary}>
             <IconRefresh className="h-4 w-4" />
             Actualizar
@@ -419,6 +469,23 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
             </button>
           ))}
         </div>
+        {isAdmin && (
+          <div role="group" aria-label="De quién" className="flex shrink-0">
+            {[false, true].map((value) => (
+              <button
+                key={String(value)}
+                type="button"
+                aria-pressed={mine === value}
+                onClick={() => setMine(value)}
+                className={`min-h-9 border px-3 py-1.5 text-sm font-medium ${focusRing} ${
+                  value ? "-ml-px rounded-r-lg" : "rounded-l-lg"
+                } ${mine === value ? `relative ${toggleOn}` : toggleOff}`}
+              >
+                {value ? "Mías" : "De todos"}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="ml-auto flex shrink-0 items-center gap-2">
           <label htmlFor="jobs-sort" className="text-sm text-ink-700 dark:text-ink-300">
             Ordenar
@@ -537,6 +604,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
         <ul className="mt-1 space-y-2.5" aria-label="Transcripciones">
           {sortedJobs.map((job) => {
             const isActive = ACTIVE_STATUSES.has(job.status);
+            const held = isHeld(job);
             const isSelected = job.id === selectedJobId;
             const kind = resolveMediaKind(job.media_type, job.original_filename);
             const el = elapsedInfo(job, now);
@@ -606,6 +674,12 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                       {job.original_filename}
                     </button>
                     <p className="mt-0.5 text-sm text-ink-600 dark:text-ink-400 sm:truncate">
+                      {isAdmin && (
+                        <span className="font-medium text-ink-800 dark:text-ink-200">
+                          {job.owner_label ?? "Sin dueño"}
+                          {" · "}
+                        </span>
+                      )}
                       {summaryLine(job)}
                       {(job.edited_segments ?? 0) > 0 && (
                         <>
@@ -630,8 +704,12 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                       <div className="mt-2 max-w-md">
                         <div className="flex justify-between gap-2 text-xs text-ink-700 dark:text-ink-300">
                           <span className="truncate">
-                            {job.status === "queued"
+                            {held
+                              ? "En pausa"
+                              : job.status === "queued"
                               ? "En cola, esperando turno"
+                              : job.is_paused && job.status === "running"
+                              ? "Pausando…"
                               : job.status === "cancelling"
                               ? "Cancelando…"
                               : stageLabel(job.stage)}
@@ -668,7 +746,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                   <div className="hidden shrink-0 flex-col items-end gap-0.5 text-right sm:flex">
                     <span className={`flex items-center gap-1.5 text-sm font-medium ${STATUS_TEXT_CLASS[job.status]}`}>
                       <span aria-hidden="true" className={`h-2 w-2 rounded-full ${STATUS_DOT_CLASS[job.status]}`} />
-                      {STATUS_LABEL[job.status]}
+                      {jobStatusLabel(job)}
                     </span>
                     <time
                       dateTime={job.created_at}
@@ -680,6 +758,21 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                   </div>
 
                   <div className="relative z-10 flex shrink-0 items-center gap-1">
+                    {(job.status === "queued" || job.status === "running") && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (job.is_paused)
+                            void runAction(() => client.resumeJob(job.id), "No se pudo reanudar.");
+                          else if (job.status === "running") setPendingPause(job);
+                          else void pauseJob(job);
+                        }}
+                        className={btnSecondarySm}
+                      >
+                        {job.is_paused ? "Reanudar" : "Pausar"}
+                        <span className="sr-only"> {job.original_filename}</span>
+                      </button>
+                    )}
                     {isActive && job.status !== "cancelling" && (
                       <button
                         type="button"
@@ -699,7 +792,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                 </div>
                 {/* Status for small screens, where the right column is hidden */}
                 <p className="mt-1 flex items-center gap-1.5 pl-[4.5rem] text-xs sm:hidden">
-                  <span className={`font-medium ${STATUS_TEXT_CLASS[job.status]}`}>{STATUS_LABEL[job.status]}</span>
+                  <span className={`font-medium ${STATUS_TEXT_CLASS[job.status]}`}>{jobStatusLabel(job)}</span>
                   <span className="text-ink-600 dark:text-ink-400">· {relativeTime(job.created_at, now)}</span>
                 </p>
               </li>

@@ -96,6 +96,13 @@ export const STATUS_LABEL: Record<JobStatus, string> = {
   cancelled: "Cancelada",
 };
 
+/** Status as people see it: a pause is not a status of its own for the server. */
+export function jobStatusLabel(job: { status: JobStatus; is_paused?: boolean }): string {
+  if (job.is_paused && job.status === "queued") return "En pausa";
+  if (job.is_paused && job.status === "running") return "Pausando";
+  return STATUS_LABEL[job.status];
+}
+
 export function statusLabel(status: string): string {
   return (STATUS_LABEL as Record<string, string>)[status] ?? status;
 }

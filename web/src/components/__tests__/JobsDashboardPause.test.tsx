@@ -1,0 +1,146 @@
+// @vitest-environment jsdom
+import React, { act } from "react";
+import { createRoot, Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Audio2TextClient, JobSummary } from "../../api/client";
+import { JobsDashboardView } from "../JobsDashboardView";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+});
+
+const job = (overrides: Partial<JobSummary>): JobSummary =>
+  ({
+    id: "j1",
+    status: "queued",
+    stage: null,
+    progress_pct: 0,
+    original_filename: "reunion.wav",
+    media_type: "audio",
+    created_at: "2026-12-10T10:00:00Z",
+    updated_at: "2026-12-10T10:00:00Z",
+    is_favorite: false,
+    ...overrides,
+  }) as JobSummary;
+
+const flush = () =>
+  act(async () => {
+    await new Promise((r) => setTimeout(r, 0));
+  });
+
+const button = (text: string) =>
+  Array.from(host.querySelectorAll<HTMLButtonElement>("button, [role=radio]")).find((b) =>
+    (b.textContent ?? "").trim().startsWith(text)
+  ) as HTMLButtonElement | undefined;
+
+async function click(text: string) {
+  const b = button(text);
+  if (!b) throw new Error(`no button "${text}" in: ${host.textContent}`);
+  act(() => b.click());
+  await flush();
+}
+
+async function show(item: JobSummary, opts: { isAdmin?: boolean; queuePaused?: boolean } = {}) {
+  const client = {
+    listJobs: vi.fn(async () => ({ items: [item], total: 1, queue_paused: opts.queuePaused ?? false })),
+    pauseJob: vi.fn(async () => item),
+    resumeJob: vi.fn(async () => item),
+    setQueuePaused: vi.fn(async (paused: boolean) => ({ queue_paused: paused })),
+  };
+  const onQueuePausedChange = vi.fn();
+  act(() =>
+    root.render(
+      <JobsDashboardView
+        client={client as unknown as Audio2TextClient}
+        selectedJobId={null}
+        onOpenJobInEditor={vi.fn()}
+        onOpenMetrics={vi.fn()}
+        onNewTranscription={vi.fn()}
+        refreshSignal={0}
+        isAdmin={opts.isAdmin}
+        onQueuePausedChange={onQueuePausedChange}
+      />
+    )
+  );
+  await flush();
+  return { client, onQueuePausedChange };
+}
+
+describe("JobsDashboardView pause and resume", () => {
+  it("pauses a queued job at once", async () => {
+    const { client } = await show(job({ status: "queued" }));
+    await click("Pausar");
+    expect(client.pauseJob).toHaveBeenCalledWith("j1");
+  });
+
+  it("warns that a running job starts over, and pauses it only when confirmed", async () => {
+    const { client } = await show(job({ status: "running", progress_pct: 60 }));
+    await click("Pausar");
+    expect(client.pauseJob).not.toHaveBeenCalled();
+    const dialog = host.querySelector("[role=alertdialog]")!;
+    expect(dialog.textContent).toContain("Se detiene ahora. Al reanudar empieza de nuevo desde el principio.");
+    const confirm = Array.from(dialog.querySelectorAll("button")).find((b) => b.textContent === "Pausar")!;
+    act(() => confirm.click());
+    await flush();
+    expect(client.pauseJob).toHaveBeenCalledWith("j1");
+    expect(host.querySelector("[role=alertdialog]")).toBeNull();
+  });
+
+  it("shows a held job as paused and resumes it", async () => {
+    const { client } = await show(job({ status: "queued", is_paused: true }));
+    expect(host.textContent).toContain("En pausa");
+    expect(host.textContent).not.toContain("esperando turno");
+    expect(button("Pausar")).toBeUndefined();
+    await click("Reanudar");
+    expect(client.resumeJob).toHaveBeenCalledWith("j1");
+  });
+
+  it("offers neither on a job that ended", async () => {
+    await show(job({ status: "completed" }));
+    expect(button("Pausar")).toBeUndefined();
+    expect(button("Reanudar")).toBeUndefined();
+  });
+});
+
+describe("JobsDashboardView for the administrator", () => {
+  it("shows whose each job is, filters by mine and pauses the queue", async () => {
+    const { client, onQueuePausedChange } = await show(job({ owner_label: "ana" }), { isAdmin: true });
+    expect(host.textContent).toContain("ana");
+    expect(client.listJobs).toHaveBeenLastCalledWith(expect.objectContaining({ mine: false }));
+    await click("Mías");
+    expect(client.listJobs).toHaveBeenLastCalledWith(expect.objectContaining({ mine: true }));
+    await click("Pausar procesamiento");
+    expect(client.setQueuePaused).toHaveBeenCalledWith(true);
+    expect(onQueuePausedChange).toHaveBeenLastCalledWith(false); // what the list said after the change
+  });
+
+  it("names the jobs whose key no longer exists", async () => {
+    await show(job({ owner_label: null }), { isAdmin: true });
+    expect(host.textContent).toContain("Sin dueño");
+  });
+
+  it("is not offered to users", async () => {
+    await show(job({}));
+    expect(button("Mías")).toBeUndefined();
+    expect(button("Pausar procesamiento")).toBeUndefined();
+    expect(host.textContent).not.toContain("Sin dueño");
+  });
+
+  it("does not offer to pause a queue that is already paused", async () => {
+    const { onQueuePausedChange } = await show(job({}), { isAdmin: true, queuePaused: true });
+    expect(onQueuePausedChange).toHaveBeenLastCalledWith(true);
+    expect(button("Pausar procesamiento")).toBeUndefined();
+  });
+});
