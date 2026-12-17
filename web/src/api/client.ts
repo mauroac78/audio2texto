@@ -381,7 +381,7 @@ export class Audio2TextClient {
   }
 
   listJobs(
-    params: { limit?: number; offset?: number; status?: string; q?: string; favorite?: boolean; mine?: boolean } = {}
+    params: { limit?: number; offset?: number; status?: string; q?: string; favorite?: boolean; mine?: boolean; ownerId?: string } = {}
   ): Promise<{
     items: JobSummary[];
     total: number;
@@ -394,6 +394,7 @@ export class Audio2TextClient {
     if (params.q) qs.set("q", params.q);
     if (params.favorite) qs.set("favorite", "true");
     if (params.mine) qs.set("mine", "true");
+    if (params.ownerId) qs.set("owner_id", params.ownerId);
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return this.request(`/jobs${suffix}`);
   }

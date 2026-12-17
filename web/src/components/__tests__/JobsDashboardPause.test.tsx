@@ -57,6 +57,13 @@ async function show(item: JobSummary, opts: { isAdmin?: boolean; queuePaused?: b
     listJobs: vi.fn(async () => ({ items: [item], total: 1, queue_paused: opts.queuePaused ?? false })),
     pauseJob: vi.fn(async () => item),
     resumeJob: vi.fn(async () => item),
+    listKeys: vi.fn(async () => ({
+      items: [
+        { id: "me", label: "jefa", key_prefix: "a2t_aaaa", is_active: true, is_current: true },
+        { id: "k1", label: "ana", key_prefix: "a2t_bbbb", is_active: true, is_current: false },
+        { id: "k2", label: "ana", key_prefix: "a2t_cccc", is_active: false, is_current: false },
+      ],
+    })),
     setQueuePaused: vi.fn(async (paused: boolean) => ({ queue_paused: paused })),
   };
   const onQueuePausedChange = vi.fn();
@@ -115,12 +122,34 @@ describe("JobsDashboardView pause and resume", () => {
 });
 
 describe("JobsDashboardView for the administrator", () => {
-  it("shows whose each job is, filters by mine and pauses the queue", async () => {
+  it("filters by user, telling apart two with the same name", async () => {
+    const { client } = await show(job({ owner_label: "ana" }), { isAdmin: true });
+    const select = host.querySelector<HTMLSelectElement>("#jobs-owner")!;
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual([
+      "Todos",
+      "Mías (jefa)",
+      "ana · a2t_bbbb…",
+      "ana · a2t_cccc… (anulada)",
+    ]);
+    const choose = async (value: string) => {
+      act(() => {
+        select.value = value;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await flush();
+    };
+    await choose("k2");
+    expect(client.listJobs).toHaveBeenLastCalledWith(expect.objectContaining({ mine: false, ownerId: "k2" }));
+    await choose("mine");
+    expect(client.listJobs).toHaveBeenLastCalledWith(expect.objectContaining({ mine: true, ownerId: undefined }));
+    await choose("all");
+    expect(client.listJobs).toHaveBeenLastCalledWith(expect.objectContaining({ mine: false, ownerId: undefined }));
+  });
+
+  it("shows whose each job is and pauses the queue", async () => {
     const { client, onQueuePausedChange } = await show(job({ owner_label: "ana" }), { isAdmin: true });
     expect(host.textContent).toContain("ana");
     expect(client.listJobs).toHaveBeenLastCalledWith(expect.objectContaining({ mine: false }));
-    await click("Mías");
-    expect(client.listJobs).toHaveBeenLastCalledWith(expect.objectContaining({ mine: true }));
     await click("Pausar procesamiento");
     expect(client.setQueuePaused).toHaveBeenCalledWith(true);
     expect(onQueuePausedChange).toHaveBeenLastCalledWith(false); // what the list said after the change
@@ -132,8 +161,9 @@ describe("JobsDashboardView for the administrator", () => {
   });
 
   it("is not offered to users", async () => {
-    await show(job({}));
-    expect(button("Mías")).toBeUndefined();
+    const { client } = await show(job({}));
+    expect(host.querySelector("#jobs-owner")).toBeNull();
+    expect(client.listKeys).not.toHaveBeenCalled();
     expect(button("Pausar procesamiento")).toBeUndefined();
     expect(host.textContent).not.toContain("Sin dueño");
   });

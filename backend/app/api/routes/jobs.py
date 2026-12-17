@@ -140,6 +140,7 @@ def list_jobs_endpoint(
     q: str | None = Query(default=None, max_length=200),
     favorite: bool | None = Query(default=None),
     mine: bool = Query(default=False, description="Only the jobs created with the key that asks"),
+    owner_id: str | None = Query(default=None, max_length=36, description="Only the jobs of this key"),
     owner: ApiKey = Depends(require_api_key),
     session: Session = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
@@ -154,6 +155,7 @@ def list_jobs_endpoint(
         q=q,
         favorite=favorite,
         mine=mine,
+        owner_id=owner_id,
     )
     labels = owner_labels(session, items) if owner.is_admin else {}
     return JobListResponse(

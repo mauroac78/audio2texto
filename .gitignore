@@ -58,3 +58,7 @@ venv/
 # impeccable: consentimiento local y caché
 .impeccable/config.local.json
 .impeccable/hook.cache.json
+
+# API keys saved by hand: never in the repository, which is public
+claves*.txt
+api-key*.txt

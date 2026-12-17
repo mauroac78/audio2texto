@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ConfirmDialog } from "./ConfirmDialog";
 import { FavoriteButton } from "./FavoriteButton";
 import { Menu } from "./Menu";
-import { Audio2TextClient, JobSummary } from "../api/client";
+import { ApiKeyInfo, Audio2TextClient, JobSummary } from "../api/client";
 import { IconAlert, IconAudioFile, IconMore, IconPause, IconPencil, IconPlus, IconRefresh, IconSearch, IconVideoFile } from "./icons";
 import { resolveMediaKind } from "../lib/mediaKind";
 import { PendingFavorites, settlePendingFavorite, withPendingFavorite } from "../lib/favorites";
@@ -18,7 +18,7 @@ import {
 } from "../lib/progress";
 import { formatClock, formatDateTime, jobStatusLabel, languageName, relativeTime, STATUS_LABEL } from "../lib/format";
 import { describeError, messageForCode } from "../lib/errors";
-import { btnPrimary, btnSecondary, btnSecondarySm, focusRing, inputBase, toggleOff, toggleOn } from "../lib/ui";
+import { btnPrimary, btnSecondary, btnSecondarySm, focusRing, inputBase } from "../lib/ui";
 import { Wave } from "./Wave";
 
 interface JobsDashboardViewProps {
@@ -29,7 +29,7 @@ interface JobsDashboardViewProps {
   onNewTranscription: () => void;
   onCountsChange?: (counts: { total: number; active: number }) => void;
   refreshSignal: number;
-  /** Shows whose each job is, the "Mías" filter and the pause of the whole queue */
+  /** Shows whose each job is, the filter by user and the pause of the whole queue */
   isAdmin?: boolean;
   onQueuePausedChange?: (paused: boolean) => void;
 }
@@ -129,7 +129,9 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<{ message: string; detail: string | null } | null>(null);
   const [pendingDelete, setPendingDelete] = useState<JobSummary[] | null>(null);
-  const [mine, setMine] = useState(false);
+  /** "all", "mine" or the id of somebody's key */
+  const [ownerFilter, setOwnerFilter] = useState("all");
+  const [owners, setOwners] = useState<ApiKeyInfo[]>([]);
   const [queuePaused, setQueuePaused] = useState(false);
   const [pendingPause, setPendingPause] = useState<JobSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -156,7 +158,8 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
             status: serverStatus,
             q,
             favorite: filter === "favorites",
-            mine,
+            mine: ownerFilter === "mine",
+            ownerId: ownerFilter === "all" || ownerFilter === "mine" ? undefined : ownerFilter,
           })
         )
       );
@@ -190,7 +193,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
       setLoaded(true);
       setLoadError(null);
 
-      if (filter === "all" && !q && !mine) {
+      if (filter === "all" && !q && ownerFilter === "all") {
         onCountsChangeRef.current?.({
           total: respTotal,
           active: rawItems.filter(isInProgress).length,
@@ -200,17 +203,35 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
       // Polling keeps going; the message says the list may be stale
       setLoadError(describeError(err, "No se pudo actualizar la lista.").message);
     }
-  }, [client, filter, search, pages, mine]);
+  }, [client, filter, search, pages, ownerFilter]);
 
   useEffect(() => {
     void fetchJobs();
   }, [fetchJobs, refreshSignal]);
 
+  useEffect(() => {
+    if (!isAdmin) return;
+    let cancelled = false;
+    client
+      .listKeys()
+      .then((r) => {
+        if (!cancelled) setOwners(r.items);
+      })
+      .catch(() => {
+        // Without the names the list still works, with "Todos" and "Mías"
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [client, isAdmin]);
+  const ownKey = owners.find((k) => k.is_current);
+  const isFiltered = search !== "" || filter !== "all" || ownerFilter !== "all";
+
   // A new filter or search starts from the first page and clears the selection
   useEffect(() => {
     setPages(1);
     setSelected(new Set());
-  }, [filter, search, mine]);
+  }, [filter, search, ownerFilter]);
 
   const hasActive = jobs.some((j) => ACTIVE_STATUSES.has(j.status));
   // Paused jobs change only when somebody resumes them, maybe from another window: look less often
@@ -471,20 +492,28 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
           ))}
         </div>
         {isAdmin && (
-          <div role="group" aria-label="De quién" className="flex shrink-0">
-            {[false, true].map((value) => (
-              <button
-                key={String(value)}
-                type="button"
-                aria-pressed={mine === value}
-                onClick={() => setMine(value)}
-                className={`min-h-9 border px-3 py-1.5 text-sm font-medium ${focusRing} ${
-                  value ? "-ml-px rounded-r-lg" : "rounded-l-lg"
-                } ${mine === value ? `relative ${toggleOn}` : toggleOff}`}
-              >
-                {value ? "Mías" : "De todos"}
-              </button>
-            ))}
+          <div className="flex min-w-0 items-center gap-2">
+            <label htmlFor="jobs-owner" className="text-sm text-ink-700 dark:text-ink-300">
+              Usuario
+            </label>
+            <select
+              id="jobs-owner"
+              value={ownerFilter}
+              onChange={(e) => setOwnerFilter(e.target.value)}
+              className={`${inputBase} w-auto min-w-0 max-w-[16rem] py-2 pl-3 pr-8`}
+            >
+              <option value="all">Todos</option>
+              <option value="mine">{ownKey ? `Mías (${ownKey.label})` : "Mías"}</option>
+              {owners
+                .filter((k) => !k.is_current)
+                .map((k) => (
+                  <option key={k.id} value={k.id}>
+                    {k.label}
+                    {owners.some((o) => o.id !== k.id && o.label === k.label) ? ` · ${k.key_prefix}…` : ""}
+                    {k.is_active ? "" : " (anulada)"}
+                  </option>
+                ))}
+            </select>
           </div>
         )}
         <div className="ml-auto flex shrink-0 items-center gap-2">
@@ -578,18 +607,19 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
         </ul>
       ) : sortedJobs.length === 0 ? (
         <div className="mt-4 rounded-xl border border-dashed border-ink-300 bg-white px-6 py-14 text-center dark:border-ink-700 dark:bg-ink-900/60">
-          {!(search || filter !== "all") && <Wave className="mx-auto mb-4 h-8 w-28" />}
+          {!isFiltered && <Wave className="mx-auto mb-4 h-8 w-28" />}
           <p className="text-sm text-ink-700 dark:text-ink-300">
-            {search || filter !== "all"
+            {isFiltered
               ? "Ninguna transcripción coincide con la búsqueda o el filtro."
               : "Todavía no hay transcripciones."}
           </p>
-          {search || filter !== "all" ? (
+          {isFiltered ? (
             <button
               type="button"
               onClick={() => {
                 setSearch("");
                 setFilter("all");
+                setOwnerFilter("all");
               }}
               className={`${btnSecondary} mt-4`}
             >

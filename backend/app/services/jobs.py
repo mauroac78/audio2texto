@@ -725,6 +725,7 @@ def list_jobs(
     q: str | None = None,
     favorite: bool | None = None,
     mine: bool = False,
+    owner_id: str | None = None,
 ) -> tuple[list[Job], int]:
     base = select(Job)
     count_q = select(func.count(Job.id))
@@ -732,6 +733,9 @@ def list_jobs(
     if mine or not _sees_every_job(owner, settings):
         base = base.where(Job.owner_key_id == owner.id)
         count_q = count_q.where(Job.owner_key_id == owner.id)
+    if owner_id:  # on top of the rule above: it narrows what the key sees, never widens it
+        base = base.where(Job.owner_key_id == owner_id)
+        count_q = count_q.where(Job.owner_key_id == owner_id)
     if status:
         base = base.where(Job.status == status)
         count_q = count_q.where(Job.status == status)

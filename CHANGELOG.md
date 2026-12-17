@@ -7,7 +7,7 @@ Los números siguen [versionado semántico](https://semver.org/lang/es/): el del
 
 ### Nuevo
 
-- **Administrador.** Ve los trabajos de todos con el nombre de quien los subió, y en la pantalla **Usuarios** crea, renombra o anula claves y genera una nueva si alguien pierde la suya (conserva sus trabajos). El menú muestra con qué usuario entraste. Al actualizar, las claves existentes quedan como usuario: hay que elegir un administrador con `keys set-role` (ver el README).
+- **Administrador.** Ve los trabajos de todos con el nombre de quien los subió, los filtra por usuario, y en la pantalla **Usuarios** crea, renombra o anula claves y genera una nueva si alguien pierde la suya (conserva sus trabajos). El menú muestra con qué usuario entraste. Al actualizar, las claves existentes quedan como usuario: hay que elegir un administrador con `keys set-role` (ver el README).
 - **Trabajos privados.** Con `SCOPE_JOBS_BY_KEY=true` cada persona ve solo los suyos; ahora también se puede configurar en Docker.
 - **Pausar y reanudar** una transcripción, o todo el procesamiento (solo el administrador). Una que ya se estaba procesando empieza de nuevo al reanudarla.
 

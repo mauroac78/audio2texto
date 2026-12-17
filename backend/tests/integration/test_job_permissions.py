@@ -144,6 +144,10 @@ def test_lists_show_own_jobs_to_users_and_everything_with_owner_to_admins(world)
     assert listed(world.beto) == {}
     assert listed(world.admin) == {mine: "ana", orphan: None}
     assert listed(world.admin, "?mine=true") == {}
+    assert listed(world.admin, f"?owner_id={world.ana_id}") == {mine: "ana"}
+    assert listed(world.admin, "?owner_id=nobody") == {}
+    # Naming another person does not open their jobs
+    assert listed(world.beto, f"?owner_id={world.ana_id}") == {}
     # Asking for everything does not widen what a user sees
     assert listed(world.beto, "?mine=false") == {}
 
