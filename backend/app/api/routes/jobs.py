@@ -45,6 +45,7 @@ from app.pipeline.frames import read_frames_manifest
 from app.pipeline.peaks import compute_audio_peaks, read_peaks_json, write_peaks_json
 from app.pipeline.result_store import read_result_json, write_result_json
 from app.queue.base import JobQueue
+from app.services.app_settings import is_queue_paused
 from app.services.jobs import (
     cancel_job,
     create_direct_upload_job,
@@ -53,8 +54,10 @@ from app.services.jobs import (
     job_to_detail,
     job_to_summary,
     list_jobs,
+    owner_labels,
     retry_job,
     safe_export_filename,
+    set_job_paused,
 )
 from app.services.storage import StorageService
 from app.services.transcript_edits import (
@@ -136,6 +139,7 @@ def list_jobs_endpoint(
     status: str | None = Query(default=None),
     q: str | None = Query(default=None, max_length=200),
     favorite: bool | None = Query(default=None),
+    mine: bool = Query(default=False, description="Only the jobs created with the key that asks"),
     owner: ApiKey = Depends(require_api_key),
     session: Session = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
@@ -149,8 +153,14 @@ def list_jobs_endpoint(
         status=status,
         q=q,
         favorite=favorite,
+        mine=mine,
     )
-    return JobListResponse(items=[job_to_summary(j) for j in items], total=total)
+    labels = owner_labels(session, items) if owner.is_admin else {}
+    return JobListResponse(
+        items=[job_to_summary(j, owner_label=labels.get(j.owner_key_id)) for j in items],
+        total=total,
+        queue_paused=is_queue_paused(session),
+    )
 
 
 @router.get("/{job_id}", response_model=JobDetail)
@@ -608,6 +618,29 @@ def cancel_job_endpoint(
     job = get_job_or_404(session, job_id, owner, settings)
     updated = cancel_job(session, job, storage)
     return job_to_summary(updated)
+
+
+@router.post("/{job_id}/pause", response_model=JobSummary)
+def pause_job_endpoint(
+    job_id: str,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+) -> JobSummary:
+    """Hold a queued job, or stop a running one (it starts over when it is resumed)."""
+    job = get_job_or_404(session, job_id, owner, settings)
+    return job_to_summary(set_job_paused(session, job, True))
+
+
+@router.post("/{job_id}/resume", response_model=JobSummary)
+def resume_job_endpoint(
+    job_id: str,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+) -> JobSummary:
+    job = get_job_or_404(session, job_id, owner, settings)
+    return job_to_summary(set_job_paused(session, job, False))
 
 
 @router.post("/{job_id}/retry", response_model=JobSummary, status_code=202)

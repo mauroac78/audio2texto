@@ -9,8 +9,14 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 
 from app.core.config import get_settings
-from app.core.security import create_api_key, list_api_keys, revoke_api_key
-from app.db.models import Job, TERMINAL_JOB_STATUSES
+from app.core.security import (
+    active_admin_ids,
+    create_api_key,
+    list_api_keys,
+    revoke_api_key,
+    set_api_key_role,
+)
+from app.db.models import API_KEY_ROLES, Job, TERMINAL_JOB_STATUSES
 from app.db.session import create_db_engine, create_session_factory, init_db
 
 
@@ -22,9 +28,15 @@ def _build_parser() -> argparse.ArgumentParser:
     keys_sub = keys_p.add_subparsers(dest="keys_action", required=True)
     create_p = keys_sub.add_parser("create", help="Create a new API key")
     create_p.add_argument("--label", required=True, help="Human-readable label")
+    create_p.add_argument(
+        "--admin", action="store_true", help="Administrator: sees every job, manages keys and the queue"
+    )
     keys_sub.add_parser("list", help="List API keys")
     revoke_p = keys_sub.add_parser("revoke", help="Revoke an API key by ID")
     revoke_p.add_argument("key_id", help="API key UUID")
+    role_p = keys_sub.add_parser("set-role", help="Make an existing key an administrator or a user")
+    role_p.add_argument("key_id", help="API key UUID")
+    role_p.add_argument("role", choices=API_KEY_ROLES)
 
     jobs_p = sub.add_parser("jobs", help="Manage stored jobs")
     jobs_sub = jobs_p.add_subparsers(dest="jobs_action", required=True)
@@ -64,6 +76,15 @@ def _cmd_doctor() -> int:
     return 0 if (ffmpeg_path and ffprobe_path) else 1
 
 
+def _warn_if_no_admin(session) -> None:
+    if not active_admin_ids(session):
+        print(
+            "Warning: there is no active administrator key. Create one with "
+            "'keys create --label NAME --admin' or 'keys set-role KEY_ID admin'.",
+            file=sys.stderr,
+        )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -86,15 +107,17 @@ def main(argv: list[str] | None = None) -> int:
         with Session() as session:
             if args.command == "keys":
                 if args.keys_action == "create":
-                    record, raw = create_api_key(session, label=args.label)
-                    print(f"Created key {record.id} ({record.label})")
+                    record, raw = create_api_key(
+                        session, label=args.label, role="admin" if args.admin else None
+                    )
+                    print(f"Created key {record.id} ({record.label}, {record.role})")
                     print(f"API Key (shown once): {raw}")
                     return 0
                 if args.keys_action == "list":
                     keys = list_api_keys(session)
                     for k in keys:
                         state = "active" if k.is_active else "revoked"
-                        print(f"{k.id}  {k.key_prefix}  {state:7s}  {k.label}")
+                        print(f"{k.id}  {k.key_prefix}  {state:7s}  {k.role:5s}  {k.label}")
                     return 0
                 if args.keys_action == "revoke":
                     ok = revoke_api_key(session, args.key_id)
@@ -102,6 +125,15 @@ def main(argv: list[str] | None = None) -> int:
                         print(f"Key not found: {args.key_id}", file=sys.stderr)
                         return 1
                     print(f"Key revoked: {args.key_id}")
+                    _warn_if_no_admin(session)
+                    return 0
+                if args.keys_action == "set-role":
+                    changed = set_api_key_role(session, args.key_id, args.role)
+                    if changed is None:
+                        print(f"Key not found: {args.key_id}", file=sys.stderr)
+                        return 1
+                    print(f"Key {changed.id} ({changed.label}) is now {changed.role}")
+                    _warn_if_no_admin(session)
                     return 0
 
             if args.command == "jobs" and args.jobs_action == "purge":

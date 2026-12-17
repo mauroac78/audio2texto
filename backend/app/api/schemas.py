@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, Field, model_validator
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints, model_validator
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -78,6 +78,10 @@ class JobSummary(BaseModel):
     started_at: UtcDatetime | None = None
     completed_at: UtcDatetime | None = None
     duplicate_of_active: bool = False
+    # With status "queued": waiting until somebody resumes it. With "running": being stopped.
+    is_paused: bool = False
+    # Label of the key that created the job; filled in only when an administrator lists jobs
+    owner_label: str | None = None
     is_favorite: bool = False
     edited_segments: int = 0
     duration_seconds: float | None = None
@@ -107,6 +111,43 @@ class JobDetail(JobSummary):
 class JobListResponse(BaseModel):
     items: list[JobSummary]
     total: int
+    queue_paused: bool = False
+
+
+class ApiKeyInfo(BaseModel):
+    id: str
+    label: str
+    key_prefix: str
+    role: Literal["user", "admin"]
+    is_active: bool
+    # The key this request was made with
+    is_current: bool = False
+    created_at: UtcDatetime
+    last_used_at: UtcDatetime | None = None
+    revoked_at: UtcDatetime | None = None
+
+
+class ApiKeyListResponse(BaseModel):
+    items: list[ApiKeyInfo]
+
+
+class ApiKeyCreateRequest(BaseModel):
+    label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    role: Literal["user", "admin"] = "user"
+
+
+class ApiKeyCreateResponse(BaseModel):
+    key: ApiKeyInfo
+    # Shown once: only its hash is stored
+    api_key: str
+
+
+class ApiKeyRoleRequest(BaseModel):
+    role: Literal["user", "admin"]
+
+
+class QueueStateResponse(BaseModel):
+    queue_paused: bool
 
 
 class HealthResponse(BaseModel):

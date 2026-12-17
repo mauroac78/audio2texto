@@ -33,6 +33,10 @@ class SQLiteJobQueue(BaseSQLJobQueue):
                         WHERE id = (
                             SELECT id FROM jobs
                             WHERE status = 'queued' AND depends_on_job_id IS NULL
+                              AND NOT is_paused
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM app_settings WHERE key = 'queue_paused' AND value = 'true'
+                              )
                             ORDER BY created_at ASC
                             LIMIT 1
                         )

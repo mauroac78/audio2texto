@@ -4,9 +4,11 @@ import sys
 from typing import Any
 
 from fastapi import APIRouter, Depends
+from sqlalchemy.orm import Session
 
 from app.api.deps import (
     get_app_settings,
+    get_db,
     get_job_queue,
     get_model_manager,
     get_storage,
@@ -19,6 +21,7 @@ from app.db.models import ApiKey
 from app.models.manager import ModelManager
 from app.pipeline.media import get_ffmpeg_version
 from app.queue.base import JobQueue
+from app.services.app_settings import is_queue_paused
 from app.services.storage import StorageService
 from app.version import app_version
 
@@ -32,11 +35,12 @@ def health() -> HealthResponse:
 
 @router.get("/system/status")
 def system_status(
-    _key: ApiKey = Depends(require_api_key),
+    key: ApiKey = Depends(require_api_key),
     settings: Settings = Depends(get_app_settings),
     model_manager: ModelManager = Depends(get_model_manager),
     storage: StorageService = Depends(get_storage),
     queue: JobQueue = Depends(get_job_queue),
+    session: Session = Depends(get_db),
 ) -> dict[str, Any]:
     # A separate worker (Docker) records the settings it really uses; the API's own DEVICE and
     # COMPUTE_TYPE are only right when the worker runs inside the API process.
@@ -54,6 +58,9 @@ def system_status(
         "ffmpeg_version": get_ffmpeg_version(),
         "free_disk_bytes": storage.free_disk_bytes(),
         "queue_length": queue.queue_length(),
+        "queue_paused": is_queue_paused(session),
+        # Role of the key that asks: the web shows the administrator's screens with it
+        "role": key.role,
         "capabilities": model_manager.get_capabilities(),
         "licenses": model_manager.get_license_summary(),
     }

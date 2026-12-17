@@ -91,3 +91,50 @@ def test_cli_keys_create_list_revoke(tmp_path, capsys, monkeypatch):
     assert rc == 0
     assert "revoked" in capsys.readouterr().out.lower()
     get_settings.cache_clear()
+
+
+def test_first_key_is_admin_and_later_ones_are_users(tmp_path):
+    engine = create_db_engine(f"sqlite:///{(tmp_path / 'roles.db').as_posix()}")
+    init_db(engine)
+    with create_session_factory(engine)() as session:
+        first, _ = create_api_key(session, label="primera")
+        second, _ = create_api_key(session, label="segunda")
+        assert (first.role, second.role) == ("admin", "user")
+        assert create_api_key(session, label="tercera", role="admin")[0].is_admin
+    engine.dispose()
+
+
+def test_cli_creates_admins_and_changes_roles(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("DATABASE_URL", "")
+    from app.core.config import get_settings
+
+    get_settings.cache_clear()
+
+    def role_of(label: str) -> str:
+        capsys.readouterr()
+        assert cli_main(["keys", "list"]) == 0
+        return next(line.split()[3] for line in capsys.readouterr().out.splitlines() if line.endswith(label))
+
+    def id_of(label: str) -> str:
+        capsys.readouterr()
+        cli_main(["keys", "list"])
+        return next(line.split()[0] for line in capsys.readouterr().out.splitlines() if line.endswith(label))
+
+    assert cli_main(["keys", "create", "--label", "primera"]) == 0
+    assert cli_main(["keys", "create", "--label", "comun"]) == 0
+    assert cli_main(["keys", "create", "--label", "jefa", "--admin"]) == 0
+    assert (role_of("primera"), role_of("comun"), role_of("jefa")) == ("admin", "user", "admin")
+
+    assert cli_main(["keys", "set-role", id_of("comun"), "admin"]) == 0
+    assert role_of("comun") == "admin"
+    assert cli_main(["keys", "set-role", id_of("comun"), "user"]) == 0
+    assert role_of("comun") == "user"
+    assert cli_main(["keys", "set-role", "no-existe", "admin"]) == 1
+
+    # The console is the way out of a lost or leaked key: it may revoke the last administrator, and says so
+    assert cli_main(["keys", "revoke", id_of("jefa")]) == 0
+    assert "administrator" not in capsys.readouterr().err
+    assert cli_main(["keys", "revoke", id_of("primera")]) == 0
+    assert "administrator" in capsys.readouterr().err
+    get_settings.cache_clear()

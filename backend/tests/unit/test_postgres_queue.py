@@ -102,6 +102,8 @@ def test_postgres_claim_next_uses_skip_locked_and_parses_json_and_empty(monkeypa
     sql_upper = " ".join(eng.conn.executed[0][0].upper().split())
     assert "FOR UPDATE SKIP LOCKED" in sql_upper
     assert "WHERE STATUS = 'QUEUED' AND DEPENDS_ON_JOB_ID IS NULL" in sql_upper
+    assert "AND NOT IS_PAUSED" in sql_upper
+    assert "NOT EXISTS ( SELECT 1 FROM APP_SETTINGS WHERE KEY = 'QUEUE_PAUSED' AND VALUE = 'TRUE' )" in sql_upper
     assert "ORDER BY CREATED_AT ASC" in sql_upper
     assert "LIMIT 1" in sql_upper
     assert "RETURNING" in sql_upper

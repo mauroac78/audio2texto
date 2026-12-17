@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api.routes import auth, dedup, health, jobs, uploads
+from app.api.routes import admin, auth, dedup, health, jobs, uploads
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError, register_error_handlers
 from app.version import app_version
@@ -104,6 +104,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(dedup.router, prefix="/api/v1")
     app.include_router(uploads.router, prefix="/api/v1")
     app.include_router(jobs.router, prefix="/api/v1")
+    app.include_router(admin.router, prefix="/api/v1")
 
     if cfg.rate_limit_enabled:
         limiter = SlidingWindowRateLimiter(

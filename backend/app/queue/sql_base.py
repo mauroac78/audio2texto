@@ -4,13 +4,23 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, case, func, select, update
 from sqlalchemy.orm import sessionmaker
 
 from app.db.models import Job
 from app.db.session import create_session_factory
-from app.queue.base import ClaimedJob
+from app.queue.base import ClaimedJob, StopRequest
 from app.services.storage import StorageService
+
+
+_BACK_IN_QUEUE: dict[str, Any] = {
+    "status": "queued",
+    "stage": None,
+    "progress_pct": 0,
+    "worker_id": None,
+    "lease_expires_at": None,
+    "started_at": None,
+}
 
 
 def build_claimed_job(row: Any) -> ClaimedJob:
@@ -93,6 +103,7 @@ class BaseSQLJobQueue:
             if job is None:
                 return
             job.status = "completed"
+            job.is_paused = False
             job.stage = "finalizing"
             job.progress_pct = 100
             job.result_relpath = result_relpath
@@ -123,6 +134,7 @@ class BaseSQLJobQueue:
             if job is None:
                 return
             job.status = "failed"
+            job.is_paused = False
             job.error_code = error_code
             job.error_message = error_message
             if warnings is not None:
@@ -139,16 +151,43 @@ class BaseSQLJobQueue:
             if job is None:
                 return
             job.status = "cancelled"
+            job.is_paused = False
             job.cancel_requested = True
             job.lease_expires_at = None
             job.completed_at = now
             job.updated_at = now
             session.commit()
 
-    def is_cancel_requested(self, job_id: str) -> bool:
+    def stop_requested(self, job_id: str) -> StopRequest | None:
         with self.Session() as session:
             job = session.get(Job, job_id)
-            return bool(job and (job.cancel_requested or job.status == "cancelling"))
+            if job is None:
+                return None
+            if job.cancel_requested or job.status == "cancelling":
+                return "cancel"
+            return "pause" if job.is_paused else None
+
+    def requeue_paused(self, job_id: str, worker_id: str) -> None:
+        """Put back in the queue a job stopped by a pause; the stopped run is not an attempt.
+
+        is_paused is left as it is: if somebody resumed the job meanwhile, it simply runs again.
+        """
+        now = datetime.now(timezone.utc)
+        with self.Session() as session:
+            done = session.execute(
+                update(Job)
+                .where(Job.id == job_id, Job.status == "running", Job.worker_id == worker_id)
+                .values(
+                    **_BACK_IN_QUEUE,
+                    attempts=case((Job.attempts > 0, Job.attempts - 1), else_=0),
+                    updated_at=now,
+                )
+                .execution_options(synchronize_session=False)
+            )
+            session.commit()
+            job = None if done.rowcount else session.get(Job, job_id)
+        if job is not None and job.status == "cancelling":
+            self.mark_cancelled(job_id)  # cancelled while it was being stopped
 
     def reap_expired_leases(self, storage: StorageService) -> int:
         now = datetime.now(timezone.utc)
@@ -182,8 +221,14 @@ class BaseSQLJobQueue:
 
                 if job.status == "cancelling":
                     job.status = "cancelled"
+                    job.is_paused = False
                     job.lease_expires_at = None
                     job.completed_at = now
+                elif job.is_paused and (input_exists or not job.input_relpath):
+                    # It was being stopped by a pause, which is what its owner wanted
+                    for field, value in _BACK_IN_QUEUE.items():
+                        setattr(job, field, value)
+                    job.attempts = max(0, job.attempts - 1)
                 elif job.attempts < self.max_attempts and input_exists:
                     job.status = "queued"
                     job.stage = None
@@ -200,6 +245,7 @@ class BaseSQLJobQueue:
                     job.warnings = warnings
                 else:
                     job.status = "failed"
+                    job.is_paused = False
                     job.error_code = "WORKER_INTERRUPTED"
                     job.error_message = "Worker lease expired and max attempts reached."
                     job.lease_expires_at = None
@@ -212,17 +258,22 @@ class BaseSQLJobQueue:
     def queue_length(self) -> int:
         with self.Session() as session:
             return int(
-                session.scalar(select(func.count(Job.id)).where(Job.status == "queued")) or 0
+                session.scalar(
+                    select(func.count(Job.id)).where(Job.status == "queued", Job.is_paused.is_(False))
+                )
+                or 0
             )
 
     def queue_position(self, job_id: str) -> int | None:
         with self.Session() as session:
             job = session.get(Job, job_id)
-            if job is None or job.status != "queued":
+            if job is None or job.status != "queued" or job.is_paused:
                 return None
             ahead = session.scalar(
                 select(func.count(Job.id)).where(
-                    Job.status == "queued", Job.created_at < job.created_at
+                    Job.status == "queued",
+                    Job.is_paused.is_(False),
+                    Job.created_at < job.created_at,
                 )
             )
             return int(ahead or 0) + 1

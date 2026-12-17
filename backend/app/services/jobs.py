@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import UploadFile
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.api.schemas import JobDetail, JobErrorInfo, JobOptions, JobSummary
@@ -196,7 +196,9 @@ def _job_error_info(job: Job) -> JobErrorInfo | None:
     return JobErrorInfo(code=job.error_code, message=job.error_message or "")
 
 
-def job_to_summary(job: Job, duplicate_of_active: bool = False) -> JobSummary:
+def job_to_summary(
+    job: Job, duplicate_of_active: bool = False, owner_label: str | None = None
+) -> JobSummary:
     return JobSummary(
         id=job.id,
         status=job.status,
@@ -209,6 +211,8 @@ def job_to_summary(job: Job, duplicate_of_active: bool = False) -> JobSummary:
         started_at=job.started_at,
         completed_at=job.completed_at,
         duplicate_of_active=duplicate_of_active,
+        is_paused=bool(job.is_paused),
+        owner_label=owner_label,
         is_favorite=bool(job.is_favorite),
         edited_segments=int(job.edited_segments or 0),
         error=_job_error_info(job),
@@ -231,6 +235,7 @@ def job_to_detail(job: Job, queue: JobQueue, session: Session | None = None) -> 
         created_at=job.created_at,
         updated_at=job.updated_at,
         options=dict(job.options or {}),
+        is_paused=bool(job.is_paused),
         is_favorite=bool(job.is_favorite),
         edited_segments=int(job.edited_segments or 0),
         file_size_bytes=job.file_size_bytes,
@@ -698,6 +703,18 @@ def create_job_from_existing(
     return job
 
 
+def _sees_every_job(owner: ApiKey, settings: Settings) -> bool:
+    return owner.is_admin or not settings.scope_jobs_by_key
+
+
+def owner_labels(session: Session, jobs: list[Job]) -> dict[str | None, str]:
+    ids = {j.owner_key_id for j in jobs if j.owner_key_id}
+    if not ids:
+        return {}
+    rows = session.execute(select(ApiKey.id, ApiKey.label).where(ApiKey.id.in_(ids)))
+    return {key_id: label for key_id, label in rows}
+
+
 def list_jobs(
     session: Session,
     owner: ApiKey,
@@ -707,11 +724,12 @@ def list_jobs(
     status: str | None = None,
     q: str | None = None,
     favorite: bool | None = None,
+    mine: bool = False,
 ) -> tuple[list[Job], int]:
     base = select(Job)
     count_q = select(func.count(Job.id))
 
-    if settings.scope_jobs_by_key:
+    if mine or not _sees_every_job(owner, settings):
         base = base.where(Job.owner_key_id == owner.id)
         count_q = count_q.where(Job.owner_key_id == owner.id)
     if status:
@@ -736,7 +754,7 @@ def get_job_or_404(session: Session, job_id: str, owner: ApiKey, settings: Setti
     job = session.get(Job, job_id)
     if job is None:
         raise AppError("NOT_FOUND", f"Job '{job_id}' not found.", status_code=404)
-    if settings.scope_jobs_by_key and job.owner_key_id != owner.id:
+    if job.owner_key_id != owner.id and not _sees_every_job(owner, settings):
         raise AppError("NOT_FOUND", f"Job '{job_id}' not found.", status_code=404)
     return job
 
@@ -768,19 +786,54 @@ def cancel_job(
             message=f"Job '{job.id}' cannot be cancelled in status '{job.status}'.",
             status_code=409,
         )
-    now = datetime.now(timezone.utc)
-    if job.status == "queued":
-        storage.cleanup_work_dir(job.id)
-        job.status = "cancelled"
-        job.cancel_requested = True
-        job.lease_expires_at = None
-        job.completed_at = now
-    elif job.status in {"running", "cancelling"}:
-        job.status = "cancelling"
-        job.cancel_requested = True
-    job.updated_at = now
+    # The worker may move the job between reading it and writing here (it puts a paused one back in the
+    # queue), so each change applies only to the status it is meant for, and is tried again otherwise
+    for _ in range(3):
+        now = datetime.now(timezone.utc)
+        if job.status == "queued":
+            changes = {
+                "status": "cancelled",
+                "is_paused": False,
+                "lease_expires_at": None,
+                "completed_at": now,
+            }
+        elif job.status in {"running", "cancelling"}:
+            changes = {"status": "cancelling"}
+        else:  # it ended meanwhile
+            return job
+        if _update_job_in_status(
+            session, job, [job.status], cancel_requested=True, updated_at=now, **changes
+        ):
+            if job.status == "cancelled":
+                storage.cleanup_work_dir(job.id)
+            return job
+    raise AppError("CONFLICT", f"Job '{job.id}' is changing; try again.", status_code=409)
+
+
+def _update_job_in_status(session: Session, job: Job, statuses: list[str], **values: Any) -> bool:
+    """Write only if the job is still in one of `statuses`; `job` is reloaded either way."""
+    result = session.execute(
+        update(Job)
+        .where(Job.id == job.id, Job.status.in_(statuses))
+        .values(**values)
+        .execution_options(synchronize_session=False)
+    )
     session.commit()
     session.refresh(job)
+    return result.rowcount == 1
+
+
+def set_job_paused(session: Session, job: Job, paused: bool) -> Job:
+    """Pausing a running job only asks for it: the worker stops it and puts it back in the queue."""
+    now = datetime.now(timezone.utc)
+    if not _update_job_in_status(
+        session, job, ["queued", "running"], is_paused=paused, updated_at=now
+    ):
+        raise AppError(
+            code="JOB_NOT_PAUSABLE",
+            message=f"Job '{job.id}' cannot be paused or resumed in status '{job.status}'.",
+            status_code=409,
+        )
     return job
 
 
@@ -820,6 +873,7 @@ def retry_job(
     job.stage = None
     job.progress_pct = 0
     job.cancel_requested = False
+    job.is_paused = False
     job.attempts = 0
     job.worker_id = None
     job.lease_expires_at = None

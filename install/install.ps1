@@ -1057,7 +1057,7 @@ function Invoke-StageStartApp {
     $keyPattern = 'API Key \(shown once\):\s*(\S+)'
     $onLine = { param($l) $m = [regex]::Match($l, $keyPattern); if ($m.Success) { $captured.Key = $m.Groups[1].Value } }
     $writer = { param($l) Write-Host ($l -replace '(API Key \(shown once\):\s*)\S+', '$1***') -ForegroundColor DarkGray }
-    [void](Invoke-Docker -Arguments ((Get-ComposeArgs) + @('exec', '-T', 'api', 'python', '-m', 'app.cli', 'keys', 'create', '--label', 'instalador')) -StageName $stageName -OnLine $onLine -LogWriter $writer)
+    [void](Invoke-Docker -Arguments ((Get-ComposeArgs) + @('exec', '-T', 'api', 'python', '-m', 'app.cli', 'keys', 'create', '--label', 'instalador', '--admin')) -StageName $stageName -OnLine $onLine -LogWriter $writer)
     if (-not $captured.Key) { throw (New-StageError -Stage $stageName -Message 'No se pudo leer la API key creada.') }
     Write-Utf8NoBom -Path $keyFile -Text ($captured.Key + "`r`n")
     $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
