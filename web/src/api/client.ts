@@ -227,6 +227,26 @@ export interface JobResult {
   reused_from?: Record<string, string | null>;
 }
 
+/** Where the server runs: on Modal audios are processed in Modal's servers, not on this computer. */
+export type Deployment = "local" | "modal";
+
+export interface ServerHealth {
+  status: string;
+  version: string;
+  /** Absent on servers older than 0.7.0, which always run locally. */
+  deployment?: Deployment;
+}
+
+/** Public: answers without a key, so the sign-in screen can say where audios are processed. */
+export async function getServerHealth(
+  baseUrl = "/api/v1",
+  fetchImpl: typeof fetch = fetch.bind(globalThis)
+): Promise<ServerHealth> {
+  const resp = await fetchImpl(`${baseUrl}/health`);
+  if (!resp.ok) throw new ApiClientError(resp.status, "HTTP_ERROR", `HTTP ${resp.status}`, {});
+  return (await resp.json()) as ServerHealth;
+}
+
 export interface SystemStatus {
   /** Device, precision and ASR mode of the worker that transcribes (reported by the worker when it runs apart). */
   device: string;
@@ -246,6 +266,8 @@ export interface SystemStatus {
   role?: ApiKeyRole;
   /** Name of the key in use (absent on older servers). */
   key_label?: string;
+  /** Where the server runs (absent on older servers, which always run locally). */
+  deployment?: Deployment;
   capabilities: {
     asr_models_allowed: string[];
     asr_models_cached: string[];

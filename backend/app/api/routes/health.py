@@ -29,8 +29,8 @@ router = APIRouter(tags=["system"])
 
 
 @router.get("/health", response_model=HealthResponse)
-def health() -> HealthResponse:
-    return HealthResponse(status="ok", version=app_version())
+def health(settings: Settings = Depends(get_app_settings)) -> HealthResponse:
+    return HealthResponse(status="ok", version=app_version(), deployment=settings.deployment)
 
 
 @router.get("/system/status")
@@ -62,6 +62,7 @@ def system_status(
         # Role of the key that asks: the web shows the administrator's screens with it
         "role": key.role,
         "key_label": key.label,
+        "deployment": settings.deployment,
         "capabilities": model_manager.get_capabilities(),
         "licenses": model_manager.get_license_summary(),
     }

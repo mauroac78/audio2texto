@@ -94,3 +94,24 @@ describe("LoginView", () => {
     expect(document.activeElement).toBe(input());
   });
 });
+
+describe("LoginView: where the recordings are processed", () => {
+  const notice = () => host.querySelector("[data-privacy-notice]")!.textContent;
+
+  it("promises this server when it runs locally", () => {
+    act(() => root.render(<LoginView onLogin={() => {}} deployment="local" />));
+    expect(notice()).toBe("Tus grabaciones se procesan en este servidor, sin enviarse a servicios en la nube.");
+  });
+
+  it("warns that Modal processes them and the administrator sees every job", () => {
+    act(() => root.render(<LoginView onLogin={() => {}} deployment="modal" />));
+    expect(notice()).toContain("servidores de Modal");
+    expect(notice()).toContain("puede ver todos los trabajos");
+    expect(notice()).not.toContain("sin enviarse");
+  });
+
+  it("promises nothing until the server says where it runs", () => {
+    act(() => root.render(<LoginView onLogin={() => {}} deployment={null} />));
+    expect(notice()).toBe("");
+  });
+});

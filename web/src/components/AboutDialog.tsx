@@ -1,5 +1,5 @@
 import { KeyboardEvent as ReactKeyboardEvent, ReactNode, useState } from "react";
-import type { SystemStatus } from "../api/client";
+import type { Deployment, SystemStatus } from "../api/client";
 import { APP_NAME, APP_VERSION, CATEGORY_LABEL, commercialUseLabel, THIRD_PARTY_SOFTWARE } from "../lib/legal";
 import { Dialog } from "./Dialog";
 import { IconX } from "./icons";
@@ -18,6 +18,8 @@ const TABS: Array<[Tab, string]> = [
 interface AboutDialogProps {
   open: boolean;
   systemStatus: SystemStatus | null;
+  /** Where the recordings are processed; null while unknown (the privacy section then says nothing). */
+  deployment?: Deployment | null;
   onClose: () => void;
 }
 
@@ -40,7 +42,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-export function AboutDialog({ open, systemStatus, onClose }: AboutDialogProps) {
+export function AboutDialog({ open, systemStatus, deployment = "local", onClose }: AboutDialogProps) {
   const [tab, setTab] = useState<Tab>("about");
 
   if (!open) return null;
@@ -113,11 +115,19 @@ export function AboutDialog({ open, systemStatus, onClose }: AboutDialogProps) {
                 </p>
               </Section>
               <Section title="Privacidad">
-                <p>
-                  Los archivos se procesan localmente en este servidor: el audio, el video, las transcripciones y las
-                  capturas no se envían a servicios externos. La conexión a internet solo se usa para descargar
-                  modelos cuando se instalan.
-                </p>
+                {deployment === "modal" ? (
+                  <p>
+                    Los archivos se procesan en servidores de Modal, en Estados Unidos: el audio, el video, las
+                    transcripciones y las capturas se guardan allí, y la lista de trabajos, en una base de datos de
+                    Neon. Quien administra Audio2text puede ver todos los trabajos.
+                  </p>
+                ) : deployment === "local" ? (
+                  <p>
+                    Los archivos se procesan localmente en este servidor: el audio, el video, las transcripciones y
+                    las capturas no se envían a servicios externos. La conexión a internet solo se usa para
+                    descargar modelos cuando se instalan.
+                  </p>
+                ) : null}
               </Section>
               <Section title="Construido con">
                 <p>

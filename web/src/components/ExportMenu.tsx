@@ -304,7 +304,7 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({
 
           <p className="mt-3 flex items-center gap-1.5 text-xs text-ink-600 dark:text-ink-400">
             <IconShield className="h-3.5 w-3.5 shrink-0 text-brand-700 dark:text-brand-300" />
-            Se genera acá, sin pasar por servicios en la nube.
+            Se genera en el servidor de Audio2text, sin pasar por otros servicios.
           </p>
           <p role="status" className="mt-1 min-h-5 text-xs text-ink-700 dark:text-ink-300">
             {status}

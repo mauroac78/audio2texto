@@ -1,13 +1,15 @@
 import React, { useRef, useState } from "react";
-import { Audio2TextClient } from "../api/client";
+import { Audio2TextClient, Deployment } from "../api/client";
 import { API_KEY_PREFIX, loginErrorMessage, normalizeApiKey } from "../lib/apiKey";
 import { ThemeMode } from "../lib/theme";
 import { AboutDialog } from "./AboutDialog";
 import { BrandLogo } from "./BrandLogo";
-import { IconAlert, IconCheck, IconCopy, IconEye, IconEyeOff, IconMoon, IconShield, IconSun } from "./icons";
+import { IconAlert, IconCheck, IconCopy, IconEye, IconEyeOff, IconInfo, IconMoon, IconShield, IconSun } from "./icons";
 
 interface LoginViewProps {
   onLogin: (apiKey: string, label: string, remember: boolean) => void;
+  /** Where audios are processed; null while the server has not said (nothing is promised then). */
+  deployment?: Deployment | null;
   theme?: ThemeMode;
   onToggleTheme?: () => void;
 }
@@ -82,7 +84,19 @@ function CommandBlock({ command }: { command: string }) {
   );
 }
 
-export const LoginView: React.FC<LoginViewProps> = ({ onLogin, theme = "light", onToggleTheme }) => {
+/** What the sign-in screen promises about the recordings, by where the server runs. */
+export function privacyNotice(deployment: Deployment): string {
+  return deployment === "modal"
+    ? "Tus grabaciones se procesan en servidores de Modal, en Estados Unidos. Quien administra Audio2text puede ver todos los trabajos."
+    : "Tus grabaciones se procesan en este servidor, sin enviarse a servicios en la nube.";
+}
+
+export const LoginView: React.FC<LoginViewProps> = ({
+  onLogin,
+  deployment = "local",
+  theme = "light",
+  onToggleTheme,
+}) => {
   const [apiKey, setApiKey] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -126,9 +140,21 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, theme = "light", 
           <h1>
             <BrandLogo wordmark size="lg" />
           </h1>
-          <p className="mt-5 flex gap-2.5 text-sm font-medium leading-snug text-ink-800 dark:text-ink-200">
-            <IconShield className="mt-px h-5 w-5 shrink-0 text-brand-600 dark:text-brand-400" />
-            Tus grabaciones se procesan en este servidor, sin enviarse a servicios en la nube.
+          {/* Reserved height, so the form does not jump when the server answers */}
+          <p
+            data-privacy-notice
+            className="mt-5 flex min-h-10 gap-2.5 text-sm font-medium leading-snug text-ink-800 dark:text-ink-200"
+          >
+            {deployment && (
+              <>
+                {deployment === "modal" ? (
+                  <IconInfo className="mt-px h-5 w-5 shrink-0 text-brand-600 dark:text-brand-400" />
+                ) : (
+                  <IconShield className="mt-px h-5 w-5 shrink-0 text-brand-600 dark:text-brand-400" />
+                )}
+                {privacyNotice(deployment)}
+              </>
+            )}
           </p>
 
           <form onSubmit={handleSubmit} noValidate className="mt-7">
@@ -287,7 +313,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, theme = "light", 
         </button>
       )}
 
-      <AboutDialog open={aboutOpen} systemStatus={null} onClose={() => setAboutOpen(false)} />
+      <AboutDialog open={aboutOpen} systemStatus={null} deployment={deployment} onClose={() => setAboutOpen(false)} />
     </div>
   );
 };

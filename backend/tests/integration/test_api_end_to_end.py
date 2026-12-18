@@ -97,7 +97,7 @@ def test_api_health_auth_system_status_and_ml_isolation(tmp_path):
         # Health is public and minimal
         h = client.get("/api/v1/health")
         assert h.status_code == 200
-        assert h.json() == {"status": "ok", "version": app_version()}
+        assert h.json() == {"status": "ok", "version": app_version(), "deployment": "local"}
 
         # Protected endpoints reject missing/bad key
         r_unauth = client.get("/api/v1/system/status")
@@ -297,3 +297,20 @@ def test_end_to_end_job_execution_result_export_and_delete(tmp_path):
         deleted = client.delete(f"/api/v1/jobs/{job_id}", headers=headers)
         assert deleted.status_code == 204
         assert client.get(f"/api/v1/jobs/{job_id}", headers=headers).status_code == 404
+
+
+def test_on_modal_health_and_status_say_where_audios_are_processed(tmp_path):
+    key = "a2t_modal_notice_key_12345678901234567890123"
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        bootstrap_api_key=key,
+        embedded_worker=False,
+        asr_backend="fake",
+        default_whisper_model="tiny",
+        allowed_models="tiny",
+        deployment="modal",
+    )
+    with TestClient(create_app(settings)) as client:
+        assert client.get("/api/v1/health").json()["deployment"] == "modal"
+        status = client.get("/api/v1/system/status", headers={"X-API-Key": key}).json()
+        assert status["deployment"] == "modal"

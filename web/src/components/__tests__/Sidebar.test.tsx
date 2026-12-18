@@ -105,3 +105,23 @@ describe("Sidebar session", () => {
     expect(host.querySelector("[data-session]")!.getAttribute("title")).toBe("ana (Usuario)");
   });
 });
+
+describe("Sidebar: where the recordings are processed", () => {
+  const status = (deployment?: "local" | "modal") =>
+    ({ deployment } as unknown as React.ComponentProps<typeof Sidebar>["systemStatus"]);
+
+  it("promises no cloud on a local server", () => {
+    renderSidebar({ systemStatus: status("local") });
+    expect(host.textContent).toContain("Sin nube. Todo se procesa en este servidor.");
+  });
+
+  it("says so on Modal, also with the menu collapsed", () => {
+    renderSidebar({ systemStatus: status("modal") });
+    expect(host.textContent).toContain("En la nube. Los audios se procesan en servidores de Modal.");
+    expect(host.textContent).not.toContain("Sin nube");
+    renderSidebar({ systemStatus: status("modal"), collapsed: true });
+    expect(host.querySelector("[data-sidebar-footer] p")?.getAttribute("title")).toBe(
+      "En la nube: los audios se procesan en servidores de Modal"
+    );
+  });
+});

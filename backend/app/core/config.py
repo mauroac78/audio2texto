@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     work_dir: Path | None = Field(default=None)
     # Who starts the worker when a job may be ready: none (it polls the queue) or modal
     job_dispatcher: str = Field(default="none", pattern="^(none|modal)$")
+    # Where this server runs: on Modal the web says that audios are processed in Modal's servers
+    deployment: str = Field(default="local", pattern="^(local|modal)$")
     modal_app_name: str = Field(default="audio2text")
     modal_gpu_function: str = Field(default="process_queue")
 
