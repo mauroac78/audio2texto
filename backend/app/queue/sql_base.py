@@ -221,12 +221,7 @@ class BaseSQLJobQueue:
 
                 reaped += 1
                 storage.cleanup_work_dir(job.id)
-                input_exists = False
-                if job.input_relpath:
-                    try:
-                        input_exists = storage.from_relpath(job.input_relpath).exists()
-                    except ValueError:
-                        input_exists = False
+                input_exists = storage.relpath_exists(job.input_relpath)
 
                 if job.status == "cancelling":
                     job.status = "cancelled"

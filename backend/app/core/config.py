@@ -28,6 +28,12 @@ class Settings(BaseSettings):
     models_dir: Path | None = Field(default=None)
     web_dist_dir: Path | None = Field(default=None)
     database_url: str | None = Field(default=None)
+    # Where the job files live besides DATA_DIR: none (one shared disk), modal-api (the web on
+    # Modal: a local copy synced through the Volume API) or modal-mount (the GPU: mounted Volume)
+    file_sync: str = Field(default="none", pattern="^(none|modal-api|modal-mount)$")
+    modal_volume_name: str = Field(default="a2t-datos")
+    # The work audio (16 kHz WAV) goes here instead of next to the job's files, when set
+    work_dir: Path | None = Field(default=None)
 
     # Security
     bootstrap_api_key: str | None = Field(default=None)
@@ -103,7 +109,7 @@ class Settings(BaseSettings):
     rate_limit_chunk_per_minute: int = Field(default=600, ge=1)
     trust_proxy_headers: bool = Field(default=False)
 
-    @field_validator("database_url", "bootstrap_api_key", "hf_token", "argos_packages_dir", "models_dir", "web_dist_dir", mode="before")
+    @field_validator("database_url", "bootstrap_api_key", "hf_token", "argos_packages_dir", "models_dir", "web_dist_dir", "work_dir", mode="before")
     @classmethod
     def _empty_str_to_none(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():

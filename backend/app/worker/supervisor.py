@@ -286,6 +286,8 @@ class WorkerSupervisor:
                 pb_rel = self.storage.to_relpath(playback_path)
             if base_result_job_id and not (self.storage.job_frames_dir(job_id) / "frames.json").is_file():
                 copy_frames_if_available(self.storage, str(base_result_job_id), job_id)
+            # The files first: once the database says "completed", the web may ask for them
+            self.storage.sync.commit()
             self.queue.complete_job(
                 job_id=job_id,
                 result_relpath=self.storage.to_relpath(result_path),
@@ -332,6 +334,21 @@ class WorkerSupervisor:
             return False
         self._execute_claimed_job(claimed)
         return True
+
+    def run_until_empty(self, max_jobs: int | None = None) -> int:
+        """Take jobs until the queue is empty and return how many ran (the GPU on Modal).
+
+        The shared files are reloaded before each job, while nothing is open, and committed
+        after it (also before it is marked completed, in ``_execute_claimed_job``).
+        """
+        done = 0
+        while max_jobs is None or done < max_jobs:
+            self.storage.sync.refresh()
+            if not self.process_one():
+                break
+            self.storage.sync.commit()
+            done += 1
+        return done
 
     def _run_loop(self) -> None:
         self.storage.ensure_dirs()

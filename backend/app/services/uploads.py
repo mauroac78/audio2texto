@@ -330,6 +330,8 @@ def complete_upload_session(
         settings=settings,
         storage=storage,
     )
+    # The input reaches the Volume before the database says the job can be processed
+    storage.publish_job(job_id)
     session.flush()
     up.status = "completed"
     up.job_id = job.id

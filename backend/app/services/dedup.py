@@ -95,21 +95,11 @@ def _scope_query(stmt: Any, owner: ApiKey | None, settings: Settings) -> Any:
 
 
 def _media_exists(job: Job, storage: StorageService) -> bool:
-    if not job.input_relpath:
-        return False
-    try:
-        return storage.from_relpath(job.input_relpath).exists()
-    except ValueError:
-        return False
+    return storage.relpath_exists(job.input_relpath)
 
 
 def _result_exists(job: Job, storage: StorageService) -> bool:
-    if not job.result_relpath:
-        return False
-    try:
-        return storage.from_relpath(job.result_relpath).exists()
-    except ValueError:
-        return False
+    return storage.relpath_exists(job.result_relpath)
 
 
 def find_quick_hash_candidates(
@@ -275,16 +265,19 @@ def materialize_reused_result(
     if "translation" in plan.layer_sources:
         tr_job_id = plan.layer_sources["translation"][0]
         if tr_job_id != plan.source_job.id:
+            storage.ensure_job_local(tr_job_id)
             candidate = storage.job_result_path(tr_job_id)
             if candidate.exists():
                 chosen_relpath = storage.to_relpath(candidate)
     elif "diarization" in plan.layer_sources:
         diar_job_id = plan.layer_sources["diarization"][0]
         if diar_job_id != plan.source_job.id:
+            storage.ensure_job_local(diar_job_id)
             candidate = storage.job_result_path(diar_job_id)
             if candidate.exists():
                 chosen_relpath = storage.to_relpath(candidate)
 
+    storage.ensure_job_local(plan.source_job.id)
     src_path = storage.from_relpath(chosen_relpath)  # type: ignore[arg-type]
     payload = read_result_json(src_path)
     payload.job_id = new_job_id
@@ -331,6 +324,7 @@ def copy_playback_if_available(
     """Copy existing Opus playback file from source_job when reusing results."""
     if not source_job.playback_relpath:
         return None
+    storage.ensure_job_local(source_job.id)
     try:
         src = storage.from_relpath(source_job.playback_relpath)
     except ValueError:
@@ -347,6 +341,7 @@ def copy_playback_if_available(
 
 def copy_frames_if_available(storage: StorageService, source_job_id: str, new_job_id: str) -> bool:
     """Copy captured video frames (and their manifest) when a job reuses another job's results."""
+    storage.ensure_job_local(source_job_id)
     src = storage.job_frames_dir(source_job_id)
     if not (src / "frames.json").is_file():
         return False

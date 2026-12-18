@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import copy
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -59,8 +59,16 @@ def _file_lock(lock_path: Path) -> Iterator[None]:
 
 
 @contextmanager
-def locked_result(result_path: Path, base_revision: int | None = None) -> Iterator[JobResultPayload]:
-    """Yield the parsed result; on normal exit bump ``revision`` and persist it atomically."""
+def locked_result(
+    result_path: Path,
+    base_revision: int | None = None,
+    publish: Callable[[Path], None] | None = None,
+) -> Iterator[JobResultPayload]:
+    """Yield the parsed result; on normal exit bump ``revision`` and persist it atomically.
+
+    ``publish`` sends the saved file where other processes read it (the Modal Volume), still
+    under the lock so two edits reach it in the order they were made.
+    """
     with _thread_lock_for(result_path), _file_lock(result_path.with_suffix(".lock")):
         result = read_result_json(result_path)
         if base_revision is not None and base_revision != result.revision:
@@ -76,6 +84,8 @@ def locked_result(result_path: Path, base_revision: int | None = None) -> Iterat
         yield result
         result.revision += 1
         write_result_json(result_path, result)
+        if publish is not None:
+            publish(result_path)
 
 
 def find_segment(result: JobResultPayload, segment_id: int) -> Segment:
