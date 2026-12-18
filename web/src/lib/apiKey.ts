@@ -38,6 +38,17 @@ export function storeApiKey(key: string, remember: boolean): void {
   }
 }
 
+/** Swaps the key in use for a new one, remembered or not like the one it replaces. */
+export function replaceStoredApiKey(key: string): void {
+  let remember = false;
+  try {
+    remember = sessionStorage.getItem(API_KEY_STORAGE) === null && localStorage.getItem(API_KEY_STORAGE) !== null;
+  } catch {
+    // Storage unavailable: storeApiKey ignores it too
+  }
+  storeApiKey(key, remember);
+}
+
 export function clearStoredApiKey(): void {
   try {
     localStorage.removeItem(API_KEY_STORAGE);

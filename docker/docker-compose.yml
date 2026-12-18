@@ -44,6 +44,7 @@ services:
     environment:
       <<: *common-env
       BOOTSTRAP_API_KEY: ${BOOTSTRAP_API_KEY:-}
+      SCOPE_JOBS_BY_KEY: ${SCOPE_JOBS_BY_KEY:-false}
       CORS_ORIGINS: ${CORS_ORIGINS:-}
       RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
       RATE_LIMIT_AUTH_PER_MINUTE: ${RATE_LIMIT_AUTH_PER_MINUTE:-20}

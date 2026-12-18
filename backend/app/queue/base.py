@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from app.services.storage import StorageService
+
+
+StopRequest = Literal["cancel", "pause"]
 
 
 @dataclass(frozen=True)
@@ -53,7 +56,9 @@ class JobQueue(Protocol):
 
     def mark_cancelled(self, job_id: str) -> None: ...
 
-    def is_cancel_requested(self, job_id: str) -> bool: ...
+    def stop_requested(self, job_id: str) -> StopRequest | None: ...
+
+    def requeue_paused(self, job_id: str, worker_id: str) -> None: ...
 
     def reap_expired_leases(self, storage: StorageService) -> int: ...
 

@@ -37,8 +37,19 @@ export function formatRemaining(seconds: number): string {
   return `~${Math.floor(m / 60)} h ${m % 60} min`;
 }
 
+/** Paused and out of the way: nothing will happen to it until somebody resumes it. */
+export function isHeld(job: { status: string; is_paused?: boolean }): boolean {
+  return job.status === "queued" && job.is_paused === true;
+}
+
+/** Waiting for its turn or being processed right now. */
+export function isInProgress(job: { status: string; is_paused?: boolean }): boolean {
+  return ["queued", "running", "cancelling"].includes(job.status) && !isHeld(job);
+}
+
 interface TimedJob {
   status: string;
+  is_paused?: boolean;
   created_at: string;
   started_at?: string | null;
 }
@@ -46,7 +57,7 @@ interface TimedJob {
 /** Elapsed processing time (running) or waiting time (queued); null once the job is finished. */
 export function elapsedInfo(job: TimedJob, nowMs: number): { label: string; seconds: number } | null {
   const running = job.status === "running" || job.status === "cancelling";
-  if (!running && job.status !== "queued") return null;
+  if ((!running && job.status !== "queued") || isHeld(job)) return null;
   const from = Date.parse((running && job.started_at) || job.created_at);
   if (!Number.isFinite(from)) return null;
   return {

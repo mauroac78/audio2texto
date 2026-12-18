@@ -15,7 +15,7 @@ from app.core.config import Settings
 from app.core.logging import get_logger
 from app.db.models import Job
 from app.db.session import create_session_factory
-from app.queue.base import ClaimedJob
+from app.queue.base import ClaimedJob, StopRequest
 from app.queue.factory import create_job_queue
 from app.services.dedup import copy_frames_if_available, record_completed_job_layers_and_unblock
 from app.services.retention import RetentionService
@@ -24,6 +24,18 @@ from app.worker.child import run_job_in_child
 from app.worker.lock import WorkerLock
 
 logger = get_logger("app.worker.supervisor")
+
+
+def _pending_outcome(ipc_queue: Any) -> dict[str, Any] | None:
+    """How the child ended, if it already said so; the progress messages still queued are dropped."""
+    outcome = None
+    while True:
+        try:
+            msg = ipc_queue.get_nowait()
+        except stdlib_queue.Empty:
+            return outcome
+        if msg.get("type") in {"completed", "failed", "oom"}:
+            outcome = msg
 
 
 class WorkerSupervisor:
@@ -150,7 +162,7 @@ class WorkerSupervisor:
             last_stage = ""
             started_mono = time.monotonic()
             known_duration: float | None = None
-            cancelled = False
+            stopped_by: StopRequest | None = None
             timed_out = False
             outcome: dict[str, Any] | None = None
 
@@ -192,8 +204,14 @@ class WorkerSupervisor:
                     self.queue.renew_lease(job_id, self.worker_id)
                     last_heartbeat = now_m
 
-                if self.queue.is_cancel_requested(job_id):
-                    cancelled = True
+                stop = self.queue.stop_requested(job_id)
+                if stop == "pause":
+                    # A job that has just ended is worth more than its pause
+                    outcome = _pending_outcome(ipc_queue) or outcome
+                    if outcome and outcome.get("type") in {"completed", "failed"}:
+                        stop = None
+                if stop is not None:
+                    stopped_by = stop
                     proc.terminate()
                     proc.join(timeout=10)
                     if proc.is_alive():
@@ -215,14 +233,7 @@ class WorkerSupervisor:
                     break
 
                 if not proc.is_alive():
-                    # Drain any remaining IPC messages emitted just before exit
-                    while True:
-                        try:
-                            msg = ipc_queue.get_nowait()
-                        except stdlib_queue.Empty:
-                            break
-                        if msg.get("type") in {"completed", "failed", "oom"}:
-                            outcome = msg
+                    outcome = _pending_outcome(ipc_queue) or outcome
                     break
 
                 time.sleep(0.1)
@@ -230,9 +241,12 @@ class WorkerSupervisor:
             proc.join(timeout=5)
             ipc_queue.close()
 
-            if cancelled:
+            if stopped_by is not None:
                 self.storage.cleanup_work_dir(job_id)
-                self.queue.mark_cancelled(job_id)
+                if stopped_by == "cancel":
+                    self.queue.mark_cancelled(job_id)
+                else:
+                    self.queue.requeue_paused(job_id, self.worker_id)
                 return
 
             if timed_out:

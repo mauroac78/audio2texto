@@ -3,6 +3,27 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
+## [0.6.0] - 2026-12-18
+
+Usuarios con administrador, trabajos privados y pausa del procesamiento.
+
+### Nuevo
+
+- **Administrador.** Ve los trabajos de todos con el nombre de quien los subió, los filtra por usuario, y en la pantalla **Usuarios** crea, renombra o anula claves y genera una nueva si alguien pierde la suya (conserva sus trabajos). El menú muestra con qué usuario entraste. Al actualizar, las claves existentes quedan como usuario: hay que elegir un administrador con `keys set-role` (ver el README).
+- **Trabajos privados.** Con `SCOPE_JOBS_BY_KEY=true` cada persona ve solo los suyos; ahora también se puede configurar en Docker.
+- **Pausar y reanudar** una transcripción, o todo el procesamiento (solo el administrador). Una que ya se estaba procesando empieza de nuevo al reanudarla.
+
+### Arreglos
+
+- Al actualizar una instalación sin Docker a la 0.5, la app no abría la lista: «no such column: jobs.edited_segments».
+- Si subías un archivo igual a otro que se estaba procesando, y ese otro se cancelaba o fallaba, el tuyo quedaba en cola para siempre. Ahora se procesa por su cuenta, también los que ya estaban trabados.
+
+### Para quien actualiza
+
+- La base de datos recibe una migración nueva (`0004_admin_and_pause`), que se aplica sola al arrancar. Probada sobre una instalación real con PostgreSQL: siguen todas las transcripciones.
+- **Las claves que ya existen quedan como usuario y no hay ningún administrador.** Elegí uno con `docker compose -f docker/docker-compose.yml exec api python -m app.cli keys set-role <ID_DE_LA_CLAVE> admin` (el ID sale de `keys list`). En una instalación hecha con el instalador, la clave de `api-key.txt` es la que conviene hacer administrador.
+- La actualización tarda más que la anterior: se vuelven a instalar las librerías del procesamiento (unos 10 minutos más en GPU).
+
 ## [0.5.1] - 2026-12-14
 
 ### Arreglos
@@ -145,6 +166,7 @@ Pulido del editor: más espacio para el texto, más fácil de corregir y de usar
 
 Primera versión: transcripción local con Whisper, separación de voces con pyannote, traducción, editor con línea de tiempo, exportaciones e instalador para Windows con GPU.
 
+[0.6.0]: https://github.com/mauroac78/audio2texto/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/mauroac78/audio2texto/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/mauroac78/audio2texto/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/mauroac78/audio2texto/compare/v0.3.1...v0.4.0

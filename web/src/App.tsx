@@ -2,19 +2,19 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Audio2TextClient, JobDetail, JobResult, JobSummary, SystemStatus } from "./api/client";
 import { JobsDashboardView } from "./components/JobsDashboardView";
 import { LoginView } from "./components/LoginView";
+import { UsersView } from "./components/UsersView";
 import { MetricsModal } from "./components/MetricsModal";
 import { AppView, Sidebar } from "./components/Sidebar";
 import { TranscriptEditorView } from "./components/TranscriptEditorView";
 import { UploadPanel } from "./components/UploadPanel";
 import { AboutDialog } from "./components/AboutDialog";
 import { BrandLogo } from "./components/BrandLogo";
-import { IconMenu } from "./components/icons";
-import { btnGhostIcon } from "./lib/ui";
-import { clearStoredApiKey, readStoredApiKey, storeApiKey } from "./lib/apiKey";
+import { IconMenu, IconPause } from "./components/icons";
+import { btnGhostIcon, btnSecondarySm } from "./lib/ui";
+import { clearStoredApiKey, readStoredApiKey, replaceStoredApiKey, storeApiKey } from "./lib/apiKey";
 import { describeError } from "./lib/errors";
+import { isInProgress } from "./lib/progress";
 import { applyTheme, getInitialTheme, ThemeMode, toggleThemeMode } from "./lib/theme";
-
-const ACTIVE_STATUSES = new Set<JobSummary["status"]>(["queued", "running", "cancelling"]);
 
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => getInitialTheme());
@@ -29,6 +29,8 @@ export function App() {
   const [playerHeight, setPlayerHeight] = useState<number | null>(null);
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [jobCounts, setJobCounts] = useState({ total: 0, active: 0 });
+  const [queuePaused, setQueuePaused] = useState(false);
+  const [queueError, setQueueError] = useState<string | null>(null);
   const [showLicenses, setShowLicenses] = useState(false);
   const [metricsJobId, setMetricsJobId] = useState<string | null>(null);
   const [metricsData, setMetricsData] = useState<{ detail: JobDetail; result: JobResult | null } | null>(
@@ -57,13 +59,17 @@ export function App() {
     setShowLicenses(false);
   }, []);
 
+  // Asked again when the key in use changes its role or is revoked
+  const [statusSignal, setStatusSignal] = useState(0);
   useEffect(() => {
     if (!client) return;
     let cancelled = false;
     void client
       .getSystemStatus()
       .then((status) => {
-        if (!cancelled) setSystemStatus(status);
+        if (cancelled) return;
+        setSystemStatus(status);
+        setQueuePaused(status.queue_paused === true);
       })
       .catch(() => {
         if (!cancelled) logout();
@@ -71,15 +77,29 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [client, logout]);
+  }, [client, logout, statusSignal]);
+
+  const isAdmin = systemStatus?.role === "admin";
+
+  const resumeQueue = async () => {
+    if (!client) return;
+    setQueueError(null);
+    try {
+      setQueuePaused((await client.setQueuePaused(false)).queue_paused);
+      setRefreshSignal((n) => n + 1);
+    } catch (err) {
+      setQueueError(describeError(err, "No se pudo reanudar el procesamiento.").message);
+    }
+  };
 
   // Sidebar counters (and initial view: "upload" when there are no jobs yet)
   const refreshCounts = useCallback(async () => {
     if (!client) return;
     try {
       const resp = await client.listJobs({ limit: 100 });
-      const active = resp.items.filter((j) => ACTIVE_STATUSES.has(j.status)).length;
+      const active = resp.items.filter((j) => isInProgress(j)).length;
       setJobCounts({ total: resp.total, active });
+      setQueuePaused(resp.queue_paused === true);
       if (!initialViewResolved) {
         setInitialViewResolved(true);
         if (resp.total === 0) setActiveView("upload");
@@ -160,6 +180,7 @@ export function App() {
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
         hasSelectedJob={selectedJobId !== null}
+        isAdmin={isAdmin}
         isPlaying={activeView === "editor" && editorPlaying}
         activeJobsCount={jobCounts.active}
         totalJobsCount={jobCounts.total}
@@ -186,6 +207,24 @@ export function App() {
         </button>
         <BrandLogo wordmark />
       </header>
+      {queuePaused && (
+        <div
+          role="status"
+          className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-950 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-100 sm:px-6"
+        >
+          <IconPause className="h-4 w-4 shrink-0" />
+          <p className="min-w-0 flex-1">
+            <span className="font-semibold">El procesamiento está en pausa.</span> Lo que subas queda en cola hasta que
+            {isAdmin ? " lo reanudes." : " un administrador lo reanude."}
+            {queueError && <span className="block text-rose-800 dark:text-rose-300">{queueError}</span>}
+          </p>
+          {isAdmin && (
+            <button type="button" onClick={() => void resumeQueue()} className={btnSecondarySm}>
+              Reanudar procesamiento
+            </button>
+          )}
+        </div>
+      )}
       <main id="contenido" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
         {activeView === "jobs" && (
           <JobsDashboardView
@@ -196,6 +235,23 @@ export function App() {
             onNewTranscription={() => navigate("upload")}
             onCountsChange={setJobCounts}
             refreshSignal={refreshSignal}
+            isAdmin={isAdmin}
+            onQueuePausedChange={setQueuePaused}
+          />
+        )}
+
+        {activeView === "users" && isAdmin && (
+          <UsersView
+            client={client}
+            onOwnKeyChanged={() => {
+              navigate("jobs");
+              setStatusSignal((n) => n + 1);
+            }}
+            onOwnKeyReplaced={(key) => {
+              replaceStoredApiKey(key);
+              setApiKey(key);
+            }}
+            onOwnKeyRenamed={() => setStatusSignal((n) => n + 1)}
           />
         )}
 

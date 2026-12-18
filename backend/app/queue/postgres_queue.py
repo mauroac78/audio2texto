@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import text
 
 from app.queue.base import ClaimedJob
-from app.queue.sql_base import BaseSQLJobQueue, build_claimed_job
+from app.queue.sql_base import NOT_WAITING_SQL, BaseSQLJobQueue, build_claimed_job
 
 
 class PostgresJobQueue(BaseSQLJobQueue):
@@ -18,11 +18,15 @@ class PostgresJobQueue(BaseSQLJobQueue):
         with self.engine.begin() as conn:
             row = conn.execute(
                 text(
-                    """
+                    f"""
                     WITH next_job AS (
                         SELECT id
                         FROM jobs
-                        WHERE status = 'queued' AND depends_on_job_id IS NULL
+                        WHERE status = 'queued' AND {NOT_WAITING_SQL}
+                          AND NOT is_paused
+                          AND NOT EXISTS (
+                              SELECT 1 FROM app_settings WHERE key = 'queue_paused' AND value = 'true'
+                          )
                         ORDER BY created_at ASC
                         FOR UPDATE SKIP LOCKED
                         LIMIT 1
@@ -30,6 +34,7 @@ class PostgresJobQueue(BaseSQLJobQueue):
                     UPDATE jobs
                     SET status = 'running',
                         worker_id = :worker_id,
+                        depends_on_job_id = NULL,
                         lease_expires_at = :lease_until,
                         attempts = attempts + 1,
                         started_at = COALESCE(started_at, :now_ts),

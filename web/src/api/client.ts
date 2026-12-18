@@ -37,6 +37,21 @@ export interface JobOptionsPayload {
   reuse?: "auto" | "force";
 }
 
+export type ApiKeyRole = "user" | "admin";
+
+export interface ApiKeyInfo {
+  id: string;
+  label: string;
+  key_prefix: string;
+  role: ApiKeyRole;
+  is_active: boolean;
+  /** The key this session uses. */
+  is_current: boolean;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+}
+
 export interface JobSummary {
   id: string;
   status: "queued" | "running" | "cancelling" | "completed" | "failed" | "cancelled";
@@ -59,6 +74,10 @@ export interface JobSummary {
   started_at?: string | null;
   completed_at?: string | null;
   duplicate_of_active?: boolean;
+  /** Queued: waits until somebody resumes it. Running: the server is stopping it. */
+  is_paused?: boolean;
+  /** Name of the key that created it; only administrators get it, and only in the list. */
+  owner_label?: string | null;
   is_favorite: boolean;
   /** Fragments corrected by hand in the editor. */
   edited_segments?: number;
@@ -221,6 +240,12 @@ export interface SystemStatus {
   ffmpeg_version: string | null;
   free_disk_bytes: number;
   queue_length: number;
+  /** The administrator stopped the processing of new jobs. */
+  queue_paused?: boolean;
+  /** Role of the key in use (absent on older servers). */
+  role?: ApiKeyRole;
+  /** Name of the key in use (absent on older servers). */
+  key_label?: string;
   capabilities: {
     asr_models_allowed: string[];
     asr_models_cached: string[];
@@ -356,10 +381,11 @@ export class Audio2TextClient {
   }
 
   listJobs(
-    params: { limit?: number; offset?: number; status?: string; q?: string; favorite?: boolean } = {}
+    params: { limit?: number; offset?: number; status?: string; q?: string; favorite?: boolean; mine?: boolean; ownerId?: string } = {}
   ): Promise<{
     items: JobSummary[];
     total: number;
+    queue_paused?: boolean;
   }> {
     const qs = new URLSearchParams();
     if (params.limit !== undefined) qs.set("limit", String(params.limit));
@@ -367,6 +393,8 @@ export class Audio2TextClient {
     if (params.status) qs.set("status", params.status);
     if (params.q) qs.set("q", params.q);
     if (params.favorite) qs.set("favorite", "true");
+    if (params.mine) qs.set("mine", "true");
+    if (params.ownerId) qs.set("owner_id", params.ownerId);
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return this.request(`/jobs${suffix}`);
   }
@@ -569,6 +597,44 @@ export class Audio2TextClient {
 
   cancelJob(jobId: string): Promise<JobSummary> {
     return this.request(`/jobs/${jobId}/cancel`, { method: "POST" });
+  }
+
+  pauseJob(jobId: string): Promise<JobSummary> {
+    return this.request(`/jobs/${jobId}/pause`, { method: "POST" });
+  }
+
+  resumeJob(jobId: string): Promise<JobSummary> {
+    return this.request(`/jobs/${jobId}/resume`, { method: "POST" });
+  }
+
+  /** Administrators only, like everything under /admin. */
+  setQueuePaused(paused: boolean): Promise<{ queue_paused: boolean }> {
+    return this.request(`/admin/queue/${paused ? "pause" : "resume"}`, { method: "POST" });
+  }
+
+  listKeys(): Promise<{ items: ApiKeyInfo[] }> {
+    return this.request("/admin/keys");
+  }
+
+  createKey(label: string, role: ApiKeyRole): Promise<{ key: ApiKeyInfo; api_key: string }> {
+    return this.postJson("/admin/keys", { label, role });
+  }
+
+  /** The old key stops working; the new one comes only in this answer. */
+  regenerateKey(keyId: string): Promise<{ key: ApiKeyInfo; api_key: string }> {
+    return this.request(`/admin/keys/${keyId}/regenerate`, { method: "POST" });
+  }
+
+  updateKey(keyId: string, changes: { label?: string; role?: ApiKeyRole }): Promise<ApiKeyInfo> {
+    return this.request(`/admin/keys/${keyId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(changes),
+    });
+  }
+
+  revokeKey(keyId: string): Promise<ApiKeyInfo> {
+    return this.request(`/admin/keys/${keyId}/revoke`, { method: "POST" });
   }
 
   retryJob(jobId: string): Promise<JobSummary> {

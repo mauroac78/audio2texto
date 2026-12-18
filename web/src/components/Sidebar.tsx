@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import { SystemStatus } from "../api/client";
 import { ThemeMode } from "../lib/theme";
+import { ROLE_LABEL } from "../lib/format";
 import { focusRing } from "../lib/ui";
 import { BrandLogo } from "./BrandLogo";
 import {
@@ -14,10 +15,11 @@ import {
   IconPlus,
   IconShield,
   IconSun,
+  IconUsers,
   IconX,
 } from "./icons";
 
-export type AppView = "jobs" | "editor" | "upload";
+export type AppView = "jobs" | "editor" | "upload" | "users";
 
 interface SidebarProps {
   activeView: AppView;
@@ -25,6 +27,8 @@ interface SidebarProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
   hasSelectedJob: boolean;
+  /** Shows the administrator's sections */
+  isAdmin?: boolean;
   /** Audio is playing in the editor */
   isPlaying?: boolean;
   activeJobsCount: number;
@@ -53,11 +57,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   collapsed: collapsedProp,
   onToggleCollapse,
   hasSelectedJob,
+  isAdmin = false,
   isPlaying = false,
   activeJobsCount,
   totalJobsCount,
   theme,
   onToggleTheme,
+  systemStatus,
   onOpenLicenses,
   onLogout,
   footerHeight = null,
@@ -217,6 +223,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {editorHint}
             </p>
           )}
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => go("users")}
+              title={collapsed ? "Usuarios" : undefined}
+              aria-label={collapsed ? "Usuarios" : undefined}
+              aria-current={activeView === "users" ? "page" : undefined}
+              className={`${navBase} ${activeView === "users" ? navActive : navIdle} ${collapsed ? "justify-center !px-0" : ""}`}
+            >
+              <IconUsers />
+              {!collapsed && <span>Usuarios</span>}
+            </button>
+          )}
         </nav>
 
         {/* Footer utilities */}
@@ -264,6 +284,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <IconInfo />
             {!collapsed && <span>Acerca de</span>}
           </button>
+          {systemStatus?.key_label && (
+            <div
+              data-session
+              title={`${systemStatus.key_label} (${ROLE_LABEL[systemStatus.role ?? "user"]})`}
+              className={`flex min-h-10 items-center gap-3 text-sm text-ink-700 dark:text-ink-300 ${
+                collapsed ? "justify-center" : "px-3 py-1"
+              }`}
+            >
+              <IconUsers />
+              <span className={collapsed ? "sr-only" : "min-w-0 flex-1 leading-5"}>
+                <span className="block truncate font-medium text-ink-900 dark:text-ink-100">{systemStatus.key_label}</span>
+                <span className="block text-xs">{ROLE_LABEL[systemStatus.role ?? "user"]}</span>
+              </span>
+            </div>
+          )}
           <button
             type="button"
             onClick={onLogout}

@@ -50,3 +50,9 @@ def require_api_key(
             status_code=401,
         )
     return record
+
+
+def require_admin(key: ApiKey = Depends(require_api_key)) -> ApiKey:
+    if not key.is_admin:
+        raise AppError("FORBIDDEN", "This action needs an administrator key.", status_code=403)
+    return key

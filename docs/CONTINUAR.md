@@ -1,0 +1,35 @@
+# Cómo seguir en otra computadora
+
+Estado al 18/12/2026 y próximos pasos, para retomar el trabajo desde otra PC (por ejemplo, la que tiene Docker y GPU).
+Este archivo está en un repositorio público: acá no van claves, contraseñas ni datos de nadie.
+
+## Dónde quedó
+
+- **Parte 1, administrador: publicada como 0.6.0** (unida a `master`). Rol de administrador, pantalla **Usuarios**, trabajos privados con `SCOPE_JOBS_BY_KEY=true` y pausar o reanudar trabajos y el procesamiento. Detalle en [CHANGELOG.md](../CHANGELOG.md).
+- Probada en una instalación real con Docker, GPU y PostgreSQL: la migración `0004_admin_and_pause` se aplicó y siguieron todas las transcripciones.
+- Quedó sin probar a mano: pausar un trabajo *mientras se procesa* y los trabajos privados con dos claves. Los cubren tests de integración.
+- Diseño: [spec](superpowers/specs/2026-12-17-administrador-y-modal-design.md) y [plan](superpowers/plans/2026-12-17-administrador.md).
+
+## Para retomar en otra PC
+
+```powershell
+git clone https://github.com/mauroac78/audio2texto.git   # o, si ya está clonado: git pull
+```
+
+Para actualizar una instalación hecha con el instalador: «Actualizar Audio2text» en el menú Inicio. Después de pasar a la 0.6.0, elegí un administrador (las claves existentes quedan como usuario):
+
+```powershell
+docker compose -f docker/docker-compose.yml exec api python -m app.cli keys list
+docker compose -f docker/docker-compose.yml exec api python -m app.cli keys set-role <ID_DE_LA_CLAVE> admin
+```
+
+## Después
+
+- **Parte 2, publicar en Modal** (para compartir la app sin depender de una PC prendida): diseñada en la sección 6 del spec, sin plan todavía. Antes de armarlo hay que decidir cuánto gastar por mes y aceptar que los audios se procesan en servidores de Modal (hoy la app dice «Sin nube»). Lo primero a probar está en la sección 6.5 del spec.
+- **Parte 3, Prometheus y Grafana:** sección 6b del spec. Conviene después de Modal.
+
+## Cuidados
+
+- No subir nunca: `backend/.env`, `docker/.env`, `backend/data/`, `web/dist/`, `web/node_modules/`, `audios_prueba/`, archivos de claves (`claves*.txt` ya está en `.gitignore`).
+- Las claves `a2t_...` se muestran una sola vez y la app no las guarda. Si se pierde la única de administrador: `python -m app.cli keys create --label <nombre> --admin` desde `backend/` (o con `docker compose ... exec api`).
+- Para seguir con Claude Code en la otra PC, pedile que lea este archivo primero.

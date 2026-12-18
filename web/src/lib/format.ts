@@ -84,6 +84,8 @@ export function formatMegabytes(bytes: number): string {
   return `${numberFmt.format(bytes / (1024 * 1024))} MB`;
 }
 
+export const ROLE_LABEL: Record<"user" | "admin", string> = { user: "Usuario", admin: "Administrador" };
+
 export type JobStatus = "queued" | "running" | "cancelling" | "completed" | "failed" | "cancelled";
 
 /** Status of a transcription (feminine: "la transcripción"). */
@@ -95,6 +97,13 @@ export const STATUS_LABEL: Record<JobStatus, string> = {
   failed: "Falló",
   cancelled: "Cancelada",
 };
+
+/** Status as people see it: a pause is not a status of its own for the server. */
+export function jobStatusLabel(job: { status: JobStatus; is_paused?: boolean }): string {
+  if (job.is_paused && job.status === "queued") return "En pausa";
+  if (job.is_paused && job.status === "running") return "Pausando";
+  return STATUS_LABEL[job.status];
+}
 
 export function statusLabel(status: string): string {
   return (STATUS_LABEL as Record<string, string>)[status] ?? status;

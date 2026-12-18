@@ -2,7 +2,7 @@
 
 Plataforma privada y **100 % operativa offline** (una vez descargados los modelos) para transcribir audio y video local (desde minutos hasta grabaciones de varias horas), detectar automáticamente el idioma, identificar hablantes (diarización), traducir por bloques con contexto y exportar en `.txt`, `.srt`, `.vtt` y `.json`.
 
-> **Versión 0.5.1** ([registro de cambios](CHANGELOG.md)): arreglo del formulario que quedaba tapado en la vista por fragmentos. La 0.5.0 trajo el editor pulido, con más espacio para el texto, deshacer en todas las correcciones, qué se corrigió a la vista, mejor uso con teclado y la identidad del logo en toda la app. La 0.4.0 trajo el traductor de mejor calidad (Hy-MT3) y su elección en cada transcripción. La 0.3 trajo el actualizador con respaldo y vuelta atrás automática. La 0.2.0 trajo la corrección a mano en el editor, las acciones sobre el texto seleccionado y el cambio de la cantidad de voces.
+> **Versión 0.6.0** ([registro de cambios](CHANGELOG.md)): administrador y pantalla de Usuarios, trabajos privados por clave, y pausar y reanudar transcripciones o todo el procesamiento. La 0.5.1 arregló el formulario que quedaba tapado en la vista por fragmentos. La 0.5.0 trajo el editor pulido, con más espacio para el texto, deshacer en todas las correcciones, qué se corrigió a la vista, mejor uso con teclado y la identidad del logo en toda la app. La 0.4.0 trajo el traductor de mejor calidad (Hy-MT3) y su elección en cada transcripción. La 0.3 trajo el actualizador con respaldo y vuelta atrás automática. La 0.2.0 trajo la corrección a mano en el editor, las acciones sobre el texto seleccionado y el cambio de la cantidad de voces.
 >
 > **Estado actual:** **Etapa 1 + Etapa 2 completas (Docker, PostgreSQL, Rate Limiting, Google Colab e instalador de Windows)** — Web + API REST `/api/v1` + Worker local o en contenedores (`SQLite` / `PostgreSQL`) con ASR (`faster-whisper`), diarización (`pyannote-community-1` por defecto, `pyannote-3.1` opcional), traducción elegible por transcripción (`Hy-MT3` en GPU, `Argos OPUS-MT` / `CTranslate2`), suite de benchmarks local, notebook GPU en Colab e instalador de un solo archivo para Windows (Docker, GPU NVIDIA o CPU) con actualizador y vuelta atrás, probado en una RTX 5080.
 
@@ -10,7 +10,7 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 
 ## Tabla de contenidos
 
-1. [Qué está implementado hoy (versión 0.5.1)](#qué-está-implementado-hoy-versión-051)
+1. [Qué está implementado hoy (versión 0.6.0)](#qué-está-implementado-hoy-versión-060)
 2. [Arquitectura y estructura del proyecto](#arquitectura-y-estructura-del-proyecto)
 3. [Cómo reproducirlo en otra computadora](#cómo-reproducirlo-en-otra-computadora)
    - [Requisitos previos](#requisitos-previos)
@@ -29,7 +29,7 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 
 ---
 
-## Qué está implementado hoy (versión 0.5.1)
+## Qué está implementado hoy (versión 0.6.0)
 
 ### Hito 1A — Núcleo backend y pipeline ASR
 - API REST versionada bajo `/api/v1` (`FastAPI`) con autenticación `X-API-Key` (claves `a2t_...` almacenadas como hash SHA-256), `GET /api/v1/health`, `GET /api/v1/system/status` y manejo uniforme de errores (`VALIDATION_ERROR`, `MODEL_NOT_ALLOWED`, `INSUFFICIENT_STORAGE`, etc.).
@@ -100,6 +100,13 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 ### Versión 0.5.1 — Arreglo del formulario en la vista por fragmentos
 - Al abrir el formulario para corregir, a veces los fragmentos siguientes quedaban encima: la lista virtual a veces no se enteraba de que la fila había crecido. Ahora la fila del formulario informa su alto mientras está abierta y al cerrarse.
 - La tecla `E` abre el fragmento que tiene el foco, también en la vista por fragmentos.
+
+### Versión 0.6.0 — Administrador, usuarios y pausa
+- **Administrador:** ve los trabajos de todos con el nombre de quien los subió y los filtra por usuario. En **Usuarios** crea, renombra o anula claves, cambia el rol y genera una clave nueva si alguien pierde la suya (conserva sus trabajos). El menú muestra con qué usuario entraste.
+- **Trabajos privados:** con `SCOPE_JOBS_BY_KEY=true` cada clave ve solo los suyos, también en Docker.
+- **Pausar y reanudar** una transcripción o todo el procesamiento (solo el administrador). Una que se estaba procesando empieza de nuevo al reanudarla.
+- Arreglos: un trabajo que esperaba a un duplicado cancelado o fallido ya no queda en cola para siempre, y una instalación sin Docker que pasó a la 0.5 vuelve a abrir la lista.
+- Al actualizar, las claves existentes quedan como usuario: hay que elegir un administrador (ver [Administrador y trabajos privados](#administrador-y-trabajos-privados) más abajo o el [registro de cambios](CHANGELOG.md)).
 
 ---
 
@@ -363,6 +370,20 @@ docker compose -f docker/docker-compose.yml --profile gpu --profile https up -d 
 - Detalle completo de variables, migración Alembic inicial, VPN privada recomendada (Tailscale / WireGuard), Caddy HTTPS y *rate limiting*: [docs/deployment.md](docs/deployment.md) y [docker/docker-compose.yml](docker/docker-compose.yml).
 - Benchmark GPU remoto en Google Colab: abrí [notebooks/benchmark_colab.ipynb](notebooks/benchmark_colab.ipynb) para medir `medium`, `large-v3` y `large-v3-turbo` en CUDA (`float16` / `int8_float16`, `sequential` / `batched`) y comparar traducción (`argos`, `madlad`, `m2m100`, `translategemma`) por `chrF`.
 
+### Administrador y trabajos privados
+
+- **Roles.** Un *administrador* ve, pausa, cancela, edita y borra los trabajos de todos, pausa el procesamiento y crea o anula claves en **Usuarios**. Un *usuario* maneja los suyos. La primera clave de una instalación nueva es de administrador.
+- **Trabajos privados.** Por defecto (`SCOPE_JOBS_BY_KEY=false`) todas las claves ven todos los trabajos. Con `SCOPE_JOBS_BY_KEY=true` en `backend/.env` (o `docker/.env`) y un reinicio, cada clave ve solo los suyos. Los trabajos de una clave anulada los ve solo el administrador.
+- **Si actualizás desde la 0.5.1 o anterior**, tus claves quedan como usuario y no hay ningún administrador. Elegí una, desde `backend/`:
+
+  ```powershell
+  .\.venv\Scripts\python.exe -m app.cli keys list
+  .\.venv\Scripts\python.exe -m app.cli keys set-role <KEY_UUID> admin
+  ```
+
+  Con Docker: `docker compose -f docker/docker-compose.yml exec api python -m app.cli keys set-role <KEY_UUID> admin`.
+- **Pausar** una transcripción que se está procesando la detiene; al reanudar empieza de nuevo desde el principio. Pausar todo el procesamiento deja terminar las que ya empezaron.
+
 ---
 
 ## Comandos CLI, tests y benchmarks
@@ -375,6 +396,8 @@ Todos los comandos Python se ejecutan dentro de `backend/` usando el intérprete
 
 # Gestión de API Keys
 .\.venv\Scripts\python.exe -m app.cli keys create --label otro-dispositivo
+.\.venv\Scripts\python.exe -m app.cli keys create --label otra-persona --admin
+.\.venv\Scripts\python.exe -m app.cli keys set-role <KEY_UUID> admin   # o user
 .\.venv\Scripts\python.exe -m app.cli keys list
 .\.venv\Scripts\python.exe -m app.cli keys revoke <KEY_UUID>
 

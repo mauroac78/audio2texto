@@ -14,6 +14,7 @@ import {
 import { assignFramesToGroups, createFrameUrlCache, FrameUrlCache } from "../lib/frames";
 import {
   elapsedInfo,
+  isHeld,
   estimateRemainingSeconds,
   formatElapsed,
   formatRemaining,
@@ -30,7 +31,7 @@ import {
   splitWords,
 } from "../lib/karaoke";
 import { describeCodedMessage, describeError } from "../lib/errors";
-import { formatClock, languageName } from "../lib/format";
+import { formatClock, jobStatusLabel, languageName } from "../lib/format";
 import { resolveSpeakerDisplayName } from "../lib/metrics";
 import { resolveMediaKind } from "../lib/mediaKind";
 import { getSpeakerPalette } from "../lib/speakerColors";
@@ -2105,7 +2106,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
               <div className="w-full max-w-md rounded-2xl border border-ink-200 bg-white p-6 shadow-sm dark:border-ink-800 dark:bg-ink-900">
                 <div className="flex items-start justify-between gap-4">
                   <h2 className="text-base font-semibold text-ink-900 dark:text-white">
-                    {detail.status === "queued" ? "En cola" : detail.status === "cancelling" ? "Cancelando…" : "Transcribiendo"}
+                    {detail.status === "running" && !detail.is_paused ? "Transcribiendo" : jobStatusLabel(detail)}
                   </h2>
                   {elapsed && (
                     <div className="text-right">
@@ -2121,7 +2122,9 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                 <div className="mt-3 flex justify-between gap-3 text-sm text-ink-700 dark:text-ink-300">
                   <span className="flex items-center gap-2">
                     {detail.status === "running" && <Wave animated className="h-4 w-12" />}
-                    {detail.status === "queued"
+                    {isHeld(detail)
+                      ? "Reanudala desde la lista para que se procese."
+                      : detail.status === "queued"
                       ? detail.queue_position
                         ? `Hay ${detail.queue_position} antes`
                         : "Esperando turno"
