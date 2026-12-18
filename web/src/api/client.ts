@@ -97,6 +97,7 @@ export interface JobDetail extends JobSummary {
   duration_seconds: number | null;
   detected_language: string | null;
   language_probability: number | null;
+  /** Place in the queue: 1 is the next one to start. */
   queue_position: number | null;
   eta_seconds: number | null;
   attempts: number;

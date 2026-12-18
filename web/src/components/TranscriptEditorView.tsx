@@ -18,6 +18,7 @@ import {
   estimateRemainingSeconds,
   formatElapsed,
   formatRemaining,
+  queueLabel,
   stageLabel,
   useNow,
 } from "../lib/progress";
@@ -2125,9 +2126,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                     {isHeld(detail)
                       ? "Reanudala desde la lista para que se procese."
                       : detail.status === "queued"
-                      ? detail.queue_position
-                        ? `Hay ${detail.queue_position} antes`
-                        : "Esperando turno"
+                      ? queueLabel(detail.queue_position)
                       : stageLabel(detail.stage)}
                   </span>
                   <span className="tabular-nums">{detail.progress_pct} %</span>
