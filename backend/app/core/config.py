@@ -120,6 +120,16 @@ class Settings(BaseSettings):
             return None
         return value
 
+    @field_validator("database_url", mode="after")
+    @classmethod
+    def _postgres_through_psycopg(cls, value: str | None) -> str | None:
+        """Neon and others hand out postgresql://...; the app talks to Postgres through psycopg 3."""
+        if value:
+            for prefix in ("postgresql://", "postgres://"):
+                if value.startswith(prefix):
+                    return "postgresql+psycopg://" + value[len(prefix):]
+        return value
+
     @property
     def resolved_data_dir(self) -> Path:
         return self.data_dir.resolve()

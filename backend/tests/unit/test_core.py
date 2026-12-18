@@ -80,3 +80,32 @@ def test_json_formatter_includes_structured_ids():
     assert parsed["message"] == "job started"
     assert parsed["job_id"] == "job-123"
     assert parsed["worker_id"] == "worker-1"
+
+
+def test_a_plain_postgres_url_goes_through_psycopg():
+    from app.core.config import Settings
+
+    neon = "postgresql://owner:pw@ep-x-pooler.c-1.us-east-1.aws.neon.tech/neondb?sslmode=require"
+    assert Settings(database_url=neon).database_url == neon.replace("postgresql://", "postgresql+psycopg://", 1)
+    assert Settings(database_url="postgres://u:p@h/db").database_url == "postgresql+psycopg://u:p@h/db"
+    kept = "postgresql+psycopg://u:p@db:5432/a2t"
+    assert Settings(database_url=kept).database_url == kept
+    assert Settings(database_url="sqlite:///x.db").database_url == "sqlite:///x.db"
+
+
+def test_neon_pooler_connections_skip_prepared_statements(monkeypatch):
+    import app.db.session as session_module
+
+    seen = {}
+
+    def fake_create_engine(url, connect_args, **kwargs):
+        seen[url] = connect_args
+        return object()
+
+    monkeypatch.setattr(session_module, "create_engine", fake_create_engine)
+    pooled = "postgresql+psycopg://u:p@ep-x-pooler.c-1.aws.neon.tech/db"
+    direct = "postgresql+psycopg://u:p@ep-x.c-1.aws.neon.tech/db"
+    session_module.create_db_engine(pooled)
+    session_module.create_db_engine(direct)
+    assert seen[pooled] == {"prepare_threshold": None}
+    assert seen[direct] == {}
