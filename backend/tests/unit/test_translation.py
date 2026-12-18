@@ -165,3 +165,51 @@ def test_subword_nmt_bpe_decodes_html_entities_and_contractions(tmp_path):
         ["What", "&apos;s", "to", "be", "done", "?", "I", "&apos;m", "doesn", "&apos;t", "."]
     )
     assert out == "What's to be done? I'm doesn't."
+
+
+class _FakeCT2:
+    """Records the batches; translates each token list to its upper case."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[int, int | None]] = []
+
+    def translate_batch(self, tokens, target_prefix=None, beam_size=None):
+        from types import SimpleNamespace
+
+        assert beam_size == 4
+        self.calls.append((len(tokens), None if target_prefix is None else len(target_prefix)))
+        return [SimpleNamespace(hypotheses=[[t.upper() for t in toks]]) for toks in tokens]
+
+
+def test_ctranslate2_goes_in_batches_keeping_the_order():
+    from app.pipeline.translation.engines import _translate_ct2
+
+    tokens = [[f"t{i}"] for i in range(150)]
+    for prefix in (None, [["es"]] * 150):
+        fake, seen = _FakeCT2(), []
+        out = _translate_ct2(fake, tokens, seen.append, prefix)
+        assert [r.hypotheses[0][0] for r in out] == [f"T{i}" for i in range(150)]
+        assert fake.calls == [(n, None if prefix is None else n) for n in (64, 64, 22)]
+        assert seen == [64 / 150, 128 / 150, 1.0]
+    assert _translate_ct2(_FakeCT2(), []) == []
+
+
+def test_a_translation_through_english_reports_half_for_each_step(tmp_path, monkeypatch):
+    from app.pipeline.translation import engines
+
+    engine = engines.ArgosTranslationEngine.__new__(engines.ArgosTranslationEngine)
+    monkeypatch.setattr(
+        engine, "_find_package_dir", lambda s, t: tmp_path if "en" in (s, t) else None, raising=False
+    )
+
+    def hop(texts, src, tgt, on_progress=None):
+        if on_progress:
+            on_progress(0.5)
+            on_progress(1.0)
+        return [f"{t}>{tgt}" for t in texts]
+
+    monkeypatch.setattr(engine, "_translate_single_hop", hop, raising=False)
+    seen: list[float] = []
+    assert engine.translate_texts(["a"], "es", "pt", on_progress=seen.append) == ["a>en>pt"]
+    assert seen == [0.25, 0.5, 0.75, 1.0]
+    assert engine.translate_texts(["a"], "es", "pt") == ["a>en>pt"]

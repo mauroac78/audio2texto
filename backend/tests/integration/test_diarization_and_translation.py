@@ -309,18 +309,18 @@ def test_partial_layer_reuse_runs_missing_diarization_or_translation_only(tmp_pa
         assert all(s["speaker"] is not None for s in res_diar["segments"])
 
 
-def test_the_percentage_advances_while_speakers_are_identified(tmp_path):
+def test_the_percentage_advances_while_identifying_speakers_and_translating(tmp_path):
     import queue
 
     from app.worker.child import run_job_in_child
 
-    def percentages(**options) -> list[int]:
+    def percentages(stage, **options) -> list[int]:
         (tmp_path / "in.wav").write_bytes(_make_wav_bytes(tmp_path))
         events: queue.Queue = queue.Queue()
         run_job_in_child(
             {
                 "job_id": "j", "input_path": str(tmp_path / "in.wav"), "work_wav": str(tmp_path / "w.wav"),
-                "result_path": str(tmp_path / f"{len(options)}.json"), "models_dir": str(tmp_path),
+                "result_path": str(tmp_path / f"{stage}{len(options)}.json"), "models_dir": str(tmp_path),
                 "options": {"language": "es", "enable_diarization": True, **options},
                 "max_media_duration_seconds": 60, "default_whisper_model": "tiny", "asr_backend": "fake",
                 "diarization_backend": "fake", "translator_backend": "fake", "asr_mode": "sequential",
@@ -331,8 +331,26 @@ def test_the_percentage_advances_while_speakers_are_identified(tmp_path):
         )
         msgs = [events.get() for _ in range(events.qsize())]
         assert msgs[-1]["type"] == "completed", msgs[-1]
-        return [m["progress_pct"] for m in msgs if m.get("stage") == "diarizing"]
+        return [m["progress_pct"] for m in msgs if m.get("stage") == stage]
 
-    for pcts, start, end in ((percentages(), 70, 95), (percentages(translate_to="en"), 70, 85)):
+    for stage, options, start, end, steps in (
+        ("diarizing", {}, 70, 95, 6),
+        ("diarizing", {"translate_to": "en"}, 70, 85, 6),
+        ("translating", {"translate_to": "en"}, 85, 95, 2),
+        ("translating", {"translate_to": "en", "enable_diarization": False}, 70, 95, 2),
+    ):
+        pcts = percentages(stage, **options)
         assert (pcts[0], pcts[-1]) == (start, end)
-        assert pcts == sorted(pcts) and len(set(pcts)) >= 6
+        assert pcts == sorted(pcts) and len(set(pcts)) >= steps
+
+
+def test_the_percentage_is_reported_only_when_it_changes():
+    import queue
+
+    from app.worker.child import _stage_progress
+
+    events: queue.Queue = queue.Queue()
+    report = _stage_progress(events, "translating", 85, 95)
+    for n in range(1001):
+        report(n / 1000)
+    assert [events.get()["progress_pct"] for _ in range(events.qsize())] == list(range(86, 96))

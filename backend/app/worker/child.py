@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,22 @@ from app.pipeline.playback import PlaybackAudio
 from app.pipeline.result_store import read_result_json, write_result_json
 from app.pipeline.translation import create_translation_engine, translate_segments
 from app.pipeline.types import JobResultPayload, Segment, WordTiming
+
+
+def _stage_progress(
+    event_queue: Any, stage: str, start_pct: int, end_pct: int
+) -> Callable[[float], None]:
+    """Reports the progress of a stage (0 to 1) as the percentage of the whole job."""
+    last = start_pct
+
+    def report(fraction: float) -> None:
+        nonlocal last
+        pct = start_pct + int(max(0.0, min(1.0, fraction)) * (end_pct - start_pct))
+        if pct != last:  # the engines call it for every batch
+            last = pct
+            event_queue.put({"type": "progress", "stage": stage, "progress_pct": pct})
+
+    return report
 
 
 def _is_oom_error(exc: BaseException) -> bool:
@@ -421,15 +438,7 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
         if want_diar:
             event_queue.put({"type": "progress", "stage": "diarizing", "progress_pct": diar_start})
             t_diar = time.perf_counter()
-            diar_pct = diar_start
-
-            def _on_diar_progress(fraction: float) -> None:
-                nonlocal diar_pct
-                pct = diar_start + int(max(0.0, min(1.0, fraction)) * (diar_end - diar_start))
-                if pct != diar_pct:  # it is called for every batch
-                    diar_pct = pct
-                    event_queue.put({"type": "progress", "stage": "diarizing", "progress_pct": pct})
-
+            on_diar_progress = _stage_progress(event_queue, "diarizing", diar_start, diar_end)
             try:
                 if str(payload.get("aligner_backend", "none")).lower() == "whisperx":
                     segments, align_warns = WhisperXAlignmentEngine().align(
@@ -456,7 +465,7 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
                         min_speakers=options.get("min_speakers"),
                         max_speakers=options.get("max_speakers"),
                         device=run_device,
-                        on_progress=_on_diar_progress,
+                        on_progress=on_diar_progress,
                     )
                 except Exception as exc:  # noqa: BLE001
                     if (
@@ -471,7 +480,7 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
                             min_speakers=options.get("min_speakers"),
                             max_speakers=options.get("max_speakers"),
                             device="cpu",
-                            on_progress=_on_diar_progress,
+                            on_progress=on_diar_progress,
                         )
                     else:
                         raise
@@ -559,6 +568,9 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
                             source_lang=src_lang,
                             target_lang=tgt_lang,
                             max_tokens=int(payload.get("translation_max_tokens", 256)),
+                            on_progress=_stage_progress(
+                                event_queue, "translating", trans_start, trans_end
+                            ),
                         )
                         translated_to = tgt_lang
                         translation_backend = tr_engine.backend_name

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import html
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -35,6 +36,26 @@ class TranslationPair:
         return {"source": self.source, "target": self.target, "pivot": self.pivot}
 
 
+_CT2_BATCH = 64
+
+
+def _translate_ct2(
+    translator: Any,
+    tokens: list[list[str]],
+    on_progress: Callable[[float], None] | None = None,
+    target_prefix: list[list[str]] | None = None,
+) -> list[Any]:
+    """CTranslate2 in batches, to say how far along it is and not hold a long text at once."""
+    out: list[Any] = []
+    for start in range(0, len(tokens), _CT2_BATCH):
+        end = start + _CT2_BATCH
+        prefix = target_prefix[start:end] if target_prefix is not None else None
+        out.extend(translator.translate_batch(tokens[start:end], target_prefix=prefix, beam_size=4))
+        if on_progress is not None:
+            on_progress(len(out) / len(tokens))
+    return out
+
+
 class TranslationEngine(Protocol):
     """Protocol implemented by offline translation backends (§3.2-4)."""
 
@@ -49,6 +70,7 @@ class TranslationEngine(Protocol):
         texts: list[str],
         source_lang: str,
         target_lang: str,
+        on_progress: Callable[[float], None] | None = None,
     ) -> list[str]: ...
 
 
@@ -58,12 +80,15 @@ def translate_segments(
     source_lang: str,
     target_lang: str,
     max_tokens: int = 256,
+    on_progress: Callable[[float], None] | None = None,
 ) -> tuple[list[Segment], str]:
     """Translate segments in speaker-consistent context blocks preserving timestamps."""
     blocks = group_segments_for_translation(segments, max_tokens=max_tokens)
     block_inputs = [b.text for b in blocks]
     block_outputs = (
-        engine.translate_texts(block_inputs, source_lang=source_lang, target_lang=target_lang)
+        engine.translate_texts(
+            block_inputs, source_lang=source_lang, target_lang=target_lang, on_progress=on_progress
+        )
         if block_inputs
         else []
     )
@@ -137,11 +162,17 @@ class FakeTranslationEngine:
         texts: list[str],
         source_lang: str,
         target_lang: str,
+        on_progress: Callable[[float], None] | None = None,
     ) -> list[str]:
         if self.fail_mode:
             raise RuntimeError("Simulated translation backend failure.")
         tgt = normalize_iso(target_lang)
-        return [f"[{tgt}] {text.strip()}" if text.strip() else "" for text in texts]
+        out: list[str] = []
+        for text in texts:
+            out.append(f"[{tgt}] {text.strip()}" if text.strip() else "")
+            if on_progress is not None:
+                on_progress(len(out) / len(texts))
+        return out
 
 
 class _SubwordNmtBpe:
@@ -298,6 +329,7 @@ class ArgosTranslationEngine:
         self,
         pkg_dir: Path,
         texts: list[str],
+        on_progress: Callable[[float], None] | None = None,
     ) -> list[str]:
         import json  # noqa: PLC0415
         import re  # noqa: PLC0415
@@ -351,7 +383,7 @@ class ArgosTranslationEngine:
                     sp.EncodeAsPieces(s) + (["</s>"] if add_source_eos else [])
                     for s in flat_sentences
                 ]
-                translated_batch = translator.translate_batch(flat_tokens, beam_size=4)
+                translated_batch = _translate_ct2(translator, flat_tokens, on_progress)
                 decoded_flat = [
                     sp.DecodePieces(
                         [t for t in list(res.hypotheses[0]) if t not in {"<s>", "</s>"}]
@@ -366,7 +398,7 @@ class ArgosTranslationEngine:
                     bpe.encode_sentence(s) + (["</s>"] if add_source_eos else [])
                     for s in flat_sentences
                 ]
-                translated_batch = translator.translate_batch(flat_tokens, beam_size=4)
+                translated_batch = _translate_ct2(translator, flat_tokens, on_progress)
                 decoded_flat = [
                     bpe.decode_tokens(list(res.hypotheses[0])) if res.hypotheses else ""
                     for res in translated_batch
@@ -394,10 +426,11 @@ class ArgosTranslationEngine:
         texts: list[str],
         source_lang: str,
         target_lang: str,
+        on_progress: Callable[[float], None] | None = None,
     ) -> list[str]:
         pkg_dir = self._find_package_dir(source_lang, target_lang)
         if pkg_dir is not None and (pkg_dir / "model").exists():
-            return self._translate_direct_ct2(pkg_dir, texts)
+            return self._translate_direct_ct2(pkg_dir, texts, on_progress)
 
         import os  # noqa: PLC0415
 
@@ -406,21 +439,24 @@ class ArgosTranslationEngine:
 
         from argostranslate import translate as argos_translate  # noqa: PLC0415
 
-        return [
-            argos_translate.translate(text, source_lang, target_lang) if text.strip() else ""
-            for text in texts
-        ]
+        out: list[str] = []
+        for text in texts:
+            out.append(argos_translate.translate(text, source_lang, target_lang) if text.strip() else "")
+            if on_progress is not None:
+                on_progress(len(out) / len(texts))
+        return out
 
     def translate_texts(
         self,
         texts: list[str],
         source_lang: str,
         target_lang: str,
+        on_progress: Callable[[float], None] | None = None,
     ) -> list[str]:
         src = normalize_iso(source_lang)
         tgt = normalize_iso(target_lang)
         if self._find_package_dir(src, tgt) is not None:
-            return self._translate_single_hop(texts, src, tgt)
+            return self._translate_single_hop(texts, src, tgt, on_progress)
 
         if (
             src != "en"
@@ -428,10 +464,21 @@ class ArgosTranslationEngine:
             and self._find_package_dir(src, "en") is not None
             and self._find_package_dir("en", tgt) is not None
         ):
-            mid_texts = self._translate_single_hop(texts, src, "en")
-            return self._translate_single_hop(mid_texts, "en", tgt)
+            # Two translations, through English: half of the progress each
+            first = second = None
+            if on_progress is not None:
+                report = on_progress
 
-        return self._translate_single_hop(texts, src, tgt)
+                def first(fraction: float) -> None:
+                    report(fraction / 2)
+
+                def second(fraction: float) -> None:
+                    report(0.5 + fraction / 2)
+
+            mid_texts = self._translate_single_hop(texts, src, "en", first)
+            return self._translate_single_hop(mid_texts, "en", tgt, second)
+
+        return self._translate_single_hop(texts, src, tgt, on_progress)
 
 
 class CTranslate2TranslationEngine:
@@ -507,6 +554,7 @@ class CTranslate2TranslationEngine:
         texts: list[str],
         source_lang: str,
         target_lang: str,
+        on_progress: Callable[[float], None] | None = None,
     ) -> list[str]:
         import ctranslate2  # noqa: PLC0415
         import sentencepiece as spm  # noqa: PLC0415
@@ -550,11 +598,7 @@ class CTranslate2TranslationEngine:
                     source_batch.append(tokens + ["</s>"])
                     target_prefixes.append([tgt_code])
 
-            translated = translator.translate_batch(
-                source_batch,
-                target_prefix=target_prefixes,
-                beam_size=4,
-            )
+            translated = _translate_ct2(translator, source_batch, on_progress, target_prefixes)
             for idx, res in zip(non_empty_indices, translated, strict=True):
                 hyp = list(res.hypotheses[0]) if res.hypotheses else []
                 if target_prefixes and hyp and hyp[0] == target_prefixes[0][0]:
@@ -608,6 +652,7 @@ class TranslateGemmaEngine:
         texts: list[str],
         source_lang: str,
         target_lang: str,
+        on_progress: Callable[[float], None] | None = None,
     ) -> list[str]:
         import torch  # noqa: PLC0415
         from transformers import AutoModelForCausalLM, AutoTokenizer  # noqa: PLC0415
@@ -622,6 +667,8 @@ class TranslateGemmaEngine:
         outputs: list[str] = []
         try:
             for text in texts:
+                if on_progress is not None and outputs:
+                    on_progress(len(outputs) / len(texts))
                 if not text.strip():
                     outputs.append("")
                     continue
@@ -702,6 +749,7 @@ class HyMT3TranslationEngine:
         texts: list[str],
         source_lang: str,
         target_lang: str,
+        on_progress: Callable[[float], None] | None = None,
     ) -> list[str]:
         import os  # noqa: PLC0415
 
@@ -750,6 +798,8 @@ class HyMT3TranslationEngine:
                     )
                 for i, row in zip(idxs, gen[:, enc["input_ids"].shape[1] :], strict=True):
                     results[i] = tok.decode(row, skip_special_tokens=True).strip()
+                if on_progress is not None:
+                    on_progress((start + len(idxs)) / len(todo))
             return results
         finally:
             del model
