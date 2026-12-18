@@ -25,7 +25,7 @@ docker compose -f docker/docker-compose.yml exec api python -m app.cli keys set-
 
 ## Después
 
-- **Parte 2, publicar en Modal** (para compartir la app sin depender de una PC prendida): diseñada en la sección 6 del spec, sin plan todavía. Antes de armarlo hay que decidir cuánto gastar por mes y aceptar que los audios se procesan en servidores de Modal (hoy la app dice «Sin nube»). Lo primero a probar está en la sección 6.5 del spec.
+- **Parte 2, publicar en Modal** (para compartir la app sin depender de una PC prendida): en la rama `feat/modal`. Plan y resultados de la prueba inicial en [plan](superpowers/plans/2026-12-18-modal.md). Base de datos en Neon (plan gratis); cuenta de Modal creada, todavía sin tarjeta, así que no se puede usar GPU.
 - **Parte 3, Prometheus y Grafana:** sección 6b del spec. Conviene después de Modal.
 
 ## Cuidados

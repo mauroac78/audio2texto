@@ -114,6 +114,7 @@ Son dos partes independientes, en este orden:
 - Regla: **un solo escritor por archivo a la vez.** La web escribe la entrada antes de encolar; la GPU escribe el resultado antes de marcarlo completo; después solo escribe la web (ediciones).
 - Orden obligatorio: primero `commit()` de los archivos y después el cambio de estado en la base.
 - **Riesgo principal, se prueba primero:** `reload()` falla si hay archivos abiertos, y durante la recarga el Volume se ve vacío. Con alguien reproduciendo audio, eso afectaría a todos. Se compara con leer los resultados por la API del Volume hacia una copia local de la web. Si ninguna de las dos es confiable, se usa almacenamiento de objetos compatible con S3.
+- **Resultado (prueba del 18/12):** el riesgo se confirmó en Volumes v1 y v2. La web no monta el Volume: usa la API con una copia local. Detalle en `docs/superpowers/plans/2026-12-18-modal.md`.
 
 ### 6.4 Seguridad y gasto
 - `SCOPE_JOBS_BY_KEY=true` y límite de pedidos activado, fijos en `modal_app.py`.
