@@ -54,7 +54,8 @@ COMMON_ENV = {
     # Fijos en Modal: cada clave ve solo sus trabajos, y hay límite de pedidos (sección 6.4)
     "SCOPE_JOBS_BY_KEY": "true",
     "RATE_LIMIT_ENABLED": "true",
-    # Hasta verificar qué encabezado pone Modal con la IP real (paso 7), el límite es por proxy
+    # Modal ya entrega la IP real de cada persona en la conexión (verificado); los encabezados
+    # X-Real-IP y Forwarded los puede inventar quien llama, así que no se les cree
     "TRUST_PROXY_HEADERS": "false",
     "ALLOWED_MODELS": "small,large-v3-turbo",
     "DEFAULT_WHISPER_MODEL": "large-v3-turbo",

@@ -24,7 +24,10 @@ READY_ROUTES = re.compile(
 
 
 def may_make_a_job_ready(method: str, path: str, status_code: int) -> bool:
-    return method == "POST" and 200 <= status_code < 300 and READY_ROUTES.match(path) is not None
+    # These routes answer 201 only for a job that was completed at once with an existing result
+    if method != "POST" or not 200 <= status_code < 300 or status_code == 201:
+        return False
+    return READY_ROUTES.match(path) is not None
 
 
 class JobDispatcher:

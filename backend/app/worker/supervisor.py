@@ -340,14 +340,28 @@ class WorkerSupervisor:
 
         The shared files are reloaded before each job, while nothing is open, and committed
         after it (also before it is marked completed, in ``_execute_claimed_job``).
+
+        If the previous GPU was cut off, its job still looks taken until the lease expires:
+        this waits for that and goes on with it, instead of leaving it to the periodic check.
         """
         done = 0
+        give_up_at: float | None = None
         while max_jobs is None or done < max_jobs:
             self.storage.sync.refresh()
-            if not self.process_one():
+            if self.process_one():
+                self.storage.sync.commit()
+                done += 1
+                give_up_at = None
+                continue
+            left = self.queue.seconds_until_a_lease_expires()
+            if left is None:
                 break
-            self.storage.sync.commit()
-            done += 1
+            now_m = time.monotonic()
+            if give_up_at is None:
+                give_up_at = now_m + self.settings.lease_duration_seconds + 10
+            elif now_m >= give_up_at:
+                break  # somebody keeps renewing it: that job has a live worker
+            self._stop_event.wait(timeout=min(left + 0.5, give_up_at - now_m))
         return done
 
     def _run_loop(self) -> None:

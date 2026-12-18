@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import json
 import queue
+import time
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
-from app.db.models import Job
+from app.db.models import Job, utcnow
 from app.main import create_app
 from app.pipeline.result_store import read_result_json, write_result_json
 from app.worker import child
@@ -240,3 +242,42 @@ def test_opening_an_unfinished_job_on_modal_does_not_keep_the_unfinished_copy(wo
     run(world)
     world.client.get(f"/api/v1/jobs/{job_id}/frames")
     assert asked == [job_id]
+
+
+def _cut_off(world, job_id: str, lease_seconds: float) -> None:
+    """The GPU disappeared while translating: the job still looks taken by it."""
+    world.stop_at, world.action = "translate", None
+    run(world)
+    with world.Session() as s:
+        job = s.get(Job, job_id)
+        job.status, job.worker_id, job.attempts = "running", "gone", 1
+        job.completed_at = job.error_code = job.error_message = None
+        job.lease_expires_at = utcnow() + timedelta(seconds=lease_seconds)
+        s.commit()
+
+
+def test_the_next_gpu_waits_for_the_job_of_one_that_was_cut_off(world):
+    job_id = upload(world)
+    _cut_off(world, job_id, lease_seconds=1.5)
+    world.ran.clear()
+    assert world.sup.run_until_empty() == 1
+    assert world.ran == ["translate", "playback"]
+    job = world.client.get(f"/api/v1/jobs/{job_id}").json()
+    assert job["status"] == "completed"
+    assert [w["code"] for w in job["warnings"]] == ["RETRIED_AFTER_INTERRUPTION"]
+
+
+def test_the_gpu_does_not_wait_forever_for_a_job_that_is_alive(world):
+    job_id = upload(world)
+    _cut_off(world, job_id, lease_seconds=3600)
+    world.sup.settings = world.sup.settings.model_copy(update={"lease_duration_seconds": -9})
+    started = time.monotonic()
+    assert world.sup.run_until_empty() == 0
+    assert time.monotonic() - started < 5
+
+
+def test_the_gpu_ends_at_once_when_nothing_is_being_processed(world):
+    assert world.sup.queue.seconds_until_a_lease_expires() is None
+    started = time.monotonic()
+    assert world.sup.run_until_empty() == 0
+    assert time.monotonic() - started < 2

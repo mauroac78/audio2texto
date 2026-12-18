@@ -19,6 +19,7 @@ from app.services.dispatcher import (
     create_job_dispatcher,
     may_make_a_job_ready,
 )
+from app.worker.supervisor import WorkerSupervisor
 
 API_KEY = "a2t_dispatch_key_1234567890123456789012345"
 
@@ -42,6 +43,10 @@ class CountingDispatcher(JobDispatcher):
         ("POST", "/api/v1/uploads/abc/complete", 202, True),
         ("POST", "/api/v1/admin/queue/resume", 200, True),
         ("POST", "/api/v1/jobs", 409, False),
+        # Completed at once with the result of an equal file: there is nothing to process
+        ("POST", "/api/v1/jobs", 201, False),
+        ("POST", "/api/v1/jobs/from-existing", 201, False),
+        ("POST", "/api/v1/uploads/abc/complete", 201, False),
         ("POST", "/api/v1/jobs/abc/pause", 200, False),
         ("POST", "/api/v1/admin/queue/pause", 200, False),
         ("POST", "/api/v1/uploads", 201, False),
@@ -94,6 +99,22 @@ def test_the_app_notifies_after_a_new_job_and_a_resume_but_not_after_a_pause(tmp
         # A refused request wakes nothing
         assert client.post("/api/v1/jobs/nope/retry", headers=headers).status_code == 404
         assert counting.calls == 2
+
+
+def test_a_file_already_processed_does_not_wake_the_gpu(tmp_path):
+    settings = Settings(
+        data_dir=tmp_path / "data", bootstrap_api_key=API_KEY, embedded_worker=False,
+        asr_backend="fake", default_whisper_model="tiny", allowed_models="tiny",
+    )
+    app = create_app(settings)
+    with TestClient(app, headers={"X-API-Key": API_KEY}) as client:
+        app.state.dispatcher = counting = CountingDispatcher()
+        files = {"file": ("a.wav", _wav(tmp_path), "audio/wav")}
+        assert client.post("/api/v1/jobs", files=files).status_code == 202
+        assert WorkerSupervisor(settings=settings, engine=app.state.engine).run_until_empty() == 1
+        again = client.post("/api/v1/jobs", files=files)
+        assert (again.status_code, again.json()["status"]) == (201, "completed")
+        assert counting.calls == 1
 
 
 class FakeFunction:
