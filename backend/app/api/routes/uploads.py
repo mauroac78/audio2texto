@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Header, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
@@ -103,7 +104,9 @@ async def upload_chunk(
     chunk_bytes = await request.body()
     if len(chunk_bytes) == 0:
         raise AppError("VALIDATION_ERROR", "Chunk payload must not be empty.", status_code=422)
-    received, next_offset = append_upload_chunk(
+    # Disk and database work goes to a thread, so one upload does not hold up everybody else
+    received, next_offset = await run_in_threadpool(
+        append_upload_chunk,
         upload_id=upload_id,
         offset=x_chunk_offset,
         chunk_bytes=chunk_bytes,

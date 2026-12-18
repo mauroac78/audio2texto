@@ -422,7 +422,7 @@ def create_job_with_dedup(
     return job, False
 
 
-async def create_direct_upload_job(
+def create_direct_upload_job(
     *,
     file: UploadFile,
     options: JobOptions,
@@ -461,7 +461,7 @@ async def create_direct_upload_job(
     try:
         with dest_path.open("wb") as out:
             while True:
-                chunk = await file.read(_CHUNK_READ_BYTES)
+                chunk = file.file.read(_CHUNK_READ_BYTES)
                 if not chunk:
                     break
                 bytes_written += len(chunk)

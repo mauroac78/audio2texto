@@ -174,3 +174,46 @@ describe("JobsDashboardView for the administrator", () => {
     expect(button("Pausar procesamiento")).toBeUndefined();
   });
 });
+
+describe("JobsDashboardView automatic refresh", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("stops asking when the view closes while a request is on its way", async () => {
+    const { client } = await show(job({ status: "running", progress_pct: 5 }));
+    vi.useFakeTimers();
+    act(() => root.unmount());
+    root = createRoot(host);
+    const response = { items: [job({ status: "running", progress_pct: 5 })], total: 1, queue_paused: false };
+    act(() =>
+      root.render(
+        <JobsDashboardView
+          client={client as unknown as Audio2TextClient}
+          selectedJobId={null}
+          onOpenJobInEditor={vi.fn()}
+          onOpenMetrics={vi.fn()}
+          onNewTranscription={vi.fn()}
+          refreshSignal={0}
+        />
+      )
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    let answer: (r: typeof response) => void = () => {};
+    client.listJobs.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const before = client.listJobs.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(client.listJobs.mock.calls.length).toBe(before + 1); // it does refresh while open
+
+    act(() => root.unmount());
+    answer(response);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(client.listJobs.mock.calls.length).toBe(before + 1);
+    root = createRoot(host);
+  });
+});

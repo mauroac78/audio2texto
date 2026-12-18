@@ -315,3 +315,53 @@ def test_a_lost_part_file_makes_the_browser_resume_from_what_is_on_disk(tmp_path
 
             job = s.get(Job, done.json()["id"])
             assert job.input_sha256 == hashlib.sha256(wav_bytes).hexdigest()
+
+
+def test_saving_an_upload_does_not_hold_up_the_other_requests(tmp_path, monkeypatch):
+    """Disk, database and (on Modal) Volume work runs in a thread, not in the event loop."""
+    import asyncio
+
+    import app.api.routes.uploads as uploads_routes
+    from app.services.storage import StorageService
+
+    in_event_loop: dict[str, bool] = {}
+
+    def spy(name, real):
+        def wrapper(*args, **kwargs):
+            try:
+                asyncio.get_running_loop()
+                in_event_loop[name] = True
+            except RuntimeError:
+                in_event_loop[name] = False
+            return real(*args, **kwargs)
+
+        return wrapper
+
+    monkeypatch.setattr(StorageService, "publish_job", spy("direct", StorageService.publish_job))
+    monkeypatch.setattr(uploads_routes, "append_upload_chunk", spy("chunk", uploads_routes.append_upload_chunk))
+
+    wav_bytes = _make_wav_bytes(tmp_path)
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        bootstrap_api_key="a2t_chunk_loop_key_1234567890123456789012",
+        embedded_worker=False,
+        asr_backend="fake",
+        default_whisper_model="tiny",
+        allowed_models="tiny,base",
+    )
+    headers = {"X-API-Key": settings.bootstrap_api_key}
+    with TestClient(create_app(settings)) as client:
+        direct = client.post("/api/v1/jobs", headers=headers, files={"file": ("a.wav", wav_bytes, "audio/wav")})
+        assert direct.status_code == 202, direct.text
+        up = client.post(
+            "/api/v1/uploads",
+            headers=headers,
+            json={"filename": "b.wav", "total_size": len(wav_bytes), "options": {"model_size": "tiny"}},
+        ).json()
+        chunk = client.patch(
+            f"/api/v1/uploads/{up['upload_id']}",
+            headers={**headers, "Content-Type": "application/offset+octet-stream", "X-Chunk-Offset": "0"},
+            content=wav_bytes[:4096],
+        )
+        assert chunk.status_code == 200, chunk.text
+    assert in_event_loop == {"direct": False, "chunk": False}

@@ -101,7 +101,7 @@ def _parse_options(raw_options: str | None) -> JobOptions:
 
 
 @router.post("", response_model=JobSummary, status_code=202)
-async def create_job_direct(
+def create_job_direct(
     request: Request,
     file: UploadFile = File(...),
     options: str | None = Form(default=None),
@@ -116,7 +116,7 @@ async def create_job_direct(
     raw_cl = request.headers.get("content-length")
     content_length = int(raw_cl) if (raw_cl and raw_cl.isdigit()) else None
 
-    job, is_dup_active = await create_direct_upload_job(
+    job, is_dup_active = create_direct_upload_job(
         file=file,
         options=parsed_options,
         owner=owner,
