@@ -228,3 +228,40 @@ def download_models() -> None:
         check=True,
     )
     models_volume.commit()
+
+
+@app.function(image=web_image, secrets=secrets, timeout=120)
+def check_secret() -> dict:
+    """Revisa el Secret sin mostrar ningún valor: qué falta y si la base responde."""
+    import os
+
+    from sqlalchemy import text
+
+    from app.core.config import Settings
+    from app.db.session import create_db_engine
+
+    names = ["DATABASE_URL", "DATABASE_URL_DIRECT", "HF_TOKEN", "BOOTSTRAP_API_KEY"]
+    out: dict = {"faltan": [n for n in names if not os.environ.get(n, "").strip()]}
+    pooled = os.environ.get("DATABASE_URL", "").strip()
+    direct = os.environ.get("DATABASE_URL_DIRECT", "").strip()
+    out["pooled_tiene_pooler"] = "-pooler." in pooled
+    out["directa_sin_pooler"] = bool(direct) and "-pooler." not in direct
+    out["directa_igual_salvo_pooler"] = bool(direct) and pooled.replace("-pooler.", ".") == direct
+    out["clave_empieza_con_a2t"] = os.environ.get("BOOTSTRAP_API_KEY", "").startswith("a2t_")
+    out["clave_largo_ok"] = len(os.environ.get("BOOTSTRAP_API_KEY", "")) >= 32
+    out["hf_token_empieza_con_hf"] = os.environ.get("HF_TOKEN", "").startswith("hf_")
+    for label, url in (("base_pooled", pooled), ("base_directa", direct)):
+        if not url:
+            continue
+        try:
+            engine = create_db_engine(Settings(database_url=url).resolved_database_url)
+            with engine.connect() as conn:
+                version = conn.execute(text("show server_version")).scalar()
+            engine.dispose()
+            out[label] = f"responde (Postgres {version})"
+        except Exception as exc:  # noqa: BLE001
+            out[label] = f"ERROR {type(exc).__name__}"
+    import json
+
+    print("REVISION_SECRETO " + json.dumps(out, ensure_ascii=False))
+    return out
