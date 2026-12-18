@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     modal_volume_name: str = Field(default="a2t-datos")
     # The work audio (16 kHz WAV) goes here instead of next to the job's files, when set
     work_dir: Path | None = Field(default=None)
+    # Who starts the worker when a job may be ready: none (it polls the queue) or modal
+    job_dispatcher: str = Field(default="none", pattern="^(none|modal)$")
+    modal_app_name: str = Field(default="audio2text")
+    modal_gpu_function: str = Field(default="process_queue")
 
     # Security
     bootstrap_api_key: str | None = Field(default=None)
