@@ -104,7 +104,7 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 ### Versión 0.6.0 — Administrador, usuarios y pausa
 - **Administrador:** ve los trabajos de todos con el nombre de quien los subió y los filtra por usuario. En **Usuarios** crea, renombra o anula claves, cambia el rol y genera una clave nueva si alguien pierde la suya (conserva sus trabajos). El menú muestra con qué usuario entraste.
 - **Trabajos privados:** con `SCOPE_JOBS_BY_KEY=true` cada clave ve solo los suyos, también en Docker.
-- **Pausar y reanudar** una transcripción o todo el procesamiento (solo el administrador). Una que se estaba procesando empieza de nuevo al reanudarla.
+- **Pausar y reanudar** una transcripción o todo el procesamiento (solo el administrador). Una que se estaba procesando conserva las etapas ya terminadas (texto, hablantes) y rehace solo la que estaba en curso.
 - Arreglos: un trabajo que esperaba a un duplicado cancelado o fallido ya no queda en cola para siempre, y una instalación sin Docker que pasó a la 0.5 vuelve a abrir la lista.
 - Al actualizar, las claves existentes quedan como usuario: hay que elegir un administrador (ver [Administrador y trabajos privados](#administrador-y-trabajos-privados) más abajo o el [registro de cambios](CHANGELOG.md)).
 
@@ -382,7 +382,7 @@ docker compose -f docker/docker-compose.yml --profile gpu --profile https up -d 
   ```
 
   Con Docker: `docker compose -f docker/docker-compose.yml exec api python -m app.cli keys set-role <KEY_UUID> admin`.
-- **Pausar** una transcripción que se está procesando la detiene; al reanudar empieza de nuevo desde el principio. Pausar todo el procesamiento deja terminar las que ya empezaron.
+- **Pausar** una transcripción que se está procesando la detiene; al reanudar conserva las etapas ya terminadas (texto, hablantes) y rehace la que estaba en curso. Pausar todo el procesamiento deja terminar las que ya empezaron.
 
 ---
 

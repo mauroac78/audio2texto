@@ -399,7 +399,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
         message={
           <>
             <p className="break-all font-medium text-ink-900 dark:text-white">{pendingPause?.original_filename}</p>
-            <p className="mt-2">Se detiene ahora. Al reanudar empieza de nuevo desde el principio.</p>
+            <p className="mt-2">Se detiene ahora. Al reanudar se conservan las etapas ya terminadas y se rehace la que estaba en curso.</p>
           </>
         }
         confirmLabel="Pausar"

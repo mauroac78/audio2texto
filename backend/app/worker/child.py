@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import subprocess
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -120,6 +121,28 @@ def _persist_result_snapshot(
     )
 
 
+def _load_finished_stages(
+    result_path: Path, job_id: str, public_options: dict[str, Any]
+) -> JobResultPayload | None:
+    """What a stopped run of this same job left saved, or None to start from the beginning.
+
+    result.json is written when the transcription ends and again after the speakers, so a job that
+    was paused (or whose worker was lost) goes on from there. ``metrics.stage_seconds`` says which
+    stages ended.
+    """
+    if not result_path.is_file():
+        return None
+    try:
+        saved = read_result_json(result_path)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if saved.job_id != job_id or saved.options != public_options:
+        return None
+    if not saved.engine or "stage_seconds" not in (saved.metrics or {}):
+        return None
+    return saved
+
+
 def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
     """Entry point executed inside a spawned child process (one child per job, §2 & §3.4)."""
     job_id: str = payload["job_id"]
@@ -154,7 +177,72 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
         reused_from: dict[str, str | None] = {}
         reused_layers: list[str] = []
 
-        if reused_asr_result:
+        saved = _load_finished_stages(result_path, job_id, public_options)
+        if saved is not None and not reused_asr_result and (input_path is None or not input_path.exists()):
+            saved = None  # the usual path reports the missing media
+
+        if saved is not None:
+            # A run of this job was stopped: keep the stages it finished and redo only the rest
+            saved_metrics = dict(saved.metrics or {})
+            stage_seconds.update(saved_metrics["stage_seconds"])
+            detected_language = saved.detected_language
+            language_probability = saved.language_probability
+            duration_seconds = saved.duration_seconds
+            full_text = saved.full_text
+            segments = list(saved.segments)
+            speakers = list(saved.speakers)
+            speaker_names = dict(saved.speaker_names)
+            engine_info = dict(saved.engine or {})
+            model_load_seconds = float(saved_metrics.get("model_load_seconds") or 0.0)
+            effective_cfg: dict[str, Any] = dict(saved_metrics.get("effective_config") or {})
+            reused_from = dict(saved.reused_from)
+            reused_layers = list(saved_metrics.get("reused_layers") or [])
+            warnings = list(saved.warnings) + [w for w in existing_warnings if w not in saved.warnings]
+            media_type = str(payload.get("known_media_type") or "audio")
+            if "diarizing" in stage_seconds:
+                want_diar = False
+            if "translating" in stage_seconds:
+                want_trans = False
+                translated_to = saved.translated_to
+                translation_backend = saved.translation_backend
+                translated_full_text = saved.translated_full_text
+            else:
+                segments = [replace(s, translated_text=None) for s in segments]
+            # A stage that runs again reports its own problems again
+            redone = tuple(
+                prefix for prefix, again in (("DIARIZATION_", want_diar), ("TRANSLATION_", want_trans)) if again
+            )
+            warnings = [w for w in warnings if not str(w.get("code", "")).startswith(redone)]
+
+            # The work audio was deleted when it stopped; the speakers and the playback need it
+            if input_path is not None and input_path.exists() and (want_diar or not reused_asr_result):
+                event_queue.put({"type": "progress", "stage": "extracting_audio", "progress_pct": 1})
+                media_info = FFmpegMediaProcessor(
+                    max_duration_seconds=int(payload["max_media_duration_seconds"])
+                ).probe_and_extract(
+                    input_path=input_path,
+                    output_wav=work_wav,
+                    audio_track=int(options.get("audio_track", 0)),
+                )
+                media_type = media_info.media_type
+                event_queue.put(
+                    {
+                        "type": "progress",
+                        "stage": "extracting_audio",
+                        "progress_pct": asr_end if want_diar or want_trans else 95,
+                        "media_type": media_info.media_type,
+                        "duration_seconds": media_info.duration_seconds,
+                    }
+                )
+            elif want_diar:
+                warnings.append(
+                    {
+                        "code": "DIARIZATION_FAILED",
+                        "message": "Original media is unavailable on disk for diarization.",
+                    }
+                )
+                want_diar = False
+        elif reused_asr_result:
             # Reuse existing ASR layer (§3.6.3); extract audio only if diarization is newly requested
             src_payload = read_result_json(Path(reused_asr_result))
             detected_language = src_payload.detected_language
@@ -224,7 +312,7 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
                     stage_seconds["extracting_audio"] = round(time.perf_counter() - t0, 3)
                     warnings.extend(media_info.warnings)
 
-            effective_cfg: dict[str, Any] = {
+            effective_cfg = {
                 "device": str(payload["device"]),
                 "compute_type": str(payload["compute_type"]),
                 "asr_mode": str(payload["asr_mode"]),

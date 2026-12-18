@@ -85,7 +85,7 @@ Son dos partes independientes, en este orden:
 
 ### 5.4 Acciones
 - **Pausar en cola:** el trabajo conserva su lugar y no se procesa hasta reanudarlo.
-- **Pausar en proceso:** pide confirmación con el texto "Se detiene ahora. Al reanudar empieza de nuevo desde el principio.". El trabajo vuelve a la cola, pausado. La pausa no cuenta como intento fallido.
+- **Pausar en proceso:** pide confirmación con el texto "Se detiene ahora. Al reanudar se conservan las etapas ya terminadas y se rehace la que estaba en curso." (hasta la 0.6.0 empezaba de nuevo desde el principio). El trabajo vuelve a la cola, pausado. La pausa no cuenta como intento fallido.
 - **Reanudar:** vuelve a la cola según su fecha original.
 - **Pausar toda la cola:** no se toman trabajos nuevos; los que están en proceso terminan. Todos ven el aviso "El procesamiento está en pausa".
 - El archivo original se conserva mientras el trabajo esté pausado.

@@ -3,6 +3,13 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
+## Sin publicar
+
+- **Reanudar conserva lo hecho.** Una transcripción pausada (o cortada por una falla o un reinicio) sigue desde la última etapa terminada: si se estaba traduciendo, no vuelve a transcribir ni a identificar hablantes. Antes empezaba de cero.
+- La espera en la cola ya no se cuenta a sí misma: con la cola vacía decía «Hay 1 antes».
+- La lista deja de consultar al servidor cuando se cierra.
+- Si se corta la conexión en una subida, cada trozo se reintenta solo.
+
 ## [0.6.0] - 2026-12-18
 
 Usuarios con administrador, trabajos privados y pausa del procesamiento.

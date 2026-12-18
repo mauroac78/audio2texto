@@ -552,7 +552,8 @@ def get_job_peaks(
     storage: StorageService = Depends(get_storage),
 ) -> AudioPeaksResponse:
     job = get_job_or_404(session, job_id, owner, settings)
-    storage.ensure_job_local(job.id)
+    if job.status == "completed":  # a copy taken before would stay unfinished here
+        storage.ensure_job_local(job.id)
     peaks_path = storage.job_peaks_path(job_id)
     if peaks_path.is_file():
         return AudioPeaksResponse.model_validate(read_peaks_json(peaks_path))
@@ -584,8 +585,9 @@ def get_job_frames(
     storage: StorageService = Depends(get_storage),
 ) -> dict[str, Any]:
     """Frame manifest: time, segment and speaker of every captured video frame (empty for audio)."""
-    get_job_or_404(session, job_id, owner, settings)
-    storage.ensure_job_local(job_id)
+    job = get_job_or_404(session, job_id, owner, settings)
+    if job.status == "completed":  # a copy taken before would stay unfinished here
+        storage.ensure_job_local(job_id)
     manifest = read_frames_manifest(storage.job_frames_dir(job_id))
     if manifest is None:
         return {"version": 1, "total_bytes": 0, "frames": []}
@@ -601,8 +603,9 @@ def get_job_frame_image(
     settings: Settings = Depends(get_app_settings),
     storage: StorageService = Depends(get_storage),
 ) -> FileResponse:
-    get_job_or_404(session, job_id, owner, settings)
-    storage.ensure_job_local(job_id)
+    job = get_job_or_404(session, job_id, owner, settings)
+    if job.status == "completed":  # a copy taken before would stay unfinished here
+        storage.ensure_job_local(job_id)
     frames_dir = storage.job_frames_dir(job_id)
     manifest = read_frames_manifest(frames_dir) or {"frames": []}
     # The file name comes from our own manifest, never from the URL

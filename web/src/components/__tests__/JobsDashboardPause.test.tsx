@@ -92,12 +92,12 @@ describe("JobsDashboardView pause and resume", () => {
     expect(client.pauseJob).toHaveBeenCalledWith("j1");
   });
 
-  it("warns that a running job starts over, and pauses it only when confirmed", async () => {
+  it("warns that a running job redoes the current stage, and pauses it only when confirmed", async () => {
     const { client } = await show(job({ status: "running", progress_pct: 60 }));
     await click("Pausar");
     expect(client.pauseJob).not.toHaveBeenCalled();
     const dialog = host.querySelector("[role=alertdialog]")!;
-    expect(dialog.textContent).toContain("Se detiene ahora. Al reanudar empieza de nuevo desde el principio.");
+    expect(dialog.textContent).toContain("Se detiene ahora. Al reanudar se conservan las etapas ya terminadas y se rehace la que estaba en curso.");
     const confirm = Array.from(dialog.querySelectorAll("button")).find((b) => b.textContent === "Pausar")!;
     act(() => confirm.click());
     await flush();
