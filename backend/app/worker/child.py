@@ -421,6 +421,15 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
         if want_diar:
             event_queue.put({"type": "progress", "stage": "diarizing", "progress_pct": diar_start})
             t_diar = time.perf_counter()
+            diar_pct = diar_start
+
+            def _on_diar_progress(fraction: float) -> None:
+                nonlocal diar_pct
+                pct = diar_start + int(max(0.0, min(1.0, fraction)) * (diar_end - diar_start))
+                if pct != diar_pct:  # it is called for every batch
+                    diar_pct = pct
+                    event_queue.put({"type": "progress", "stage": "diarizing", "progress_pct": pct})
+
             try:
                 if str(payload.get("aligner_backend", "none")).lower() == "whisperx":
                     segments, align_warns = WhisperXAlignmentEngine().align(
@@ -447,6 +456,7 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
                         min_speakers=options.get("min_speakers"),
                         max_speakers=options.get("max_speakers"),
                         device=run_device,
+                        on_progress=_on_diar_progress,
                     )
                 except Exception as exc:  # noqa: BLE001
                     if (
@@ -461,6 +471,7 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
                             min_speakers=options.get("min_speakers"),
                             max_speakers=options.get("max_speakers"),
                             device="cpu",
+                            on_progress=_on_diar_progress,
                         )
                     else:
                         raise
