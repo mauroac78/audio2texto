@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Audio2TextClient, JobSummary } from "../../api/client";
+import { ApiClientError, Audio2TextClient, JobSummary } from "../../api/client";
 import {
   clearPendingUpload,
   getPendingUpload,
@@ -152,5 +152,90 @@ describe("smart uploader (direct, chunked, pause/resume, dedup)", () => {
     expect(dedupLookup).toHaveBeenCalledTimes(2);
     expect(createJobFromExisting).toHaveBeenCalledTimes(1);
     expect(startUpload).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("chunked upload: retries and the server's real offset", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  function setup(failures: Array<(offset: number) => unknown>) {
+    const data = new Uint8Array(250);
+    for (let i = 0; i < data.length; i += 1) data[i] = i % 251;
+    const file = new File([data], "big.wav", { type: "audio/wav" });
+    let serverReceived = 0;
+    const received: number[] = [];
+    const patchUploadChunk = vi.fn().mockImplementation(async (_id: string, offset: number, chunk: Blob) => {
+      const fail = failures.shift();
+      if (fail) throw fail(offset);
+      if (offset !== serverReceived) {
+        throw new ApiClientError(409, "OFFSET_MISMATCH", "mismatch", { expected_offset: serverReceived });
+      }
+      received.push(offset);
+      serverReceived += chunk.size;
+      return { received_bytes: serverReceived, next_offset: serverReceived };
+    });
+    const client = {
+      startUpload: vi.fn().mockResolvedValue({
+        upload_id: "up-r",
+        chunk_size: 100,
+        max_chunk_size: 200,
+        expires_at: "2026-12-04T12:00:00Z",
+      }),
+      patchUploadChunk,
+      completeUpload: vi.fn().mockResolvedValue(makeSummary("job-r")),
+    } as unknown as Audio2TextClient;
+    const stages: string[] = [];
+    const run = () =>
+      uploadFileSmart({
+        client,
+        file,
+        options: { model_size: "tiny" },
+        directThresholdBytes: 10,
+        dedupMinBytes: 1_000_000,
+        chunkRetryDelaysMs: [0, 0, 0],
+        onStageChange: (_stage, message) => stages.push(message),
+      });
+    return { run, patchUploadChunk, received, stages, setServer: (n: number) => (serverReceived = n) };
+  }
+
+  it("tries a chunk again when the connection drops, and says so", async () => {
+    const t = setup([() => new TypeError("Failed to fetch"), () => new ApiClientError(503, "HTTP_ERROR", "down")]);
+    const job = await t.run();
+    expect(job.id).toBe("job-r");
+    expect(t.received).toEqual([0, 100, 200]);
+    expect(t.stages).toContain("Se cortó la conexión. Reintentando (1 de 3)…");
+    expect(t.stages).toContain("Se cortó la conexión. Reintentando (2 de 3)…");
+    expect(t.stages[t.stages.length - 2]).toBe("Subiendo bloques al servidor…");
+  });
+
+  it("does not retry a request the server refuses", async () => {
+    const t = setup([() => new ApiClientError(413, "CHUNK_TOO_LARGE", "too large")]);
+    await expect(t.run()).rejects.toMatchObject({ code: "CHUNK_TOO_LARGE" });
+    expect(t.patchUploadChunk).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives up after the last retry", async () => {
+    const drop = () => new TypeError("Failed to fetch");
+    const t = setup([drop, drop, drop, drop]);
+    await expect(t.run()).rejects.toThrow("Failed to fetch");
+    expect(t.patchUploadChunk).toHaveBeenCalledTimes(4);
+  });
+
+  it("goes back to the bytes the server really has when its copy was lost", async () => {
+    let lost = false;
+    const t = setup([]);
+    t.patchUploadChunk.mockImplementationOnce(async () => ({ received_bytes: 100, next_offset: 100 }));
+    t.patchUploadChunk.mockImplementationOnce(async () => {
+      lost = true;
+      t.setServer(0); // the web restarted: the part is gone
+      throw new ApiClientError(409, "OFFSET_MISMATCH", "mismatch", { expected_offset: 0 });
+    });
+    const job = await t.run();
+    expect(lost).toBe(true);
+    expect(job.id).toBe("job-r");
+    expect(t.received).toEqual([0, 100, 200]);
   });
 });

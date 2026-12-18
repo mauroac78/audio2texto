@@ -63,6 +63,29 @@ def _expire_if_needed(session: Session, up: UploadSession, storage: StorageServi
     return up.status == "expired"
 
 
+def _match_received_to_disk(session: Session, up: UploadSession, storage: StorageService) -> None:
+    """Count only the bytes really on disk, so the browser resumes from there.
+
+    On Modal the web's disk does not outlive its container: if it restarts mid-upload the part
+    is gone while the database still counts it, and writing on would leave a hole of zeros.
+    """
+    if up.status != "uploading" or up.received_bytes == 0:
+        return
+    try:
+        part_path = storage.from_relpath(up.temp_relpath)
+    except ValueError:
+        return
+    on_disk = part_path.stat().st_size if part_path.exists() else 0
+    if on_disk < up.received_bytes:
+        logger.warning(
+            "Upload part lost bytes; resuming from what is on disk",
+            extra={"upload_id": up.id, "event": "UPLOAD_PART_SHRUNK"},
+        )
+        up.received_bytes = on_disk
+        up.updated_at = datetime.now(timezone.utc)
+        session.commit()
+
+
 def get_upload_session_or_404(
     session: Session, upload_id: str, owner: ApiKey, settings: Settings, storage: StorageService
 ) -> UploadSession:
@@ -72,6 +95,7 @@ def get_upload_session_or_404(
     if settings.scope_jobs_by_key and up.owner_key_id != owner.id:
         raise AppError("NOT_FOUND", f"Upload session '{upload_id}' not found.", status_code=404)
     _expire_if_needed(session, up, storage)
+    _match_received_to_disk(session, up, storage)
     return up
 
 
@@ -201,6 +225,8 @@ def append_upload_chunk(
                     status_code=400,
                 )
 
+        part_path = storage.from_relpath(up.temp_relpath)
+
         # Idempotent replay of an already-received chunk
         if offset + len(chunk_bytes) <= up.received_bytes:
             return up.received_bytes, up.received_bytes
@@ -213,7 +239,6 @@ def append_upload_chunk(
                 details={"expected_offset": up.received_bytes},
             )
 
-        part_path = storage.from_relpath(up.temp_relpath)
         part_path.parent.mkdir(parents=True, exist_ok=True)
         mode = "r+b" if part_path.exists() else "wb"
         with part_path.open(mode) as fh:
