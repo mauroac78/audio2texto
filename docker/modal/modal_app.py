@@ -74,6 +74,8 @@ WEB_ENV = {
     "FILE_SYNC": "modal-api",
     "JOB_DISPATCHER": "modal",
     "WEB_DIST_DIR": "/app/web/dist",
+    # Modal limita cada conexión a ~0,3 MB/s: el navegador sube por 8 WebSocket a la vez
+    "UPLOAD_CHANNELS": "8",
 }
 # La GPU: Volume montado; el audio de trabajo, en su propio disco
 GPU_ENV = {
@@ -141,7 +143,8 @@ secrets = [modal.Secret.from_name(SECRET)]
     scaledown_window=15 * 60,
     timeout=60 * 60,
 )
-@modal.concurrent(max_inputs=50)
+# Cada WebSocket de una subida ocupa un lugar (8 por archivo)
+@modal.concurrent(max_inputs=120)
 @modal.asgi_app()
 def web():
     from app.main import create_app

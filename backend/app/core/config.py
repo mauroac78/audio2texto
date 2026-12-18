@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     max_direct_upload_bytes: int = Field(default=209_715_200)
     max_upload_size_bytes: int = Field(default=5_368_709_120)
     upload_chunk_size_bytes: int = Field(default=5_242_880)
+    # Connections the browser opens at once for an upload; 0 sends one chunk after another. Useful
+    # where each connection is slow (Modal). It needs a single web process.
+    upload_channels: int = Field(default=0, ge=0, le=16)
     max_media_duration_seconds: int = Field(default=28_800)
     min_free_disk_bytes: int = Field(default=2_147_483_648)
     upload_session_ttl_hours: int = Field(default=24)

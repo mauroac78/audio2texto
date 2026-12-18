@@ -63,6 +63,7 @@ def system_status(
         "role": key.role,
         "key_label": key.label,
         "deployment": settings.deployment,
+        "upload_channels": settings.upload_channels,
         "capabilities": model_manager.get_capabilities(),
         "licenses": model_manager.get_license_summary(),
     }

@@ -268,6 +268,8 @@ export interface SystemStatus {
   key_label?: string;
   /** Where the server runs (absent on older servers, which always run locally). */
   deployment?: Deployment;
+  /** Connections to open at once for an upload (absent or 0: one chunk after another). */
+  upload_channels?: number;
   capabilities: {
     asr_models_allowed: string[];
     asr_models_cached: string[];
@@ -607,6 +609,16 @@ export class Audio2TextClient {
       headers,
       body,
     });
+  }
+
+  /**
+   * Address of one of the parallel channels of an upload, and the message that opens it. The key
+   * goes in the message: a browser cannot set headers here, and a URL ends up in logs.
+   */
+  uploadChannel(uploadId: string): { url: string; hello: string } {
+    const url = new URL(`${this.baseUrl}/uploads/${uploadId}/blocks`, window.location.href);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    return { url: url.toString(), hello: JSON.stringify({ api_key: this.apiKey }) };
   }
 
   completeUpload(uploadId: string): Promise<JobSummary> {
