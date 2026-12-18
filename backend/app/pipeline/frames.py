@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -25,6 +26,7 @@ EST_FRAME_BYTES = 50_000
 SCENE_THRESHOLD = 0.3
 FRAME_WIDTH = 640
 WEBP_QUALITY = 75
+PARALLEL_CAPTURES = 4
 
 _PTS_RE = re.compile(r"pts_time:\s*([0-9]+(?:\.[0-9]+)?)")
 
@@ -183,11 +185,12 @@ def extract_video_frames(
 
     times = plan_frame_times(detect_scene_times(video, duration), duration, video_bytes)
 
-    extracted: list[tuple[float, Path, int]] = []
-    for i, t in enumerate(times):
-        out = frames_dir / f"frame_{i:04d}.webp"
-        if _extract_one(video, t, out):
-            extracted.append((t, out, out.stat().st_size))
+    outs = [frames_dir / f"frame_{i:04d}.webp" for i in range(len(times))]
+    with ThreadPoolExecutor(max_workers=PARALLEL_CAPTURES) as pool:
+        done = list(pool.map(lambda job: _extract_one(video, *job), zip(times, outs)))
+    extracted: list[tuple[float, Path, int]] = [
+        (t, out, out.stat().st_size) for t, out, ok in zip(times, outs, done) if ok
+    ]
 
     # Real sizes vary: drop frames evenly if the actual total exceeds the byte budget
     budget = int(BUDGET_RATIO * video_bytes)

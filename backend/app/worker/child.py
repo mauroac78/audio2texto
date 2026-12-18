@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import subprocess
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -20,37 +19,10 @@ from app.pipeline.diarization import (
 )
 from app.pipeline.media import FFmpegMediaProcessor
 from app.pipeline.frames import extract_video_frames
-from app.pipeline.peaks import compute_audio_peaks, write_peaks_json
+from app.pipeline.playback import PlaybackAudio
 from app.pipeline.result_store import read_result_json, write_result_json
 from app.pipeline.translation import create_translation_engine, translate_segments
 from app.pipeline.types import JobResultPayload, Segment, WordTiming
-
-
-def _encode_playback_opus(wav_path: Path, output_opus: Path) -> bool:
-    output_opus.parent.mkdir(parents=True, exist_ok=True)
-    proc = subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-nostdin",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-i",
-            str(wav_path),
-            "-c:a",
-            "libopus",
-            "-b:a",
-            "32k",
-            str(output_opus),
-        ],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=300,
-        check=False,
-    )
-    return proc.returncode == 0 and output_opus.exists() and output_opus.stat().st_size > 0
 
 
 def _is_oom_error(exc: BaseException) -> bool:
@@ -176,6 +148,12 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
         translated_full_text: str | None = None
         reused_from: dict[str, str | None] = {}
         reused_layers: list[str] = []
+        playback: PlaybackAudio | None = None
+
+        def _start_playback(audio_seconds: float) -> None:
+            nonlocal playback
+            if payload.get("keep_playback_audio") and payload.get("playback_path"):
+                playback = PlaybackAudio(work_wav, audio_seconds)
 
         saved = _load_finished_stages(result_path, job_id, public_options)
         if saved is not None and not reused_asr_result and (input_path is None or not input_path.exists()):
@@ -225,6 +203,7 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
                     audio_track=int(options.get("audio_track", 0)),
                 )
                 media_type = media_info.media_type
+                _start_playback(media_info.duration_seconds)
                 event_queue.put(
                     {
                         "type": "progress",
@@ -311,6 +290,7 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
                     )
                     stage_seconds["extracting_audio"] = round(time.perf_counter() - t0, 3)
                     warnings.extend(media_info.warnings)
+                    _start_playback(media_info.duration_seconds)
 
             effective_cfg = {
                 "device": str(payload["device"]),
@@ -335,6 +315,7 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
             )
             stage_seconds["extracting_audio"] = round(time.perf_counter() - t0, 3)
             warnings.extend(media_info.warnings)
+            _start_playback(media_info.duration_seconds)
             event_queue.put(
                 {
                     "type": "progress",
@@ -605,15 +586,15 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
         )
 
         playback_generated = False
-        if payload.get("keep_playback_audio") and payload.get("playback_path") and work_wav.exists():
-            playback_out = Path(payload["playback_path"])
-            playback_generated = _encode_playback_opus(work_wav, playback_out)
-            if playback_generated:
-                try:
-                    peaks_payload = compute_audio_peaks(playback_out, duration_hint=duration_seconds)
-                    write_peaks_json(playback_out.with_name("peaks.json"), peaks_payload)
-                except Exception:  # noqa: BLE001
-                    pass
+        if playback is not None:
+            playback_generated = playback.finish(Path(payload["playback_path"]))
+            if not playback_generated:
+                warnings.append(
+                    {
+                        "code": "PLAYBACK_FAILED",
+                        "message": "No se pudo preparar el audio para escuchar. El texto está completo.",
+                    }
+                )
 
         # Stage 6: scene-change frame capture for videos (visual index next to the transcript)
         if (

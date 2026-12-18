@@ -6,6 +6,7 @@ Los números siguen [versionado semántico](https://semver.org/lang/es/): el del
 ## Sin publicar
 
 - **Reanudar conserva lo hecho.** Una transcripción pausada (o cortada por una falla o un reinicio) sigue desde la última etapa terminada: si se estaba traduciendo, no vuelve a transcribir ni a identificar hablantes. Antes empezaba de cero.
+- **Termina antes.** El audio para escuchar se prepara mientras se transcribe y no al final. Además, una grabación muy larga ya no puede fallar por la demora de ese paso: si no se puede preparar, el texto se conserva.
 - La espera en la cola ya no se cuenta a sí misma: con la cola vacía decía «Hay 1 antes».
 - La lista deja de consultar al servidor cuando se cierra.
 - Si se corta la conexión en una subida, cada trozo se reintenta solo.

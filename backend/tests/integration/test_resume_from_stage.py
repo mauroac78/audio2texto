@@ -80,7 +80,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(child, "FakeTranscriptionEngine", spy("transcribe", child.FakeTranscriptionEngine))
     monkeypatch.setattr(child, "_create_diarization_engine", spy("speakers", child._create_diarization_engine))
     monkeypatch.setattr(child, "translate_segments", spy("translate", child.translate_segments))
-    monkeypatch.setattr(child, "_encode_playback_opus", spy("playback", child._encode_playback_opus))
+    monkeypatch.setattr(child.PlaybackAudio, "finish", spy("playback", child.PlaybackAudio.finish))
 
     app = create_app(settings)
     with TestClient(app, headers={"X-API-Key": settings.bootstrap_api_key}) as client:
