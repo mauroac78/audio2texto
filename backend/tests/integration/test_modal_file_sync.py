@@ -279,3 +279,22 @@ def test_on_one_shared_disk_nothing_is_copied(tmp_path):
     storage.publish_job("x")
     storage.ensure_job_local("x")
     assert storage.job_work_wav_path("x") == storage.job_dir("x") / "work" / "audio_16k.wav"
+
+
+def test_video_frames_come_one_by_one_unless_a_copy_needs_them_all(tmp_path, modal_pair):
+    volume, _, web_settings, _ = modal_pair
+    storage = StorageService(web_settings)
+    for rel in ("result.json", "playback.opus", "frames/frames.json", "frames/f1.webp", "frames/f2.webp"):
+        volume.files[f"jobs/j3/{rel}"] = b"x"
+    jdir = storage.job_dir("j3")
+
+    storage.ensure_job_local("j3")
+    assert (jdir / "result.json").is_file() and (jdir / "frames" / "frames.json").is_file()
+    assert not (jdir / "frames" / "f1.webp").exists()
+
+    storage.ensure_local_file("jobs/j3/frames/f1.webp")
+    assert (jdir / "frames" / "f1.webp").is_file()
+    assert not (jdir / "frames" / "f2.webp").exists()
+
+    storage.ensure_job_local("j3", include_frames=True)
+    assert (jdir / "frames" / "f2.webp").is_file()

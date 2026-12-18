@@ -25,7 +25,7 @@ docker compose -f docker/docker-compose.yml exec api python -m app.cli keys set-
 
 ## Después
 
-- **Parte 2, publicar en Modal** (para compartir la app sin depender de una PC prendida): en la rama `feat/modal`. Plan y resultados de la prueba inicial en [plan](superpowers/plans/2026-12-18-modal.md). Base de datos en Neon (plan gratis); cuenta de Modal creada, todavía sin tarjeta, así que no se puede usar GPU.
+- **Parte 2, publicar en Modal** (para compartir la app sin depender de una PC prendida): en la rama `feat/modal`, pasos 1 a 6 hechos (falta publicar y probar con GPU). Plan, resultados de la prueba inicial y avance en [plan](superpowers/plans/2026-12-18-modal.md). Base de datos en Neon (plan gratis); cuenta de Modal creada, todavía sin tarjeta, así que no se puede usar GPU.
 - **Parte 3, Prometheus y Grafana:** sección 6b del spec. Conviene después de Modal.
 
 ## Cuidados

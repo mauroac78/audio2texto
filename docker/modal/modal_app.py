@@ -45,6 +45,8 @@ MODELS = [
 
 COMMON_ENV = {
     "PYTHONUNBUFFERED": "1",
+    # El código de la app (también para el proceso hijo que transcribe cada trabajo)
+    "PYTHONPATH": "/app/backend",
     "MODELS_DIR": "/models",
     "ARGOS_PACKAGES_DIR": "/models/translation/argos-opus",
     "HF_HUB_OFFLINE": "1",

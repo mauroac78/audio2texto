@@ -130,19 +130,29 @@ class StorageService:
             self.sync.fetch(relpath, path)
         return path
 
-    def ensure_job_local(self, job_id: str) -> None:
+    def ensure_job_local(self, job_id: str, include_frames: bool = False) -> None:
         """Copy the job's files (not its input) that are missing here; local copies win.
 
-        Once the job has a result.json it is finished, and from then on only this process
-        changes its files, so it is not asked for again.
+        Video frames can be hundreds: only their manifest comes, and each image when it is asked
+        for (``ensure_local_file``), unless ``include_frames``. Once the job has a result.json it
+        is finished, and from then on only this process changes its files, so it is not asked
+        for again.
         """
-        if not self.sync.remote or job_id in self._complete_jobs:
+        if not self.sync.remote:
+            return
+        if job_id in self._complete_jobs and not include_frames:
             return
         prefix = f"jobs/{job_id}/"
         for relpath in self.sync.list_files(f"jobs/{job_id}"):
             if not relpath.startswith(prefix) or relpath.startswith(f"{prefix}input/"):
                 continue
             if not is_synced_file(relpath):
+                continue
+            if (
+                not include_frames
+                and relpath.startswith(f"{prefix}frames/")
+                and not relpath.endswith("/frames.json")
+            ):
                 continue
             try:
                 path = self.from_relpath(relpath)

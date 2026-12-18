@@ -608,6 +608,8 @@ def get_job_frame_image(
     # The file name comes from our own manifest, never from the URL
     entry = next((f for f in manifest["frames"] if f.get("index") == index), None)
     path = frames_dir / str(entry["file"]) if entry else None
+    if path is not None and path.parent == frames_dir and not path.is_file():
+        storage.ensure_local_file(storage.to_relpath(path))
     if path is None or path.parent != frames_dir or not path.is_file():
         raise AppError("NOT_FOUND", f"Frame {index} for job '{job_id}' is not available.", status_code=404)
     return FileResponse(

@@ -341,7 +341,7 @@ def copy_playback_if_available(
 
 def copy_frames_if_available(storage: StorageService, source_job_id: str, new_job_id: str) -> bool:
     """Copy captured video frames (and their manifest) when a job reuses another job's results."""
-    storage.ensure_job_local(source_job_id)
+    storage.ensure_job_local(source_job_id, include_frames=True)
     src = storage.job_frames_dir(source_job_id)
     if not (src / "frames.json").is_file():
         return False
