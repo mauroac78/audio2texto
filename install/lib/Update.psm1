@@ -133,7 +133,7 @@ function Get-UpdatePlan {
   param([Parameter(Mandatory)][ValidateSet('Gpu', 'Cpu')][string]$Mode)
   # Los modelos se bajan después de construir: la descarga corre en la imagen nueva, que conoce los
   # modelos agregados en esa versión.
-  $names = @('Verificaciones', 'Respaldo', 'Código', 'Construcción de imágenes', 'Modelos', 'Levantar y verificar')
+  $names = @('Verificaciones', 'Respaldo', 'Descarga de la app', 'Construcción de la app', 'Modelos', 'Inicio y verificación')
   $weights = @{ Gpu = @(5, 5, 10, 65, 5, 10); Cpu = @(5, 5, 10, 60, 5, 15) }
   $seconds = @{ Gpu = @(60, 60, 90, 600, 30, 120); Cpu = @(60, 60, 90, 400, 30, 120) }
   $plan = @()

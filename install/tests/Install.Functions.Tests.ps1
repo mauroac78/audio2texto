@@ -35,8 +35,8 @@ Describe "Get-FolderBytes" {
 }
 
 Describe "Read-HfToken" {
-  Import-Module (Join-Path $PSScriptRoot '..\lib\Detect.psm1') -Force
-  foreach ($n in 'Read-HfToken', 'Write-Ok', 'Write-Bad') { Import-InstallFunction $n }
+  foreach ($m in 'Detect', 'Progress', 'Runner') { Import-Module (Join-Path $PSScriptRoot "..\lib\$m.psm1") -Force }
+  foreach ($n in 'Read-HfToken', 'Write-Mark', 'Write-Ok', 'Write-Bad') { Import-InstallFunction $n }
   $good = 'hf_' + ('aB3' * 11) + 'x'
   $global:Warnings = New-Object System.Collections.Generic.List[string]
   # Respuestas simuladas: lo que se pega, lo que se elige en el menú y lo que responde Hugging Face.

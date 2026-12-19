@@ -45,11 +45,11 @@ Describe "Assert-Success" {
   It "throws a stage error with stage, command and tail" {
     $r = @{ ExitCode = 3; Tail = @('linea final') }
     $err = $null
-    try { Assert-Success -Result $r -Stage 'Construcción de imágenes' -Command 'docker compose build' } catch { $err = $_ }
+    try { Assert-Success -Result $r -Stage 'Construcción de la app' -Command 'docker compose build' } catch { $err = $_ }
     $err | Should Not BeNullOrEmpty
-    $err.Exception.Message | Should Match 'Construcción de imágenes'
+    $err.Exception.Message | Should Match 'Construcción de la app'
     $err.Exception.Message | Should Match 'docker compose build'
-    $err.Exception.Stage | Should Be 'Construcción de imágenes'
+    $err.Exception.Stage | Should Be 'Construcción de la app'
     $err.Exception.ExitCode | Should Be 3
     ($err.Exception.Tail -join '') | Should Be 'linea final'
   }
@@ -80,5 +80,23 @@ Describe "Wait-Until" {
     $script:t = 0
     Wait-Until -Condition { throw 'todavía no' } -TimeoutSeconds 20 -IntervalSeconds 10 -Message 'x' `
       -Clock { $script:t } -Sleep { param($s) $script:t += $s } -Quiet | Should Be $false
+  }
+}
+
+Describe "Install log" {
+  It "keeps messages and technical detail, with the secrets already hidden" {
+    $log = Start-InstallLog -LogDir (Join-Path $TestDrive 'logs')
+    try {
+      Write-Ui 'Mensaje con acentos: ¿año?' 6>$null
+      Invoke-Logged -FilePath cmd.exe -ArgumentList '/c', 'echo detalle secreto' -Redact 'secreto' 6>$null | Out-Null
+    }
+    finally { Stop-InstallLog }
+    $text = [IO.File]::ReadAllText($log)
+    $text | Should Match 'Mensaje con acentos: ¿año\?'
+    $text | Should Match 'detalle \*\*\*'
+    $text | Should Not Match 'secreto'
+  }
+  It "does nothing without an open log" {
+    { Write-Log 'nada' } | Should Not Throw
   }
 }

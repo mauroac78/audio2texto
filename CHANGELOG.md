@@ -3,6 +3,26 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
+## [0.7.2] - 2026-12-19
+
+Pantalla nueva para el instalador y el actualizador de Windows.
+
+### Mejoras
+
+- El instalador y el actualizador de Windows tienen una pantalla nueva: la lista de pasos, qué se está haciendo, una sola barra con el porcentaje y el tiempo que falta. El detalle técnico de Docker ya no llena la ventana: queda en el log, y la pantalla dice dónde está.
+- El tiempo restante de la construcción sale de lo que de verdad tardan los pasos largos, y el porcentaje avanza también durante ellos.
+
+### Para quien actualiza
+
+- La pantalla nueva se ve recién en la actualización siguiente a esta: la que la instala todavía usa la anterior.
+- **Desde la 0.7.0 o una anterior, no uses el acceso del menú Inicio:** falla. Corré este comando en PowerShell (si instalaste en otra carpeta, cambiá la ruta):
+
+  ```powershell
+  Set-Location C:\; & "C:\Audio2text\app\install\Actualizar-Audio2text.bat" -Update
+  ```
+
+- No hay migraciones de base de datos ni modelos nuevos para bajar. En Docker se vuelven a instalar las librerías, como en la 0.7.1.
+
 ## [0.7.1] - 2026-12-19
 
 Arreglo del actualizador de Windows.
@@ -212,6 +232,7 @@ Pulido del editor: más espacio para el texto, más fácil de corregir y de usar
 
 Primera versión: transcripción local con Whisper, separación de voces con pyannote, traducción, editor con línea de tiempo, exportaciones e instalador para Windows con GPU.
 
+[0.7.2]: https://github.com/mauroac78/audio2texto/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/mauroac78/audio2texto/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/mauroac78/audio2texto/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/mauroac78/audio2texto/compare/v0.5.1...v0.6.0

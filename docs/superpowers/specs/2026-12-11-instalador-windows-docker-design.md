@@ -220,6 +220,7 @@ El modo se guarda en el estado. Al volver a ejecutar el instalador, se detecta d
 
 - Carpeta de instalación: la elige el usuario (pedido explícito), con `C:\Audio2text` como sugerencia.
 - Avance en la consola con `Write-Progress`, en vez de una ventana gráfica: es más simple y robusto, y el log queda limpio.
+  Desde 2026-12-19 el avance se dibuja con secuencias ANSI (`Format-ScreenFrame` en `Progress.psm1` y `Show-Screen` en `Runner.psm1`), y el log se escribe aparte con todo el detalle. Con la salida redirigida o `A2T_PLANO=1` queda texto común.
 - Driver mínimo 570: la imagen `worker-gpu` usa CUDA 12.8 (base `12.8.1-cudnn-runtime`) y torch `cu128`, que son los primeros con soporte para las RTX 50 (Blackwell, `sm_120`). Siguen sirviendo para las placas anteriores (Turing a Ada). Cambió el 11/12/2026, al ver que la PC de prueba tiene una RTX 5080 Laptop.
 - Trabajos en `<carpeta>\data`: el compose monta `/data` desde `DATA_HOST_DIR` cuando está definida (si no, sigue el volumen `app_data`). La base de datos queda en el volumen `pg_data`, dentro del disco de WSL, porque Postgres no funciona bien sobre una carpeta de Windows. Leer y escribir en una carpeta de Windows desde el contenedor es algo más lento que en un volumen de Docker.
 - **El driver de NVIDIA no se instala automáticamente** (acordado): el instalador abre la página oficial con el modelo copiado y vuelve a verificar. NVIDIA no ofrece un enlace estable que abra la búsqueda ya filtrada por modelo.
