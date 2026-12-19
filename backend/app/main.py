@@ -22,6 +22,7 @@ from app.core.security import bootstrap_api_key_if_empty
 from app.db.session import create_db_engine, create_session_factory, init_db
 from app.models.manager import ModelManager
 from app.queue.factory import create_job_queue
+from app.services.dispatcher import create_job_dispatcher, may_make_a_job_ready
 from app.services.storage import StorageService
 from app.worker.supervisor import WorkerSupervisor
 
@@ -73,6 +74,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.storage = storage
         app.state.model_manager = model_manager
         app.state.job_queue = job_queue
+        app.state.dispatcher = create_job_dispatcher(
+            cfg.job_dispatcher, cfg.modal_app_name, cfg.modal_gpu_function
+        )
 
         supervisor: WorkerSupervisor | None = None
         if cfg.embedded_worker:
@@ -137,6 +141,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         headers={"Retry-After": str(retry_after)},
                     )
             return await call_next(request)
+
+    @app.middleware("http")
+    async def dispatch_middleware(request: Request, call_next):
+        response = await call_next(request)
+        if may_make_a_job_ready(request.method, request.url.path, response.status_code):
+            dispatcher = getattr(request.app.state, "dispatcher", None)
+            if dispatcher is not None:
+                dispatcher.notify()
+        return response
 
     @app.middleware("http")
     async def security_headers_middleware(request: Request, call_next):

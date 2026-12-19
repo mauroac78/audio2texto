@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Audio2TextClient, JobDetail, JobResult, JobSummary, SystemStatus } from "./api/client";
+import {
+  Audio2TextClient,
+  Deployment,
+  getServerHealth,
+  JobDetail,
+  JobResult,
+  JobSummary,
+  SystemStatus,
+} from "./api/client";
 import { JobsDashboardView } from "./components/JobsDashboardView";
 import { LoginView } from "./components/LoginView";
 import { UsersView } from "./components/UsersView";
@@ -58,6 +66,23 @@ export function App() {
     setMetricsJobId(null);
     setShowLicenses(false);
   }, []);
+
+  // Where audios are processed, for the sign-in screen (null until the server answers)
+  const [deployment, setDeployment] = useState<Deployment | null>(null);
+  useEffect(() => {
+    if (apiKey) return;
+    let cancelled = false;
+    void getServerHealth()
+      .then((h) => {
+        if (!cancelled) setDeployment(h.deployment ?? "local");
+      })
+      .catch(() => {
+        if (!cancelled) setDeployment(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiKey]);
 
   // Asked again when the key in use changes its role or is revoked
   const [statusSignal, setStatusSignal] = useState(0);
@@ -162,6 +187,7 @@ export function App() {
   if (!apiKey || !client) {
     return (
       <LoginView
+        deployment={deployment}
         theme={theme}
         onToggleTheme={toggleTheme}
         onLogin={(key, _label, remember) => {
@@ -261,7 +287,9 @@ export function App() {
               Nueva transcripción
             </h1>
             <p className="mb-5 text-sm text-ink-600 dark:text-ink-400">
-              Subí un audio o video; se procesa localmente en este servidor.
+              {systemStatus?.deployment === "modal"
+                ? "Subí un audio o video; se procesa en servidores de Modal."
+                : "Subí un audio o video; se procesa localmente en este servidor."}
             </p>
             <UploadPanel
               client={client}
@@ -297,7 +325,12 @@ export function App() {
         error={metricsError}
       />
 
-      <AboutDialog open={showLicenses} systemStatus={systemStatus} onClose={closeAbout} />
+      <AboutDialog
+        open={showLicenses}
+        systemStatus={systemStatus}
+        deployment={systemStatus?.deployment ?? "local"}
+        onClose={closeAbout}
+      />
     </div>
   );
 }

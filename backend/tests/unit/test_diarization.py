@@ -207,3 +207,26 @@ def test_extract_turns_prefers_exclusive_diarization_from_pyannote4_output(tmp_p
     (tmp_path / "diarization" / eng.model_id).mkdir(parents=True)
     (tmp_path / "diarization" / eng.model_id / "config.yaml").write_text("pipeline: {}", encoding="utf-8")
     assert eng._resolve_model_source() == str(tmp_path / "diarization" / eng.model_id)
+
+
+def test_the_steps_of_pyannote_become_one_fraction_that_only_grows():
+    from app.pipeline.diarization import progress_hook
+
+    seen: list[float] = []
+    hook = progress_hook(seen.append)
+    # The calls pyannote.audio 4 makes, with its names and arguments
+    for done in (0, 32, 64, 70):
+        hook("segmentation", None, file={}, total=70, completed=done)
+    hook("segmentation", object(), file={})
+    hook("speaker_counting", object(), file={})
+    for done in (0, 1, 2, 3):
+        hook("embeddings", object(), file={}, total=3, completed=done)
+    hook("embeddings", object(), file={})
+    hook("discrete_diarization", object(), file={})
+
+    assert len(seen) == 8
+    assert seen == sorted(seen)
+    assert (seen[0], seen[-1]) == (0.0, 0.95)
+    hook("segmentation", None, total=10, completed=32)  # the last batch may go past the total
+    hook("embeddings", None, total=0, completed=0)
+    assert seen[8:] == [0.15]

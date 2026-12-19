@@ -143,3 +143,18 @@ describe("AboutDialog", () => {
     expect(onClose).toHaveBeenCalled();
   });
 });
+
+describe("AboutDialog: privacy by where the server runs", () => {
+  it("says Modal processes the files when it runs there", () => {
+    const h = document.createElement("div");
+    document.body.appendChild(h);
+    const r = createRoot(h);
+    act(() => r.render(<AboutDialog open systemStatus={null} deployment="modal" onClose={() => {}} />));
+    expect(h.textContent).toContain("servidores de Modal");
+    expect(h.textContent).not.toContain("no se envían a servicios externos");
+    act(() => r.render(<AboutDialog open systemStatus={null} deployment="local" onClose={() => {}} />));
+    expect(h.textContent).toContain("no se envían a servicios externos");
+    act(() => r.unmount());
+    h.remove();
+  });
+});

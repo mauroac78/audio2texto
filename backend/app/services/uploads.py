@@ -4,6 +4,7 @@ import hashlib
 import os
 import shutil
 import threading
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -16,6 +17,7 @@ from app.core.errors import AppError
 from app.core.logging import get_logger
 from app.db.models import ApiKey, Job, UploadSession
 from app.models.manager import ModelManager
+from app.services import upload_blocks
 from app.services.dedup import lookup_dedup
 from app.services.hashing import compute_quick_hash_v1, compute_sha256_file
 from app.services.jobs import (
@@ -26,6 +28,11 @@ from app.services.jobs import (
 from app.services.storage import StorageService
 
 logger = get_logger("app.services.uploads")
+
+# Blocks sent over several connections: the browser uses 256 KB (Modal accepts messages up to 2 MiB)
+MAX_BLOCK_BYTES = 1_048_576
+# How often the progress of a parallel upload reaches the database
+_SAVE_EVERY_SECONDS = 3.0
 
 _LOCK_REGISTRY_GUARD = threading.Lock()
 _UPLOAD_LOCKS: dict[str, threading.Lock] = {}
@@ -63,6 +70,29 @@ def _expire_if_needed(session: Session, up: UploadSession, storage: StorageServi
     return up.status == "expired"
 
 
+def _match_received_to_disk(session: Session, up: UploadSession, storage: StorageService) -> None:
+    """Count only the bytes really on disk, so the browser resumes from there.
+
+    On Modal the web's disk does not outlive its container: if it restarts mid-upload the part
+    is gone while the database still counts it, and writing on would leave a hole of zeros.
+    """
+    if up.status != "uploading" or up.received_bytes == 0:
+        return
+    try:
+        part_path = storage.from_relpath(up.temp_relpath)
+    except ValueError:
+        return
+    on_disk = part_path.stat().st_size if part_path.exists() else 0
+    if on_disk < up.received_bytes:
+        logger.warning(
+            "Upload part lost bytes; resuming from what is on disk",
+            extra={"upload_id": up.id, "event": "UPLOAD_PART_SHRUNK"},
+        )
+        up.received_bytes = on_disk
+        up.updated_at = datetime.now(timezone.utc)
+        session.commit()
+
+
 def get_upload_session_or_404(
     session: Session, upload_id: str, owner: ApiKey, settings: Settings, storage: StorageService
 ) -> UploadSession:
@@ -72,6 +102,7 @@ def get_upload_session_or_404(
     if settings.scope_jobs_by_key and up.owner_key_id != owner.id:
         raise AppError("NOT_FOUND", f"Upload session '{upload_id}' not found.", status_code=404)
     _expire_if_needed(session, up, storage)
+    _match_received_to_disk(session, up, storage)
     return up
 
 
@@ -143,6 +174,103 @@ def create_upload_session(
     return up, None
 
 
+def _require_uploading(up: UploadSession) -> None:
+    if up.status == "expired":
+        raise AppError("UPLOAD_EXPIRED", "Upload session has expired.", status_code=409)
+    if up.status != "uploading":
+        raise AppError(
+            code="CONFLICT",
+            message=f"Upload session is '{up.status}' and cannot accept chunks.",
+            status_code=409,
+        )
+
+
+def _save_progress(
+    session: Session, up: UploadSession, state: upload_blocks.ParallelUpload, settings: Settings
+) -> None:
+    """Record in the database the bytes that are on disk from the start without a gap."""
+    if state.ranges.prefix > up.received_bytes:
+        # First the disk: the database must never count bytes that a power cut could lose
+        with state.part_path.open("r+b") as fh:
+            os.fsync(fh.fileno())
+        now = datetime.now(timezone.utc)
+        up.received_bytes = state.ranges.prefix
+        up.expires_at = now + timedelta(hours=settings.upload_session_ttl_hours)
+        up.updated_at = now
+        session.commit()
+    state.saved_prefix = up.received_bytes
+    state.saved_at = time.monotonic()
+
+
+def _close_parallel_upload(session: Session, up: UploadSession, settings: Settings) -> None:
+    """Back to one block after another: keep what arrived without a gap, forget the rest."""
+    state = upload_blocks.discard(up.id)
+    if state is not None and up.status == "uploading" and state.part_path.exists():
+        _save_progress(session, up, state, settings)
+
+
+def open_parallel_upload(
+    *,
+    upload_id: str,
+    owner: ApiKey,
+    session: Session,
+    settings: Settings,
+    storage: StorageService,
+) -> tuple[upload_blocks.ParallelUpload, list[tuple[int, int]]]:
+    """State shared by every connection of this upload, and the byte ranges still missing."""
+    with get_upload_lock(upload_id):
+        up = get_upload_session_or_404(session, upload_id, owner, settings, storage)
+        _require_uploading(up)
+        state = upload_blocks.get_active(upload_id)
+        if state is not None and not state.part_path.exists():
+            upload_blocks.discard(upload_id)
+            state = None
+        if state is None:
+            part_path = storage.from_relpath(up.temp_relpath)
+            part_path.parent.mkdir(parents=True, exist_ok=True)
+            part_path.touch()
+            state = upload_blocks.ParallelUpload(
+                upload_id=upload_id,
+                part_path=part_path,
+                total=up.total_size_bytes,
+                received=up.received_bytes,
+            )
+            upload_blocks.register(state, settings.upload_session_ttl_hours * 3600)
+        return state, state.ranges.missing(state.total)
+
+
+def write_upload_block(state: upload_blocks.ParallelUpload, offset: int, data: bytes) -> bool:
+    """Write one block wherever it goes. True when it is time to save the progress."""
+    end = offset + len(data)
+    if not data or len(data) > MAX_BLOCK_BYTES or end > state.total:
+        raise AppError("VALIDATION_ERROR", "Block is empty, too large or past the end.", status_code=400)
+    with get_upload_lock(state.upload_id):
+        if state.closed:
+            raise AppError("UPLOAD_BUSY", "This upload went on over another connection.", status_code=409)
+        if end > state.ranges.prefix:
+            with state.part_path.open("r+b") as fh:
+                fh.seek(offset)
+                fh.write(data)
+            state.ranges.add(offset, end)
+        if time.monotonic() - state.saved_at < _SAVE_EVERY_SECONDS:
+            return False
+        state.saved_at = time.monotonic()  # one connection saves; the others go on
+        return True
+
+
+def save_parallel_progress(
+    state: upload_blocks.ParallelUpload, *, session: Session, settings: Settings
+) -> None:
+    with get_upload_lock(state.upload_id):
+        if state.closed or state.ranges.prefix <= state.saved_prefix:
+            return
+        up = session.get(UploadSession, state.upload_id)
+        if up is None or up.status != "uploading":
+            upload_blocks.discard(state.upload_id)
+            return
+        _save_progress(session, up, state, settings)
+
+
 def append_upload_chunk(
     *,
     upload_id: str,
@@ -163,18 +291,8 @@ def append_upload_chunk(
         )
     try:
         up = get_upload_session_or_404(session, upload_id, owner, settings, storage)
-        if up.status == "expired":
-            raise AppError(
-                code="UPLOAD_EXPIRED",
-                message="Upload session has expired.",
-                status_code=409,
-            )
-        if up.status != "uploading":
-            raise AppError(
-                code="CONFLICT",
-                message=f"Upload session is '{up.status}' and cannot accept chunks.",
-                status_code=409,
-            )
+        _require_uploading(up)
+        _close_parallel_upload(session, up, settings)
 
         max_chunk = up.chunk_size_bytes * 2
         if len(chunk_bytes) > max_chunk:
@@ -201,6 +319,8 @@ def append_upload_chunk(
                     status_code=400,
                 )
 
+        part_path = storage.from_relpath(up.temp_relpath)
+
         # Idempotent replay of an already-received chunk
         if offset + len(chunk_bytes) <= up.received_bytes:
             return up.received_bytes, up.received_bytes
@@ -213,7 +333,6 @@ def append_upload_chunk(
                 details={"expected_offset": up.received_bytes},
             )
 
-        part_path = storage.from_relpath(up.temp_relpath)
         part_path.parent.mkdir(parents=True, exist_ok=True)
         mode = "r+b" if part_path.exists() else "wb"
         with part_path.open(mode) as fh:
@@ -248,6 +367,8 @@ def abort_upload_session(
             message="Completed upload session cannot be aborted.",
             status_code=409,
         )
+    with get_upload_lock(upload_id):  # no block is being written, and none will be
+        upload_blocks.discard(upload_id)
     try:
         storage.from_relpath(up.temp_relpath).unlink(missing_ok=True)
     except ValueError:
@@ -277,6 +398,8 @@ def complete_upload_session(
     if up.status != "uploading":
         raise AppError("CONFLICT", f"Upload session is '{up.status}'.", status_code=409)
 
+    with get_upload_lock(upload_id):
+        _close_parallel_upload(session, up, settings)
     if up.received_bytes != up.total_size_bytes:
         raise AppError(
             code="UPLOAD_SIZE_MISMATCH",
@@ -330,6 +453,8 @@ def complete_upload_session(
         settings=settings,
         storage=storage,
     )
+    # The input reaches the Volume before the database says the job can be processed
+    storage.publish_job(job_id)
     session.flush()
     up.status = "completed"
     up.job_id = job.id

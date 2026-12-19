@@ -30,6 +30,11 @@ def create_db_engine(database_url: str) -> Engine:
             if raw_path and raw_path != ":memory:":
                 Path(raw_path).parent.mkdir(parents=True, exist_ok=True)
 
+    if database_url.startswith("postgresql+psycopg") and "-pooler." in database_url:
+        # Neon's pooler (PgBouncer, transaction mode) hands each transaction to any connection:
+        # server-side prepared statements would not be found there
+        connect_args["prepare_threshold"] = None
+
     engine = create_engine(
         database_url,
         connect_args=connect_args,

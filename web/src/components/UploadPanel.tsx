@@ -238,6 +238,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
         resumePending: resumeRecord,
         signal: upCtrl.signal,
         dedupSignal: dedupCtrl.signal,
+        channels: systemStatus?.upload_channels ?? 0,
         onStageChange: (st, msg) => {
           setStage(st);
           setStatusMessage(msg);

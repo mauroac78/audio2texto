@@ -101,7 +101,7 @@ def _parse_options(raw_options: str | None) -> JobOptions:
 
 
 @router.post("", response_model=JobSummary, status_code=202)
-async def create_job_direct(
+def create_job_direct(
     request: Request,
     file: UploadFile = File(...),
     options: str | None = Form(default=None),
@@ -116,7 +116,7 @@ async def create_job_direct(
     raw_cl = request.headers.get("content-length")
     content_length = int(raw_cl) if (raw_cl and raw_cl.isdigit()) else None
 
-    job, is_dup_active = await create_direct_upload_job(
+    job, is_dup_active = create_direct_upload_job(
         file=file,
         options=parsed_options,
         owner=owner,
@@ -193,6 +193,7 @@ def get_job_result(
             message=f"Job '{job_id}' is not completed yet (status: {job.status}).",
             status_code=409,
         )
+    storage.ensure_job_local(job.id)
     result = read_result_json(storage.from_relpath(job.result_relpath))
     return result.to_dict(include_words=include_words)
 
@@ -219,6 +220,7 @@ def _completed_result_path(job_id: str, job: Any, storage: StorageService) -> An
             message=f"Job '{job_id}' is not completed yet (status: {job.status}).",
             status_code=409,
         )
+    storage.ensure_job_local(job.id)
     return storage.from_relpath(job.result_relpath)
 
 
@@ -233,7 +235,7 @@ def update_job_speakers(
 ) -> SpeakerNamesUpdateResponse:
     job = get_job_or_404(session, job_id, owner, settings)
     result_path = _completed_result_path(job_id, job, storage)
-    with locked_result(result_path, body.base_revision) as result:
+    with locked_result(result_path, body.base_revision, publish=storage.publish) as result:
         valid_ids = valid_speaker_ids(result)
         if not valid_ids:
             raise AppError(
@@ -300,7 +302,7 @@ def merge_job_speakers(
     """Join two voices that the voice separation told apart but are the same person."""
     job = get_job_or_404(session, job_id, owner, settings)
     result_path = _completed_result_path(job_id, job, storage)
-    with locked_result(result_path, body.base_revision) as result:
+    with locked_result(result_path, body.base_revision, publish=storage.publish) as result:
         moved = merge_speakers(result, body.from_speaker, body.into)
     return _transcript_change(job_id, result, moved_segments=moved)
 
@@ -316,7 +318,7 @@ def undo_job_speaker_merge(
 ) -> TranscriptChangeResponse:
     job = get_job_or_404(session, job_id, owner, settings)
     result_path = _completed_result_path(job_id, job, storage)
-    with locked_result(result_path, body.base_revision) as result:
+    with locked_result(result_path, body.base_revision, publish=storage.publish) as result:
         moved = undo_speaker_merge(result, body.from_speaker)
     return _transcript_change(job_id, result, speaker_id=body.from_speaker, moved_segments=moved)
 
@@ -333,7 +335,7 @@ def create_job_speaker(
     """Add a voice by hand, for two people the voice separation heard as one."""
     job = get_job_or_404(session, job_id, owner, settings)
     result_path = _completed_result_path(job_id, job, storage)
-    with locked_result(result_path, body.base_revision) as result:
+    with locked_result(result_path, body.base_revision, publish=storage.publish) as result:
         new_id = create_speaker(result, body.name)
     return _transcript_change(job_id, result, speaker_id=new_id)
 
@@ -351,7 +353,7 @@ def delete_job_speaker(
     """Remove a voice that has no fragments (one added by mistake)."""
     job = get_job_or_404(session, job_id, owner, settings)
     result_path = _completed_result_path(job_id, job, storage)
-    with locked_result(result_path, body.base_revision if body else None) as result:
+    with locked_result(result_path, body.base_revision if body else None, publish=storage.publish) as result:
         delete_speaker(result, speaker_id)
     return _transcript_change(job_id, result, speaker_id=speaker_id)
 
@@ -372,7 +374,7 @@ def update_job_segment(
     changes = {k: getattr(body, k) for k in body.model_fields_set if k != "base_revision"}
     if not changes:
         raise AppError("VALIDATION_ERROR", "Nothing to change.", status_code=422)
-    with locked_result(result_path, body.base_revision) as result:
+    with locked_result(result_path, body.base_revision, publish=storage.publish) as result:
         seg = apply_segment_update(result, segment_id, changes)
     job.edited_segments = count_edited_segments(result)
     session.commit()
@@ -393,7 +395,7 @@ def revert_job_segment(
     job = get_job_or_404(session, job_id, owner, settings)
     result_path = _completed_result_path(job_id, job, storage)
     base = body.base_revision if body else None
-    with locked_result(result_path, base) as result:
+    with locked_result(result_path, base, publish=storage.publish) as result:
         seg, removed = revert_segment_group(result, segment_id)
     job.edited_segments = count_edited_segments(result)
     session.commit()
@@ -413,7 +415,7 @@ def split_job_segment(
     """Give part of a fragment to another voice: the fragment is cut at the word timings."""
     job = get_job_or_404(session, job_id, owner, settings)
     result_path = _completed_result_path(job_id, job, storage)
-    with locked_result(result_path, body.base_revision) as result:
+    with locked_result(result_path, body.base_revision, publish=storage.publish) as result:
         parts = split_segment(result, segment_id, body.from_word, body.to_word, body.speaker)
     job.edited_segments = count_edited_segments(result)
     session.commit()
@@ -438,6 +440,7 @@ def export_job(
             message=f"Job '{job_id}' is not completed yet (status: {job.status}).",
             status_code=409,
         )
+    storage.ensure_job_local(job.id)
     result = read_result_json(storage.from_relpath(job.result_relpath))
     content, media_type = export_result(
         result=result,
@@ -469,6 +472,7 @@ def stream_playback(
     job = get_job_or_404(session, job_id, owner, settings)
     if not job.playback_relpath:
         raise AppError("NOT_FOUND", f"Playback audio for job '{job_id}' is not available.", status_code=404)
+    storage.ensure_job_local(job.id)
     pb_path = storage.from_relpath(job.playback_relpath)
     if not pb_path.exists():
         raise AppError("NOT_FOUND", f"Playback audio file for job '{job_id}' is missing.", status_code=404)
@@ -548,6 +552,8 @@ def get_job_peaks(
     storage: StorageService = Depends(get_storage),
 ) -> AudioPeaksResponse:
     job = get_job_or_404(session, job_id, owner, settings)
+    if job.status == "completed":  # a copy taken before would stay unfinished here
+        storage.ensure_job_local(job.id)
     peaks_path = storage.job_peaks_path(job_id)
     if peaks_path.is_file():
         return AudioPeaksResponse.model_validate(read_peaks_json(peaks_path))
@@ -566,6 +572,7 @@ def get_job_peaks(
         )
     payload = compute_audio_peaks(pb_path, duration_hint=job.duration_seconds)
     write_peaks_json(peaks_path, payload)
+    storage.publish(peaks_path)
     return AudioPeaksResponse.model_validate(payload)
 
 
@@ -578,7 +585,9 @@ def get_job_frames(
     storage: StorageService = Depends(get_storage),
 ) -> dict[str, Any]:
     """Frame manifest: time, segment and speaker of every captured video frame (empty for audio)."""
-    get_job_or_404(session, job_id, owner, settings)
+    job = get_job_or_404(session, job_id, owner, settings)
+    if job.status == "completed":  # a copy taken before would stay unfinished here
+        storage.ensure_job_local(job_id)
     manifest = read_frames_manifest(storage.job_frames_dir(job_id))
     if manifest is None:
         return {"version": 1, "total_bytes": 0, "frames": []}
@@ -594,12 +603,16 @@ def get_job_frame_image(
     settings: Settings = Depends(get_app_settings),
     storage: StorageService = Depends(get_storage),
 ) -> FileResponse:
-    get_job_or_404(session, job_id, owner, settings)
+    job = get_job_or_404(session, job_id, owner, settings)
+    if job.status == "completed":  # a copy taken before would stay unfinished here
+        storage.ensure_job_local(job_id)
     frames_dir = storage.job_frames_dir(job_id)
     manifest = read_frames_manifest(frames_dir) or {"frames": []}
     # The file name comes from our own manifest, never from the URL
     entry = next((f for f in manifest["frames"] if f.get("index") == index), None)
     path = frames_dir / str(entry["file"]) if entry else None
+    if path is not None and path.parent == frames_dir and not path.is_file():
+        storage.ensure_local_file(storage.to_relpath(path))
     if path is None or path.parent != frames_dir or not path.is_file():
         raise AppError("NOT_FOUND", f"Frame {index} for job '{job_id}' is not available.", status_code=404)
     return FileResponse(

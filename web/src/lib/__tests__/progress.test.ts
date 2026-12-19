@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { elapsedInfo, formatElapsed, stageLabel } from "../progress";
+import { elapsedInfo, formatElapsed, queueLabel, stageLabel } from "../progress";
 
 describe("formatElapsed", () => {
   it("formats as m:ss or h:mm:ss", () => {
@@ -42,5 +42,14 @@ describe("elapsedInfo", () => {
       elapsedInfo({ status: "completed", created_at: "2026-12-09T19:00:00Z", started_at: "2026-12-09T19:00:01Z" }, now)
     ).toBeNull();
     expect(elapsedInfo({ status: "running", created_at: "nope", started_at: null }, now)).toBeNull();
+  });
+});
+
+describe("queueLabel", () => {
+  it("does not count the job itself among the ones before it", () => {
+    expect(queueLabel(1)).toBe("Es la próxima en empezar");
+    expect(queueLabel(2)).toBe("Hay 1 antes");
+    expect(queueLabel(4)).toBe("Hay 3 antes");
+    expect(queueLabel(null)).toBe("Esperando turno");
   });
 });

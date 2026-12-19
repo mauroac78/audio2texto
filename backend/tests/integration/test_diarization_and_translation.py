@@ -307,3 +307,50 @@ def test_partial_layer_reuse_runs_missing_diarization_or_translation_only(tmp_pa
         assert res_diar["reused_from"]["asr"] == base_id
         assert len(res_diar["speakers"]) == 2
         assert all(s["speaker"] is not None for s in res_diar["segments"])
+
+
+def test_the_percentage_advances_while_identifying_speakers_and_translating(tmp_path):
+    import queue
+
+    from app.worker.child import run_job_in_child
+
+    def percentages(stage, **options) -> list[int]:
+        (tmp_path / "in.wav").write_bytes(_make_wav_bytes(tmp_path))
+        events: queue.Queue = queue.Queue()
+        run_job_in_child(
+            {
+                "job_id": "j", "input_path": str(tmp_path / "in.wav"), "work_wav": str(tmp_path / "w.wav"),
+                "result_path": str(tmp_path / f"{stage}{len(options)}.json"), "models_dir": str(tmp_path),
+                "options": {"language": "es", "enable_diarization": True, **options},
+                "max_media_duration_seconds": 60, "default_whisper_model": "tiny", "asr_backend": "fake",
+                "diarization_backend": "fake", "translator_backend": "fake", "asr_mode": "sequential",
+                "asr_batch_size": 1, "device": "cpu", "compute_type": "int8",
+                "lang_detect_windows": 1, "lang_confidence_warn": 0.5,
+            },
+            events,
+        )
+        msgs = [events.get() for _ in range(events.qsize())]
+        assert msgs[-1]["type"] == "completed", msgs[-1]
+        return [m["progress_pct"] for m in msgs if m.get("stage") == stage]
+
+    for stage, options, start, end, steps in (
+        ("diarizing", {}, 70, 95, 6),
+        ("diarizing", {"translate_to": "en"}, 70, 85, 6),
+        ("translating", {"translate_to": "en"}, 85, 95, 2),
+        ("translating", {"translate_to": "en", "enable_diarization": False}, 70, 95, 2),
+    ):
+        pcts = percentages(stage, **options)
+        assert (pcts[0], pcts[-1]) == (start, end)
+        assert pcts == sorted(pcts) and len(set(pcts)) >= steps
+
+
+def test_the_percentage_is_reported_only_when_it_changes():
+    import queue
+
+    from app.worker.child import _stage_progress
+
+    events: queue.Queue = queue.Queue()
+    report = _stage_progress(events, "translating", 85, 95)
+    for n in range(1001):
+        report(n / 1000)
+    assert [events.get()["progress_pct"] for _ in range(events.qsize())] == list(range(86, 96))

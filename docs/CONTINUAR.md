@@ -7,7 +7,9 @@ Este archivo está en un repositorio público: acá no van claves, contraseñas 
 
 - **Parte 1, administrador: publicada como 0.6.0** (unida a `master`). Rol de administrador, pantalla **Usuarios**, trabajos privados con `SCOPE_JOBS_BY_KEY=true` y pausar o reanudar trabajos y el procesamiento. Detalle en [CHANGELOG.md](../CHANGELOG.md).
 - Probada en una instalación real con Docker, GPU y PostgreSQL: la migración `0004_admin_and_pause` se aplicó y siguieron todas las transcripciones.
-- Quedó sin probar a mano: pausar un trabajo *mientras se procesa* y los trabajos privados con dos claves. Los cubren tests de integración.
+- **Parte 2, publicar en Modal: publicada como 0.7.0** (unida a `master`, [PR 11](https://github.com/mauroac78/audio2texto/pull/11)). Cómo se publica en Modal: [modal.md](modal.md). Mediciones y decisiones: [plan](superpowers/plans/2026-12-18-modal.md).
+- De la 0.7.0 quedó sin probar: el porcentaje con los traductores que no son Hy-MT3 (modelos reales) y la actualización de una instalación con Docker.
+- Quedó sin probar a mano: los trabajos privados con dos claves. Los cubren tests de integración.
 - Diseño: [spec](superpowers/specs/2026-12-17-administrador-y-modal-design.md) y [plan](superpowers/plans/2026-12-17-administrador.md).
 
 ## Para retomar en otra PC
@@ -25,7 +27,6 @@ docker compose -f docker/docker-compose.yml exec api python -m app.cli keys set-
 
 ## Después
 
-- **Parte 2, publicar en Modal** (para compartir la app sin depender de una PC prendida): diseñada en la sección 6 del spec, sin plan todavía. Antes de armarlo hay que decidir cuánto gastar por mes y aceptar que los audios se procesan en servidores de Modal (hoy la app dice «Sin nube»). Lo primero a probar está en la sección 6.5 del spec.
 - **Parte 3, Prometheus y Grafana:** sección 6b del spec. Conviene después de Modal.
 
 ## Cuidados

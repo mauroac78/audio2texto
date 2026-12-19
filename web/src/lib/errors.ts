@@ -42,6 +42,7 @@ const MESSAGES: Record<string, string> = {
   MODEL_NOT_INSTALLED: `Ese nivel de precisión no está descargado en este servidor. Elegí otro o ${ADMIN}.`,
   NONCOMMERCIAL_MODEL_BLOCKED: "Ese modelo de hablantes tiene una licencia que este servidor no permite usar. Elegí el otro.",
   DIARIZATION_UNAVAILABLE: `La identificación de hablantes no está disponible en este servidor; ${ADMIN}.`,
+  PLAYBACK_FAILED: "No se pudo preparar el audio para escuchar. El texto está completo.",
   DIARIZATION_FAILED: "No se pudieron separar las voces. El texto está completo, pero sin hablantes.",
   TRANSLATION_PAIR_UNSUPPORTED: "No hay traducción instalada entre esos dos idiomas.",
   TRANSLATION_NOT_AVAILABLE: "La traducción no está disponible en este servidor.",

@@ -28,6 +28,18 @@ class Settings(BaseSettings):
     models_dir: Path | None = Field(default=None)
     web_dist_dir: Path | None = Field(default=None)
     database_url: str | None = Field(default=None)
+    # Where the job files live besides DATA_DIR: none (one shared disk), modal-api (the web on
+    # Modal: a local copy synced through the Volume API) or modal-mount (the GPU: mounted Volume)
+    file_sync: str = Field(default="none", pattern="^(none|modal-api|modal-mount)$")
+    modal_volume_name: str = Field(default="a2t-datos")
+    # The work audio (16 kHz WAV) goes here instead of next to the job's files, when set
+    work_dir: Path | None = Field(default=None)
+    # Who starts the worker when a job may be ready: none (it polls the queue) or modal
+    job_dispatcher: str = Field(default="none", pattern="^(none|modal)$")
+    # Where this server runs: on Modal the web says that audios are processed in Modal's servers
+    deployment: str = Field(default="local", pattern="^(local|modal)$")
+    modal_app_name: str = Field(default="audio2text")
+    modal_gpu_function: str = Field(default="process_queue")
 
     # Security
     bootstrap_api_key: str | None = Field(default=None)
@@ -38,6 +50,9 @@ class Settings(BaseSettings):
     max_direct_upload_bytes: int = Field(default=209_715_200)
     max_upload_size_bytes: int = Field(default=5_368_709_120)
     upload_chunk_size_bytes: int = Field(default=5_242_880)
+    # Connections the browser opens at once for an upload; 0 sends one chunk after another. Useful
+    # where each connection is slow (Modal). It needs a single web process.
+    upload_channels: int = Field(default=0, ge=0, le=16)
     max_media_duration_seconds: int = Field(default=28_800)
     min_free_disk_bytes: int = Field(default=2_147_483_648)
     upload_session_ttl_hours: int = Field(default=24)
@@ -103,11 +118,21 @@ class Settings(BaseSettings):
     rate_limit_chunk_per_minute: int = Field(default=600, ge=1)
     trust_proxy_headers: bool = Field(default=False)
 
-    @field_validator("database_url", "bootstrap_api_key", "hf_token", "argos_packages_dir", "models_dir", "web_dist_dir", mode="before")
+    @field_validator("database_url", "bootstrap_api_key", "hf_token", "argos_packages_dir", "models_dir", "web_dist_dir", "work_dir", mode="before")
     @classmethod
     def _empty_str_to_none(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():
             return None
+        return value
+
+    @field_validator("database_url", mode="after")
+    @classmethod
+    def _postgres_through_psycopg(cls, value: str | None) -> str | None:
+        """Neon and others hand out postgresql://...; the app talks to Postgres through psycopg 3."""
+        if value:
+            for prefix in ("postgresql://", "postgres://"):
+                if value.startswith(prefix):
+                    return "postgresql+psycopg://" + value[len(prefix):]
         return value
 
     @property

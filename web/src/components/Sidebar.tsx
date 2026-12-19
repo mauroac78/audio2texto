@@ -72,6 +72,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   // The drawer on small screens always shows labels
   const collapsed = collapsedProp && !mobileOpen;
+  const onModal = systemStatus?.deployment === "modal";
+  const whereTitle = onModal ? "En la nube" : "Sin nube";
+  const whereText = onModal ? "Los audios se procesan en servidores de Modal" : "Todo se procesa en este servidor";
+  const WhereIcon = onModal ? IconInfo : IconShield;
+  const whereLabel = onModal
+    ? "En la nube: los audios se procesan en servidores de Modal"
+    : "Sin nube: todo se procesa en este servidor";
 
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
 
@@ -247,20 +254,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
             footerHeight ? "flex flex-col justify-center py-2" : "py-3"
           }`}
         >
-          {/* The product's promise, visible in both widths (the editor keeps the menu collapsed) */}
+          {/* Where the recordings are processed, visible in both widths (the editor keeps the menu
+              collapsed). On Modal the promise is a different one, and says so. */}
           {collapsed ? (
             <p
-              title="Sin nube: todo se procesa en este servidor"
+              title={whereLabel}
               className="flex min-h-9 items-center justify-center text-brand-700 dark:text-brand-300"
             >
-              <IconShield className="h-4 w-4" />
-              <span className="sr-only">Sin nube: todo se procesa en este servidor</span>
+              <WhereIcon className="h-4 w-4" />
+              <span className="sr-only">{whereLabel}</span>
             </p>
           ) : (
             <p className="mb-1 flex items-start gap-2 rounded-lg bg-brand-50 px-3 py-2 text-xs leading-5 text-brand-900 dark:bg-brand-500/10 dark:text-brand-100">
-              <IconShield className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand-700 dark:text-brand-300" />
+              <WhereIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand-700 dark:text-brand-300" />
               <span>
-                <span className="font-semibold">Sin nube.</span> Todo se procesa en este servidor.
+                <span className="font-semibold">{whereTitle}.</span> {whereText}.
               </span>
             </p>
           )}

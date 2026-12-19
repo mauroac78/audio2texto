@@ -1,4 +1,5 @@
 import {
+  ApiClientError,
   Audio2TextClient,
   DedupLookupResponse,
   JobOptionsPayload,
@@ -6,9 +7,19 @@ import {
 } from "../api/client";
 import { computeQuickHashV1 } from "./quickHash";
 import { computeFileSha256WithWorker } from "./sha256";
+import { uploadInParallel } from "./parallelUpload";
+import {
+  DEFAULT_CHUNK_RETRY_DELAYS_MS,
+  UPLOADING_MESSAGE,
+  isRetryableChunkError,
+  pausedError,
+  waitOrPause,
+} from "./uploadRetry";
 
 export const DEFAULT_DIRECT_THRESHOLD_BYTES = 20 * 1024 * 1024; // 20 MB (§6)
 export const DEFAULT_DEDUP_MIN_BYTES = 25 * 1024 * 1024; // 25 MB (§3.6.5)
+/** With parallel channels, sending in blocks is faster from about this size. */
+export const PARALLEL_DIRECT_THRESHOLD_BYTES = 1024 * 1024;
 const PENDING_UPLOAD_STORAGE_KEY = "a2t_pending_upload_v1";
 
 export interface PendingUploadRecord {
@@ -55,6 +66,10 @@ export interface SmartUploadParams {
   onStageChange?: (stage: UploadStage, message: string) => void;
   onProgress?: (pct: number) => void;
   confirmDedupAction?: (dedup: DedupLookupResponse) => Promise<"reuse" | "force">;
+  /** Waits before retrying a failed chunk; its length is how many retries. */
+  chunkRetryDelaysMs?: number[];
+  /** Connections at once, as the server says in its status; 0 sends one chunk after another. */
+  channels?: number;
 }
 
 export async function uploadFileSmart(params: SmartUploadParams): Promise<JobSummary> {
@@ -65,11 +80,13 @@ export async function uploadFileSmart(params: SmartUploadParams): Promise<JobSum
     resumePending = null,
     signal,
     dedupSignal,
-    directThresholdBytes = DEFAULT_DIRECT_THRESHOLD_BYTES,
+    channels = 0,
+    directThresholdBytes = channels > 0 ? PARALLEL_DIRECT_THRESHOLD_BYTES : DEFAULT_DIRECT_THRESHOLD_BYTES,
     dedupMinBytes = DEFAULT_DEDUP_MIN_BYTES,
     onStageChange,
     onProgress,
     confirmDedupAction,
+    chunkRetryDelaysMs = DEFAULT_CHUNK_RETRY_DELAYS_MS,
   } = params;
 
   let effectiveOptions: JobOptionsPayload = { ...options };
@@ -142,6 +159,8 @@ export async function uploadFileSmart(params: SmartUploadParams): Promise<JobSum
       signal,
       onStageChange,
       onProgress,
+      retryDelaysMs: chunkRetryDelaysMs,
+      channels,
     });
   }
 
@@ -198,6 +217,8 @@ export async function uploadFileSmart(params: SmartUploadParams): Promise<JobSum
       signal,
       onStageChange,
       onProgress,
+      retryDelaysMs: chunkRetryDelaysMs,
+      channels,
     });
   }
 
@@ -218,7 +239,18 @@ export async function uploadFileSmart(params: SmartUploadParams): Promise<JobSum
     signal,
     onStageChange,
     onProgress,
+    retryDelaysMs: chunkRetryDelaysMs,
+    channels,
   });
+}
+
+/** The server holds fewer bytes than we sent (its copy was lost): where it wants us to go on. */
+export function expectedOffsetOf(err: unknown): number | null {
+  if (err instanceof ApiClientError && err.code === "OFFSET_MISMATCH") {
+    const expected = err.details?.expected_offset;
+    if (typeof expected === "number" && expected >= 0) return expected;
+  }
+  return null;
 }
 
 async function runChunkedLoop(args: {
@@ -230,24 +262,70 @@ async function runChunkedLoop(args: {
   signal?: AbortSignal;
   onStageChange?: (stage: UploadStage, message: string) => void;
   onProgress?: (pct: number) => void;
+  retryDelaysMs?: number[];
+  channels: number;
 }): Promise<JobSummary> {
   const { client, file, uploadId, chunkSize, startOffset, signal, onStageChange, onProgress } =
     args;
+  const retryDelaysMs = args.retryDelaysMs ?? DEFAULT_CHUNK_RETRY_DELAYS_MS;
   let offset = startOffset;
-  onStageChange?.("uploading", "Subiendo bloques al servidor…");
+  let failures = 0;
+  onStageChange?.("uploading", UPLOADING_MESSAGE);
   onProgress?.(Math.round((offset / Math.max(1, file.size)) * 100));
+
+  if (args.channels > 0 && offset < file.size) {
+    const outcome = await uploadInParallel({
+      client,
+      file,
+      uploadId,
+      channels: args.channels,
+      signal,
+      onProgress,
+      onMessage: (message) => onStageChange?.("uploading", message),
+      retryDelaysMs,
+    });
+    if (outcome === "done") {
+      offset = file.size;
+    } else {
+      // Go on one chunk after another from what the server has
+      offset = (await client.getUploadStatus(uploadId)).received_bytes;
+      onStageChange?.("uploading", UPLOADING_MESSAGE);
+      onProgress?.(Math.round((offset / Math.max(1, file.size)) * 100));
+    }
+  }
 
   while (offset < file.size) {
     if (signal?.aborted) {
-      throw new Error("Upload paused");
+      throw pausedError();
     }
     const end = Math.min(file.size, offset + chunkSize);
     const slice = file.slice(offset, end);
-    const patchRes = await client.patchUploadChunk(uploadId, offset, slice);
+    let patchRes: { received_bytes: number; next_offset: number };
+    try {
+      patchRes = await client.patchUploadChunk(uploadId, offset, slice);
+    } catch (err) {
+      const expected = expectedOffsetOf(err);
+      if (expected !== null && expected !== offset && failures < retryDelaysMs.length) {
+        failures += 1;
+        offset = expected; // go on from what the server really has
+        onProgress?.(Math.round((offset / Math.max(1, file.size)) * 100));
+        continue;
+      }
+      if (!isRetryableChunkError(err) || failures >= retryDelaysMs.length || signal?.aborted) throw err;
+      failures += 1;
+      onStageChange?.(
+        "uploading",
+        `Se cortó la conexión. Reintentando (${failures} de ${retryDelaysMs.length})…`
+      );
+      await waitOrPause(retryDelaysMs[failures - 1], signal);
+      continue;
+    }
+    if (failures > 0) onStageChange?.("uploading", UPLOADING_MESSAGE);
+    failures = 0;
     offset = patchRes.next_offset;
     onProgress?.(Math.round((offset / Math.max(1, file.size)) * 100));
     if (signal?.aborted && offset < file.size) {
-      throw new Error("Upload paused");
+      throw pausedError();
     }
   }
 

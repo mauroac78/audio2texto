@@ -4,6 +4,7 @@ import contextlib
 import inspect
 import os
 import wave
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -20,6 +21,30 @@ class SpeakerTurn:
     speaker: str
 
 
+# How far along the whole identification each step of pyannote goes (from, to); grouping the
+# voices comes last and does not report how it advances
+_STEP_SPANS = {"segmentation": (0.0, 0.15), "embeddings": (0.15, 0.95)}
+
+
+def progress_hook(on_progress: Callable[[float], None]) -> Callable[..., None]:
+    """A pyannote ``hook`` that turns the progress of each step into one fraction from 0 to 1."""
+
+    def hook(
+        step_name: str,
+        step_artifact: Any = None,
+        file: Any = None,
+        total: int | None = None,
+        completed: int | None = None,
+    ) -> None:
+        span = _STEP_SPANS.get(step_name)
+        if span is None or not total or completed is None:
+            return
+        start, end = span
+        on_progress(start + (end - start) * max(0.0, min(1.0, completed / total)))
+
+    return hook
+
+
 class DiarizationEngine(Protocol):
     """Protocol implemented by speaker diarization engines."""
 
@@ -31,6 +56,7 @@ class DiarizationEngine(Protocol):
         min_speakers: int | None = None,
         max_speakers: int | None = None,
         device: str = "cpu",
+        on_progress: Callable[[float], None] | None = None,
     ) -> list[SpeakerTurn]: ...
 
 
@@ -264,11 +290,18 @@ class FakeDiarizationEngine:
         min_speakers: int | None = None,
         max_speakers: int | None = None,
         device: str = "cpu",
+        on_progress: Callable[[float], None] | None = None,
     ) -> list[SpeakerTurn]:
         if self.fail_mode == "error":
             raise RuntimeError("Simulated diarization backend failure.")
         if self.fail_mode == "oom_once" and device == "cuda":
             raise RuntimeError("CUDA out of memory while running diarization.")
+
+        if on_progress is not None:
+            hook = progress_hook(on_progress)
+            for step in ("segmentation", "embeddings"):
+                for done in range(5):
+                    hook(step, total=4, completed=done)
 
         duration = max(1.0, _wav_duration_seconds(audio_path))
         if num_speakers is not None:
@@ -421,6 +454,7 @@ class PyannoteDiarizationEngine:
         min_speakers: int | None = None,
         max_speakers: int | None = None,
         device: str = "cpu",
+        on_progress: Callable[[float], None] | None = None,
     ) -> list[SpeakerTurn]:
         if self.offline:
             os.environ.setdefault("PYANNOTE_METRICS_ENABLED", "0")
@@ -489,6 +523,8 @@ class PyannoteDiarizationEngine:
                     infer_kwargs["min_speakers"] = min_speakers
                 if max_speakers is not None:
                     infer_kwargs["max_speakers"] = max_speakers
+            if on_progress is not None:
+                infer_kwargs["hook"] = progress_hook(on_progress)
 
             data, sample_rate = sf.read(str(audio_path), dtype="float32", always_2d=True)
             waveform = torch.from_numpy(data.T.copy())

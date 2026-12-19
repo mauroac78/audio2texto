@@ -77,3 +77,9 @@ export function useNow(active: boolean): number {
   }, [active]);
   return now;
 }
+
+/** The server counts places from 1, so the next one to start has nobody before it. */
+export function queueLabel(position: number | null): string {
+  if (!position) return "Esperando turno";
+  return position === 1 ? "Es la próxima en empezar" : `Hay ${position - 1} antes`;
+}

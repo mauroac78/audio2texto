@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import subprocess
 import time
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -19,37 +20,26 @@ from app.pipeline.diarization import (
 )
 from app.pipeline.media import FFmpegMediaProcessor
 from app.pipeline.frames import extract_video_frames
-from app.pipeline.peaks import compute_audio_peaks, write_peaks_json
+from app.pipeline.playback import PlaybackAudio
 from app.pipeline.result_store import read_result_json, write_result_json
 from app.pipeline.translation import create_translation_engine, translate_segments
 from app.pipeline.types import JobResultPayload, Segment, WordTiming
 
 
-def _encode_playback_opus(wav_path: Path, output_opus: Path) -> bool:
-    output_opus.parent.mkdir(parents=True, exist_ok=True)
-    proc = subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-nostdin",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-i",
-            str(wav_path),
-            "-c:a",
-            "libopus",
-            "-b:a",
-            "32k",
-            str(output_opus),
-        ],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=300,
-        check=False,
-    )
-    return proc.returncode == 0 and output_opus.exists() and output_opus.stat().st_size > 0
+def _stage_progress(
+    event_queue: Any, stage: str, start_pct: int, end_pct: int
+) -> Callable[[float], None]:
+    """Reports the progress of a stage (0 to 1) as the percentage of the whole job."""
+    last = start_pct
+
+    def report(fraction: float) -> None:
+        nonlocal last
+        pct = start_pct + int(max(0.0, min(1.0, fraction)) * (end_pct - start_pct))
+        if pct != last:  # the engines call it for every batch
+            last = pct
+            event_queue.put({"type": "progress", "stage": stage, "progress_pct": pct})
+
+    return report
 
 
 def _is_oom_error(exc: BaseException) -> bool:
@@ -120,6 +110,28 @@ def _persist_result_snapshot(
     )
 
 
+def _load_finished_stages(
+    result_path: Path, job_id: str, public_options: dict[str, Any]
+) -> JobResultPayload | None:
+    """What a stopped run of this same job left saved, or None to start from the beginning.
+
+    result.json is written when the transcription ends and again after the speakers, so a job that
+    was paused (or whose worker was lost) goes on from there. ``metrics.stage_seconds`` says which
+    stages ended.
+    """
+    if not result_path.is_file():
+        return None
+    try:
+        saved = read_result_json(result_path)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if saved.job_id != job_id or saved.options != public_options:
+        return None
+    if not saved.engine or "stage_seconds" not in (saved.metrics or {}):
+        return None
+    return saved
+
+
 def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
     """Entry point executed inside a spawned child process (one child per job, §2 & §3.4)."""
     job_id: str = payload["job_id"]
@@ -153,8 +165,80 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
         translated_full_text: str | None = None
         reused_from: dict[str, str | None] = {}
         reused_layers: list[str] = []
+        playback: PlaybackAudio | None = None
 
-        if reused_asr_result:
+        def _start_playback(audio_seconds: float) -> None:
+            nonlocal playback
+            if payload.get("keep_playback_audio") and payload.get("playback_path"):
+                playback = PlaybackAudio(work_wav, audio_seconds)
+
+        saved = _load_finished_stages(result_path, job_id, public_options)
+        if saved is not None and not reused_asr_result and (input_path is None or not input_path.exists()):
+            saved = None  # the usual path reports the missing media
+
+        if saved is not None:
+            # A run of this job was stopped: keep the stages it finished and redo only the rest
+            saved_metrics = dict(saved.metrics or {})
+            stage_seconds.update(saved_metrics["stage_seconds"])
+            detected_language = saved.detected_language
+            language_probability = saved.language_probability
+            duration_seconds = saved.duration_seconds
+            full_text = saved.full_text
+            segments = list(saved.segments)
+            speakers = list(saved.speakers)
+            speaker_names = dict(saved.speaker_names)
+            engine_info = dict(saved.engine or {})
+            model_load_seconds = float(saved_metrics.get("model_load_seconds") or 0.0)
+            effective_cfg: dict[str, Any] = dict(saved_metrics.get("effective_config") or {})
+            reused_from = dict(saved.reused_from)
+            reused_layers = list(saved_metrics.get("reused_layers") or [])
+            warnings = list(saved.warnings) + [w for w in existing_warnings if w not in saved.warnings]
+            media_type = str(payload.get("known_media_type") or "audio")
+            if "diarizing" in stage_seconds:
+                want_diar = False
+            if "translating" in stage_seconds:
+                want_trans = False
+                translated_to = saved.translated_to
+                translation_backend = saved.translation_backend
+                translated_full_text = saved.translated_full_text
+            else:
+                segments = [replace(s, translated_text=None) for s in segments]
+            # A stage that runs again reports its own problems again
+            redone = tuple(
+                prefix for prefix, again in (("DIARIZATION_", want_diar), ("TRANSLATION_", want_trans)) if again
+            )
+            warnings = [w for w in warnings if not str(w.get("code", "")).startswith(redone)]
+
+            # The work audio was deleted when it stopped; the speakers and the playback need it
+            if input_path is not None and input_path.exists() and (want_diar or not reused_asr_result):
+                event_queue.put({"type": "progress", "stage": "extracting_audio", "progress_pct": 1})
+                media_info = FFmpegMediaProcessor(
+                    max_duration_seconds=int(payload["max_media_duration_seconds"])
+                ).probe_and_extract(
+                    input_path=input_path,
+                    output_wav=work_wav,
+                    audio_track=int(options.get("audio_track", 0)),
+                )
+                media_type = media_info.media_type
+                _start_playback(media_info.duration_seconds)
+                event_queue.put(
+                    {
+                        "type": "progress",
+                        "stage": "extracting_audio",
+                        "progress_pct": asr_end if want_diar or want_trans else 95,
+                        "media_type": media_info.media_type,
+                        "duration_seconds": media_info.duration_seconds,
+                    }
+                )
+            elif want_diar:
+                warnings.append(
+                    {
+                        "code": "DIARIZATION_FAILED",
+                        "message": "Original media is unavailable on disk for diarization.",
+                    }
+                )
+                want_diar = False
+        elif reused_asr_result:
             # Reuse existing ASR layer (§3.6.3); extract audio only if diarization is newly requested
             src_payload = read_result_json(Path(reused_asr_result))
             detected_language = src_payload.detected_language
@@ -223,8 +307,9 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
                     )
                     stage_seconds["extracting_audio"] = round(time.perf_counter() - t0, 3)
                     warnings.extend(media_info.warnings)
+                    _start_playback(media_info.duration_seconds)
 
-            effective_cfg: dict[str, Any] = {
+            effective_cfg = {
                 "device": str(payload["device"]),
                 "compute_type": str(payload["compute_type"]),
                 "asr_mode": str(payload["asr_mode"]),
@@ -247,6 +332,7 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
             )
             stage_seconds["extracting_audio"] = round(time.perf_counter() - t0, 3)
             warnings.extend(media_info.warnings)
+            _start_playback(media_info.duration_seconds)
             event_queue.put(
                 {
                     "type": "progress",
@@ -352,6 +438,7 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
         if want_diar:
             event_queue.put({"type": "progress", "stage": "diarizing", "progress_pct": diar_start})
             t_diar = time.perf_counter()
+            on_diar_progress = _stage_progress(event_queue, "diarizing", diar_start, diar_end)
             try:
                 if str(payload.get("aligner_backend", "none")).lower() == "whisperx":
                     segments, align_warns = WhisperXAlignmentEngine().align(
@@ -378,6 +465,7 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
                         min_speakers=options.get("min_speakers"),
                         max_speakers=options.get("max_speakers"),
                         device=run_device,
+                        on_progress=on_diar_progress,
                     )
                 except Exception as exc:  # noqa: BLE001
                     if (
@@ -392,6 +480,7 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
                             min_speakers=options.get("min_speakers"),
                             max_speakers=options.get("max_speakers"),
                             device="cpu",
+                            on_progress=on_diar_progress,
                         )
                     else:
                         raise
@@ -479,6 +568,9 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
                             source_lang=src_lang,
                             target_lang=tgt_lang,
                             max_tokens=int(payload.get("translation_max_tokens", 256)),
+                            on_progress=_stage_progress(
+                                event_queue, "translating", trans_start, trans_end
+                            ),
                         )
                         translated_to = tgt_lang
                         translation_backend = tr_engine.backend_name
@@ -517,15 +609,15 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
         )
 
         playback_generated = False
-        if payload.get("keep_playback_audio") and payload.get("playback_path") and work_wav.exists():
-            playback_out = Path(payload["playback_path"])
-            playback_generated = _encode_playback_opus(work_wav, playback_out)
-            if playback_generated:
-                try:
-                    peaks_payload = compute_audio_peaks(playback_out, duration_hint=duration_seconds)
-                    write_peaks_json(playback_out.with_name("peaks.json"), peaks_payload)
-                except Exception:  # noqa: BLE001
-                    pass
+        if playback is not None:
+            playback_generated = playback.finish(Path(payload["playback_path"]))
+            if not playback_generated:
+                warnings.append(
+                    {
+                        "code": "PLAYBACK_FAILED",
+                        "message": "No se pudo preparar el audio para escuchar. El texto está completo.",
+                    }
+                )
 
         # Stage 6: scene-change frame capture for videos (visual index next to the transcript)
         if (

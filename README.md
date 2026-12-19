@@ -2,7 +2,7 @@
 
 Plataforma privada y **100 % operativa offline** (una vez descargados los modelos) para transcribir audio y video local (desde minutos hasta grabaciones de varias horas), detectar automáticamente el idioma, identificar hablantes (diarización), traducir por bloques con contexto y exportar en `.txt`, `.srt`, `.vtt` y `.json`.
 
-> **Versión 0.6.0** ([registro de cambios](CHANGELOG.md)): administrador y pantalla de Usuarios, trabajos privados por clave, y pausar y reanudar transcripciones o todo el procesamiento. La 0.5.1 arregló el formulario que quedaba tapado en la vista por fragmentos. La 0.5.0 trajo el editor pulido, con más espacio para el texto, deshacer en todas las correcciones, qué se corrigió a la vista, mejor uso con teclado y la identidad del logo en toda la app. La 0.4.0 trajo el traductor de mejor calidad (Hy-MT3) y su elección en cada transcripción. La 0.3 trajo el actualizador con respaldo y vuelta atrás automática. La 0.2.0 trajo la corrección a mano en el editor, las acciones sobre el texto seleccionado y el cambio de la cantidad de voces.
+> **Versión 0.7.0** ([registro de cambios](CHANGELOG.md)): publicación opcional en Modal, reanudar desde la última etapa terminada, porcentaje que avanza en todas las etapas y subidas que se recuperan solas de un corte. La 0.6.0 trajo administrador y pantalla de Usuarios, trabajos privados por clave, y pausar y reanudar transcripciones o todo el procesamiento. La 0.5.1 arregló el formulario que quedaba tapado en la vista por fragmentos. La 0.5.0 trajo el editor pulido, con más espacio para el texto, deshacer en todas las correcciones, qué se corrigió a la vista, mejor uso con teclado y la identidad del logo en toda la app. La 0.4.0 trajo el traductor de mejor calidad (Hy-MT3) y su elección en cada transcripción. La 0.3 trajo el actualizador con respaldo y vuelta atrás automática. La 0.2.0 trajo la corrección a mano en el editor, las acciones sobre el texto seleccionado y el cambio de la cantidad de voces.
 >
 > **Estado actual:** **Etapa 1 + Etapa 2 completas (Docker, PostgreSQL, Rate Limiting, Google Colab e instalador de Windows)** — Web + API REST `/api/v1` + Worker local o en contenedores (`SQLite` / `PostgreSQL`) con ASR (`faster-whisper`), diarización (`pyannote-community-1` por defecto, `pyannote-3.1` opcional), traducción elegible por transcripción (`Hy-MT3` en GPU, `Argos OPUS-MT` / `CTranslate2`), suite de benchmarks local, notebook GPU en Colab e instalador de un solo archivo para Windows (Docker, GPU NVIDIA o CPU) con actualizador y vuelta atrás, probado en una RTX 5080.
 
@@ -10,7 +10,7 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 
 ## Tabla de contenidos
 
-1. [Qué está implementado hoy (versión 0.6.0)](#qué-está-implementado-hoy-versión-060)
+1. [Qué está implementado hoy (versión 0.7.0)](#qué-está-implementado-hoy-versión-070)
 2. [Arquitectura y estructura del proyecto](#arquitectura-y-estructura-del-proyecto)
 3. [Cómo reproducirlo en otra computadora](#cómo-reproducirlo-en-otra-computadora)
    - [Requisitos previos](#requisitos-previos)
@@ -29,7 +29,7 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 
 ---
 
-## Qué está implementado hoy (versión 0.6.0)
+## Qué está implementado hoy (versión 0.7.0)
 
 ### Hito 1A — Núcleo backend y pipeline ASR
 - API REST versionada bajo `/api/v1` (`FastAPI`) con autenticación `X-API-Key` (claves `a2t_...` almacenadas como hash SHA-256), `GET /api/v1/health`, `GET /api/v1/system/status` y manejo uniforme de errores (`VALIDATION_ERROR`, `MODEL_NOT_ALLOWED`, `INSUFFICIENT_STORAGE`, etc.).
@@ -104,9 +104,16 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 ### Versión 0.6.0 — Administrador, usuarios y pausa
 - **Administrador:** ve los trabajos de todos con el nombre de quien los subió y los filtra por usuario. En **Usuarios** crea, renombra o anula claves, cambia el rol y genera una clave nueva si alguien pierde la suya (conserva sus trabajos). El menú muestra con qué usuario entraste.
 - **Trabajos privados:** con `SCOPE_JOBS_BY_KEY=true` cada clave ve solo los suyos, también en Docker.
-- **Pausar y reanudar** una transcripción o todo el procesamiento (solo el administrador). Una que se estaba procesando empieza de nuevo al reanudarla.
+- **Pausar y reanudar** una transcripción o todo el procesamiento (solo el administrador). Una que se estaba procesando empezaba de nuevo al reanudarla; desde la 0.7.0 conserva lo hecho.
 - Arreglos: un trabajo que esperaba a un duplicado cancelado o fallido ya no queda en cola para siempre, y una instalación sin Docker que pasó a la 0.5 vuelve a abrir la lista.
 - Al actualizar, las claves existentes quedan como usuario: hay que elegir un administrador (ver [Administrador y trabajos privados](#administrador-y-trabajos-privados) más abajo o el [registro de cambios](CHANGELOG.md)).
+
+### Versión 0.7.0 — Publicación en Modal y reanudar por etapas
+- **Publicar en Modal (opcional):** la web en CPU y una GPU L4 que se prenden con el uso y se apagan solas, con PostgreSQL en Neon. La app avisa que las grabaciones se procesan en servidores de Modal; la instalación local no cambia. Guía en [docs/modal.md](docs/modal.md).
+- **Reanudar desde la última etapa:** una transcripción pausada o cortada conserva el texto y los hablantes ya terminados y rehace solo la etapa en curso.
+- **Porcentaje:** avanza también al identificar hablantes y al traducir.
+- **Final más corto:** el audio para escuchar se prepara mientras se transcribe. Si no se puede preparar, el texto se conserva (`PLAYBACK_FAILED` como aviso).
+- **Subidas:** cada trozo se reintenta solo. Con `UPLOAD_CHANNELS` (0 por defecto, 8 en Modal) el navegador sube por varios WebSockets a la vez; necesita un solo proceso web.
 
 ---
 
@@ -139,7 +146,7 @@ Audio2text/
 │   │   ├── download_models.py    # Descarga offline controlada por registry.yaml (Whisper, pyannote, Argos, Hy-MT3)
 │   │   └── benchmark.py          # Batería de rendimiento y calidad
 │   └── tests/                    # unit / contract / integration / slow
-├── docker/                       # Dockerfile.api, worker-cpu, worker-gpu, docker-compose.yml, Caddyfile, .env.docker.example
+├── docker/                       # Dockerfile.api, worker-cpu, worker-gpu, docker-compose.yml, Caddyfile, .env.docker.example y modal/ (publicación en Modal)
 ├── install/                      # Instalador y actualizador de Windows: Instalar-/Actualizar-Audio2text.bat, install.ps1, lib/ y tests/ (Pester)
 ├── notebooks/
 │   └── benchmark_colab.ipynb     # Benchmark GPU en Google Colab (Whisper large-v3/turbo, diarización y chrF)
@@ -148,6 +155,7 @@ Audio2text/
 └── docs/
     ├── compat-matrix.md          # Matriz de versiones fijadas
     ├── deployment.md             # Guía Docker (CPU/GPU), PostgreSQL, VPN privada, Caddy HTTPS e instalador de Windows
+    ├── modal.md                  # Guía para publicar en Modal con la base en Neon
     ├── benchmarks/               # DATASETS.md y reportes CPU generados
     ├── specs/                    # quick-hash-vectors.json
     └── superpowers/              # Especificación de diseño v3 y planes por hito
@@ -368,6 +376,7 @@ docker compose -f docker/docker-compose.yml --profile gpu --profile https up -d 
 - **Instalador de Windows en un solo archivo:** en una PC nueva alcanza con copiar [install/Instalar-Audio2text.bat](install/Instalar-Audio2text.bat) y ejecutarlo con doble clic. Detecta si hay GPU NVIDIA (o instala para CPU), instala WSL2 y Docker Desktop, construye y levanta la app, descarga los modelos, muestra el avance con tiempo restante y corre una prueba de rendimiento. Detalle en [docs/deployment.md](docs/deployment.md#6-instalador-de-windows-una-pc-nueva-gpu-o-cpu).
 - **Actualizador:** «Actualizar Audio2text» en el menú Inicio (o [install/Actualizar-Audio2text.bat](install/Actualizar-Audio2text.bat)) pasa una instalación a la última versión publicada en GitHub Releases, con respaldo previo y vuelta atrás automática si algo falla; desde el mismo acceso se vuelve a la versión anterior. Detalle en [docs/deployment.md](docs/deployment.md#7-actualizar-una-instalación-y-volver-a-la-versión-anterior).
 - Detalle completo de variables, migración Alembic inicial, VPN privada recomendada (Tailscale / WireGuard), Caddy HTTPS y *rate limiting*: [docs/deployment.md](docs/deployment.md) y [docker/docker-compose.yml](docker/docker-compose.yml).
+- **Publicar en Modal** (para compartir la app por internet sin una PC prendida; las grabaciones se procesan en servidores de Modal): [docs/modal.md](docs/modal.md).
 - Benchmark GPU remoto en Google Colab: abrí [notebooks/benchmark_colab.ipynb](notebooks/benchmark_colab.ipynb) para medir `medium`, `large-v3` y `large-v3-turbo` en CUDA (`float16` / `int8_float16`, `sequential` / `batched`) y comparar traducción (`argos`, `madlad`, `m2m100`, `translategemma`) por `chrF`.
 
 ### Administrador y trabajos privados
@@ -382,7 +391,7 @@ docker compose -f docker/docker-compose.yml --profile gpu --profile https up -d 
   ```
 
   Con Docker: `docker compose -f docker/docker-compose.yml exec api python -m app.cli keys set-role <KEY_UUID> admin`.
-- **Pausar** una transcripción que se está procesando la detiene; al reanudar empieza de nuevo desde el principio. Pausar todo el procesamiento deja terminar las que ya empezaron.
+- **Pausar** una transcripción que se está procesando la detiene; al reanudar conserva las etapas ya terminadas (texto, hablantes) y rehace la que estaba en curso. Pausar todo el procesamiento deja terminar las que ya empezaron.
 
 ---
 
@@ -490,6 +499,7 @@ Todo modelo descargable se declara en [backend/app/models/registry.yaml](backend
 - [Sistema de diseño](DESIGN.md) y [producto: para quién es y cómo debe sentirse](PRODUCT.md)
 - [Especificación de diseño v3](docs/superpowers/specs/2026-12-03-audio2text-design-v2.md)
 - [Guía de despliegue Docker / GPU / HTTPS](docs/deployment.md)
+- [Guía de publicación en Modal](docs/modal.md)
 - [Actualizador: diseño](docs/superpowers/specs/2026-12-13-actualizador-design.md)
 - [Instalador de Windows: diseño](docs/superpowers/specs/2026-12-11-instalador-windows-docker-design.md) y [plan de implementación](docs/superpowers/plans/2026-12-11-instalador-windows-docker.md)
 - Planes del editor: [edición de fragmentos](.impeccable/shape/2026-12-12-edicion-de-fragmentos.md) y [voces y selección](.impeccable/shape/2026-12-12-voces-y-seleccion.md)

@@ -166,6 +166,8 @@ class HealthResponse(BaseModel):
     status: str = "ok"
     # Lets the updater check which version answered without an API key
     version: str
+    # local or modal: the sign-in screen says where audios are processed before anyone signs in
+    deployment: str = "local"
 
 
 class AuthVerifyResponse(BaseModel):

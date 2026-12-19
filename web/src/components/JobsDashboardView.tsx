@@ -240,12 +240,15 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
 
   useEffect(() => {
     if (!hasActive) return;
+    let cancelled = false;
     let timerId: number | undefined;
     const schedule = () => {
       const delay = document.hidden || !hasInProgress ? 10000 : 2000;
       timerId = window.setTimeout(async () => {
         await fetchJobs();
-        schedule();
+        // The view may have closed while this request was on its way: without this check it would
+        // keep asking forever, and on Modal that keeps the web and the database awake
+        if (!cancelled) schedule();
       }, delay);
     };
     schedule();
@@ -254,6 +257,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
     };
     document.addEventListener("visibilitychange", onVis);
     return () => {
+      cancelled = true;
       if (timerId !== undefined) window.clearTimeout(timerId);
       document.removeEventListener("visibilitychange", onVis);
     };
@@ -395,7 +399,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
         message={
           <>
             <p className="break-all font-medium text-ink-900 dark:text-white">{pendingPause?.original_filename}</p>
-            <p className="mt-2">Se detiene ahora. Al reanudar empieza de nuevo desde el principio.</p>
+            <p className="mt-2">Se detiene ahora. Al reanudar se conservan las etapas ya terminadas y se rehace la que estaba en curso.</p>
           </>
         }
         confirmLabel="Pausar"

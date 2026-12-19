@@ -198,6 +198,20 @@ class BaseSQLJobQueue:
         if job is not None and job.status == "cancelling":
             self.mark_cancelled(job_id)  # cancelled while it was being stopped
 
+    def seconds_until_a_lease_expires(self) -> float | None:
+        """Time left on the first lease to expire, or None if no job is being processed."""
+        with self.Session() as session:
+            leases = session.scalars(
+                select(Job.lease_expires_at).where(
+                    Job.status.in_(["running", "cancelling"]),
+                    Job.lease_expires_at.is_not(None),
+                )
+            ).all()
+        if not leases:
+            return None
+        first = min(d if d.tzinfo else d.replace(tzinfo=timezone.utc) for d in leases)
+        return max(0.0, (first - datetime.now(timezone.utc)).total_seconds())
+
     def reap_expired_leases(self, storage: StorageService) -> int:
         now = datetime.now(timezone.utc)
         reaped = 0
@@ -221,12 +235,7 @@ class BaseSQLJobQueue:
 
                 reaped += 1
                 storage.cleanup_work_dir(job.id)
-                input_exists = False
-                if job.input_relpath:
-                    try:
-                        input_exists = storage.from_relpath(job.input_relpath).exists()
-                    except ValueError:
-                        input_exists = False
+                input_exists = storage.relpath_exists(job.input_relpath)
 
                 if job.status == "cancelling":
                     job.status = "cancelled"

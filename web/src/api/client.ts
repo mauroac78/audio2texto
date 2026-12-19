@@ -97,6 +97,7 @@ export interface JobDetail extends JobSummary {
   duration_seconds: number | null;
   detected_language: string | null;
   language_probability: number | null;
+  /** Place in the queue: 1 is the next one to start. */
   queue_position: number | null;
   eta_seconds: number | null;
   attempts: number;
@@ -227,6 +228,26 @@ export interface JobResult {
   reused_from?: Record<string, string | null>;
 }
 
+/** Where the server runs: on Modal audios are processed in Modal's servers, not on this computer. */
+export type Deployment = "local" | "modal";
+
+export interface ServerHealth {
+  status: string;
+  version: string;
+  /** Absent on servers older than 0.7.0, which always run locally. */
+  deployment?: Deployment;
+}
+
+/** Public: answers without a key, so the sign-in screen can say where audios are processed. */
+export async function getServerHealth(
+  baseUrl = "/api/v1",
+  fetchImpl: typeof fetch = fetch.bind(globalThis)
+): Promise<ServerHealth> {
+  const resp = await fetchImpl(`${baseUrl}/health`);
+  if (!resp.ok) throw new ApiClientError(resp.status, "HTTP_ERROR", `HTTP ${resp.status}`, {});
+  return (await resp.json()) as ServerHealth;
+}
+
 export interface SystemStatus {
   /** Device, precision and ASR mode of the worker that transcribes (reported by the worker when it runs apart). */
   device: string;
@@ -246,6 +267,10 @@ export interface SystemStatus {
   role?: ApiKeyRole;
   /** Name of the key in use (absent on older servers). */
   key_label?: string;
+  /** Where the server runs (absent on older servers, which always run locally). */
+  deployment?: Deployment;
+  /** Connections to open at once for an upload (absent or 0: one chunk after another). */
+  upload_channels?: number;
   capabilities: {
     asr_models_allowed: string[];
     asr_models_cached: string[];
@@ -585,6 +610,16 @@ export class Audio2TextClient {
       headers,
       body,
     });
+  }
+
+  /**
+   * Address of one of the parallel channels of an upload, and the message that opens it. The key
+   * goes in the message: a browser cannot set headers here, and a URL ends up in logs.
+   */
+  uploadChannel(uploadId: string): { url: string; hello: string } {
+    const url = new URL(`${this.baseUrl}/uploads/${uploadId}/blocks`, window.location.href);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    return { url: url.toString(), hello: JSON.stringify({ api_key: this.apiKey }) };
   }
 
   completeUpload(uploadId: string): Promise<JobSummary> {

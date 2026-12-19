@@ -422,7 +422,7 @@ def create_job_with_dedup(
     return job, False
 
 
-async def create_direct_upload_job(
+def create_direct_upload_job(
     *,
     file: UploadFile,
     options: JobOptions,
@@ -461,7 +461,7 @@ async def create_direct_upload_job(
     try:
         with dest_path.open("wb") as out:
             while True:
-                chunk = await file.read(_CHUNK_READ_BYTES)
+                chunk = file.file.read(_CHUNK_READ_BYTES)
                 if not chunk:
                     break
                 bytes_written += len(chunk)
@@ -527,6 +527,8 @@ async def create_direct_upload_job(
         settings=settings,
         storage=storage,
     )
+    # The files reach the Volume before the database says the job can be processed
+    storage.publish_job(job_id)
     if idempotency_key and not is_dup_active:
         session.flush()
         session.add(
@@ -660,7 +662,7 @@ def create_job_from_existing(
     else:
         copied_input_relpath: str | None = None
         if "diarization" in plan.missing_layers and plan.source_job.input_relpath:
-            src_media = storage.from_relpath(plan.source_job.input_relpath)
+            src_media = storage.ensure_local_file(plan.source_job.input_relpath)
             dest_media = storage.job_input_path(job_id, ext)
             shutil.copy2(src_media, dest_media)
             copied_input_relpath = storage.to_relpath(dest_media)
@@ -688,6 +690,7 @@ def create_job_from_existing(
         )
         session.add(job)
 
+    storage.publish_job(job_id)
     if idempotency_key:
         session.flush()
         session.add(
@@ -858,13 +861,7 @@ def retry_job(
             message="Completed jobs cannot be retried.",
             status_code=409,
         )
-    input_exists = False
-    if job.input_relpath:
-        try:
-            input_exists = storage.from_relpath(job.input_relpath).exists()
-        except ValueError:
-            input_exists = False
-    if not input_exists:
+    if not storage.relpath_exists(job.input_relpath):
         raise AppError(
             code="MEDIA_NOT_AVAILABLE",
             message="Original media file is no longer available on disk for retry.",
