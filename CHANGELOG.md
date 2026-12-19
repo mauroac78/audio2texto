@@ -3,7 +3,7 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
-## Sin publicar
+## [0.12.0] - 2026-12-19
 
 Encontrar, compartir y subir más rápido.
 
@@ -19,7 +19,7 @@ Encontrar, compartir y subir más rápido.
 
 - Trae la migración `0006_job_texts`, que se aplica sola en Docker. En Modal, corré `migrate` antes de publicar.
 - Las transcripciones que ya tenías se agregan solas a la búsqueda. En la PC tarda unos minutos; en Modal, hasta media hora cada 50.
-- **En Modal, el texto de las transcripciones ahora también se guarda en la base de datos de Neon,** porque la búsqueda lo necesita. Antes ahí iba solo la lista de trabajos.
+- **En Modal, el texto de las transcripciones ahora también se guarda en la base de datos de Neon,** porque la búsqueda lo necesita. Antes ahí iban solo la lista de trabajos y la descripción corta de los resúmenes.
 - En Modal, el gasto máximo por hora de GPU se duplica cuando hay dos audios a la vez; el costo de cada audio casi no cambia. Se puede volver a uno: [cómo](docs/modal.md).
 
 ## [0.11.0] - 2026-12-19

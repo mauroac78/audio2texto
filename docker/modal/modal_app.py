@@ -4,7 +4,7 @@ Partes:
 - ``web``: la API y la interfaz en CPU. Un solo contenedor (el límite de pedidos se lleva en
   memoria), que se apaga sin uso. No monta el Volume de datos: usa su API con una copia local.
 - ``process_queue``: la GPU. Toma trabajos hasta vaciar la cola y termina. La enciende la web
-  cuando un trabajo queda listo; nunca hay más de una.
+  cuando un trabajo queda listo; hay hasta ``MAX_GPUS`` a la vez, con un trabajo cada una.
 - ``check_queue``: cada 30 minutos recupera trabajos interrumpidos, aplica la retención y
   enciende la GPU si quedó algo en la cola.
 - ``download_models`` y ``migrate``: se corren a mano al publicar.
