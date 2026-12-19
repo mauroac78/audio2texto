@@ -220,6 +220,14 @@ No actualiza si hay una transcripción procesándose: avisa y termina sin tocar 
 ## 9. Usuarios, administrador y trabajos privados
 
 - **Roles.** Un *administrador* ve, pausa, cancela, edita y borra los trabajos de todos, pausa el procesamiento y crea o anula claves en **Usuarios**. Un *usuario* maneja los suyos. La primera clave de una instalación nueva es de administrador.
+- **Dar una clave a otra persona.** En la app, **Usuarios**. La clave se muestra una sola vez.
+- **Si perdiste la única clave de administrador**, creá otra desde la PC donde está instalada, con Audio2text en marcha:
+
+  ```powershell
+  docker exec audio2text-api-1 python -m app.cli keys create --label administrador --admin
+  ```
+
+  Sin Docker, desde `backend/`: `.\.venv\Scripts\python.exe -m app.cli keys create --label administrador --admin`. En Modal, la primera es la que pusiste en `BOOTSTRAP_API_KEY`.
 - **Trabajos privados.** Por defecto (`SCOPE_JOBS_BY_KEY=false`) todas las claves ven todos los trabajos. Con `SCOPE_JOBS_BY_KEY=true` en `backend/.env` (o `docker/.env`) y un reinicio, cada clave ve solo los suyos. Los trabajos de una clave anulada los ve solo el administrador.
 - **Si actualizás desde la 0.5.1 o anterior**, tus claves quedan como usuario y no hay ningún administrador. Elegí una, desde `backend/`:
 

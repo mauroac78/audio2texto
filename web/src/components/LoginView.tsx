@@ -4,7 +4,7 @@ import { API_KEY_PREFIX, loginErrorMessage, normalizeApiKey } from "../lib/apiKe
 import { ThemeMode } from "../lib/theme";
 import { AboutDialog } from "./AboutDialog";
 import { BrandLogo } from "./BrandLogo";
-import { IconAlert, IconCheck, IconCopy, IconEye, IconEyeOff, IconInfo, IconMoon, IconShield, IconSun } from "./icons";
+import { IconAlert, IconEye, IconEyeOff, IconInfo, IconMoon, IconShield, IconSun } from "./icons";
 
 interface LoginViewProps {
   onLogin: (apiKey: string, label: string, remember: boolean) => void;
@@ -17,72 +17,7 @@ interface LoginViewProps {
 const ringBase = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2";
 // The ring offset takes the colour of the surface the control sits on.
 const focusRing = `${ringBase} focus-visible:ring-offset-white dark:focus-visible:ring-offset-ink-900`;
-const focusRingOnCode = `${ringBase} focus-visible:ring-offset-ink-100 dark:focus-visible:ring-offset-ink-800`;
 const focusRingOnPage = `${ringBase} focus-visible:ring-offset-ink-50 dark:focus-visible:ring-offset-ink-950`;
-
-// Ways to create a key, one per kind of installation (README.md, docs/deployment.md, install/install.ps1).
-const KEY_COMMANDS: Array<{ title: string; where: string; command: string }> = [
-  {
-    title: "Instalador de Windows",
-    where: "En PowerShell, con Audio2text en marcha:",
-    command: "docker exec audio2text-api-1 python -m app.cli keys create --label nueva-clave",
-  },
-  {
-    title: "Docker",
-    where: "Desde la carpeta del proyecto:",
-    command: "docker compose -f docker/docker-compose.yml exec api python -m app.cli keys create --label nueva-clave",
-  },
-  {
-    title: "Instalación con Python",
-    where: "Desde la carpeta backend (en Linux: .venv/bin/python):",
-    command: ".\\.venv\\Scripts\\python.exe -m app.cli keys create --label nueva-clave",
-  },
-];
-
-function CommandBlock({ command }: { command: string }) {
-  const [copied, setCopied] = useState(false);
-  const canCopy = typeof navigator !== "undefined" && !!navigator.clipboard && window.isSecureContext;
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setCopied(false);
-    }
-  };
-
-  return (
-    <div className="mt-1.5 flex items-start gap-1 rounded-lg bg-ink-100 py-1 pl-3 pr-1 dark:bg-ink-800">
-      <pre className="min-w-0 flex-1 overflow-x-auto whitespace-pre-wrap py-1 font-mono text-xs leading-5 text-ink-800 dark:text-ink-200">
-        {/* Each word unbreakable, so lines wrap only at spaces and never inside "--label" or "nueva-clave". */}
-        <code>
-          {command.split(" ").map((word, i) => (
-            <React.Fragment key={i}>
-              {i > 0 && " "}
-              <span className="whitespace-nowrap">{word}</span>
-            </React.Fragment>
-          ))}
-        </code>
-      </pre>
-      {canCopy && (
-        <button
-          type="button"
-          onClick={() => void copy()}
-          aria-label={copied ? "Comando copiado" : "Copiar comando"}
-          title={copied ? "Copiado" : "Copiar"}
-          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-600 transition-colors hover:bg-white hover:text-ink-900 dark:text-ink-300 dark:hover:bg-ink-700 dark:hover:text-white ${focusRingOnCode}`}
-        >
-          {copied ? <IconCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" /> : <IconCopy />}
-        </button>
-      )}
-      <span className="sr-only" aria-live="polite">
-        {copied ? "Comando copiado" : ""}
-      </span>
-    </div>
-  );
-}
 
 /** What the sign-in screen promises about the recordings, by where the server runs. */
 export function privacyNotice(deployment: Deployment): string {
@@ -258,32 +193,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <span className="font-medium text-ink-900 dark:text-white">¿No tenés clave?</span> Pedísela a quien
               administra Audio2text en tu equipo.
             </p>
-            <details className="mt-3">
-              <summary
-                className={`cursor-pointer rounded text-sm font-medium text-brand-700 hover:text-brand-800 dark:text-brand-300 dark:hover:text-brand-200 ${focusRing}`}
-              >
-                Administro Audio2text: cómo crear una clave
-              </summary>
-              <div className="mt-3 space-y-4 text-xs leading-5 text-ink-700 dark:text-ink-300">
-                <p>
-                  Si lo instalaste con el instalador de Windows, la primera clave ya está en{" "}
-                  <span className="font-mono">api-key.txt</span>, dentro de la carpeta de instalación (por defecto{" "}
-                  <span className="font-mono">C:\Audio2text</span>). Para crear otra:
-                </p>
-                {KEY_COMMANDS.map((c) => (
-                  <div key={c.title}>
-                    <p>
-                      <span className="font-semibold text-ink-900 dark:text-white">{c.title}.</span> {c.where}
-                    </p>
-                    <CommandBlock command={c.command} />
-                  </div>
-                ))}
-                <p>
-                  La clave se muestra una sola vez. Pasale a la persona solo la parte que empieza con{" "}
-                  <span className="font-mono">{API_KEY_PREFIX}</span>.
-                </p>
-              </div>
-            </details>
+            {deployment === "local" && (
+              <p className="mt-2 text-xs leading-5 text-ink-600 dark:text-ink-400">
+                Si lo instalaste vos en Windows, la primera clave está en <span className="font-mono">api-key.txt</span>,
+                dentro de la carpeta de instalación.
+              </p>
+            )}
           </div>
         </div>
 

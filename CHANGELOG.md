@@ -3,6 +3,12 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
+## Sin publicar
+
+### Cambios
+
+- La pantalla de ingreso ya no muestra comandos para crear claves: se crean en **Usuarios**. Cómo recuperar la de administrador está en la [guía de instalación](docs/deployment.md#9-usuarios-administrador-y-trabajos-privados).
+
 ## [0.10.0] - 2026-12-19
 
 El resumen responde lo que le pidas.
