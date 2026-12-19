@@ -3,7 +3,9 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
-## Sin publicar
+## [0.10.0] - 2026-12-19
+
+El resumen responde lo que le pidas.
 
 ### Nuevo
 
@@ -21,6 +23,15 @@ Los números siguen [versionado semántico](https://semver.org/lang/es/): el del
 ### Arreglos
 
 - En Modal, la pestaña «Servidor» de «Acerca de» decía «CPU · int8», que es donde corre la web. Ahora muestra la placa que transcribe (NVIDIA L4) y cómo trabaja.
+
+### Para quien actualiza
+
+- No hay migraciones de base de datos ni modelos nuevos para bajar.
+- **Desde la 0.7.0 o una anterior, no uses el acceso del menú Inicio:** falla. Corré este comando en PowerShell (si instalaste en otra carpeta, cambiá la ruta):
+
+  ```powershell
+  Set-Location C:\; & "C:\Audio2text\app\install\Actualizar-Audio2text.bat" -Update
+  ```
 
 ## [0.9.1] - 2026-12-19
 
