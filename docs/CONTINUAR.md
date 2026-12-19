@@ -12,6 +12,7 @@ Este archivo está en un repositorio público: acá no van claves, contraseñas 
 - **0.7.2:** pantalla nueva del instalador y el actualizador. El cuadro se arma en `Progress.psm1` y se dibuja en `Runner.psm1`; se ve recién en la actualización siguiente a la que la instala.
 - **0.8.0:** resúmenes con DeepSeek (`backend/app/services/summary.py`, `SummaryPanel.tsx`). Probados con el DeepSeek real en Modal.
 - **0.9.0:** minutos en el resumen, y en la lista la marca «Con resumen» y la descripción al pasar el mouse. Trae la migración `0005_job_summary_brief`.
+- **Sin publicar, rama `docs/acerca-de-y-readme`:** «Acerca de» con novedades (`web/src/lib/releaseNotes.ts`), README corto y guía de desarrollo.
 - De la 0.7.0 quedó sin probar: el porcentaje con los traductores que no son Hy-MT3 (modelos reales). La actualización de una instalación con Docker se probó el 2026-12-19, de la 0.6.0 a la 0.7.1.
 - Quedó sin probar a mano: los trabajos privados con dos claves. Los cubren tests de integración.
 - Diseño: [spec](superpowers/specs/2026-12-17-administrador-y-modal-design.md) y [plan](superpowers/plans/2026-12-17-administrador.md).

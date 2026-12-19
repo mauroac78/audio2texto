@@ -3,6 +3,13 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
+## Sin publicar
+
+### Mejoras
+
+- «Acerca de» cuenta todo lo que hace la app hoy y las novedades de las últimas versiones, y la pestaña «Servidor» dice si los resúmenes están configurados.
+- README más corto, pensado para quien llega por primera vez. Lo técnico pasó a la [guía de desarrollo](docs/desarrollo.md).
+
 ## [0.9.0] - 2026-12-19
 
 El resumen lleva al audio, y la lista dice de qué va cada grabación.

@@ -80,6 +80,12 @@ export function formatDateTime(iso: string): string {
   return new Date(t).toLocaleString("es-AR", { dateStyle: "medium", timeStyle: "short" });
 }
 
+/** "19 de diciembre de 2026" from an ISO date without time, the same day in every time zone. */
+export function formatDay(isoDate: string): string {
+  const t = Date.parse(`${isoDate}T12:00:00`);
+  return Number.isFinite(t) ? new Date(t).toLocaleDateString("es-AR", { dateStyle: "long" }) : "";
+}
+
 export function formatMegabytes(bytes: number): string {
   return `${numberFmt.format(bytes / (1024 * 1024))} MB`;
 }
