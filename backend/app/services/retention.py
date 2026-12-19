@@ -8,6 +8,7 @@ from app.core.config import Settings
 from app.db.models import IdempotencyKey, Job, TERMINAL_JOB_STATUSES, UploadSession
 from app.db.session import create_session_factory
 from app.services.storage import StorageService
+from app.services.transcript_search import index_missing_texts
 
 
 class RetentionService:
@@ -93,9 +94,13 @@ class RetentionService:
 
             session.commit()
 
+            # 5. Transcripts from before the search existed
+            indexed_texts = index_missing_texts(session, self.storage)
+
         return {
             "expired_uploads": expired_uploads,
             "purged_failed_media": purged_failed_media,
             "purged_idempotency": purged_idempotency,
             "purged_old_jobs": purged_old_jobs,
+            "indexed_texts": indexed_texts,
         }

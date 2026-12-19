@@ -40,14 +40,16 @@ from app.api.schemas import (
 )
 from app.core.config import Settings
 from app.core.errors import AppError
-from app.db.models import ApiKey
+from app.db.models import ApiKey, Job
 from app.models.manager import ModelManager
 from app.pipeline.exporters import export_result
 from app.pipeline.frames import read_frames_manifest
 from app.pipeline.peaks import compute_audio_peaks, read_peaks_json, write_peaks_json
 from app.pipeline.result_store import read_result_json, write_result_json
+from app.pipeline.types import JobResultPayload
 from app.queue.base import JobQueue
 from app.services.app_settings import is_queue_paused
+from app.services.docx_export import DOCX_MEDIA_TYPE, document_title, export_docx
 from app.services.jobs import (
     cancel_job,
     create_direct_upload_job,
@@ -83,6 +85,7 @@ from app.services.transcript_edits import (
     segment_response,
     valid_speaker_ids,
 )
+from app.services.transcript_search import find_matches, save_search_text
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -147,7 +150,7 @@ def list_jobs_endpoint(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     status: str | None = Query(default=None),
-    q: str | None = Query(default=None, max_length=200),
+    q: str | None = Query(default=None, max_length=200, description="Words in the file name or in what is said"),
     favorite: bool | None = Query(default=None),
     mine: bool = Query(default=False, description="Only the jobs created with the key that asks"),
     owner_id: str | None = Query(default=None, max_length=36, description="Only the jobs of this key"),
@@ -168,8 +171,17 @@ def list_jobs_endpoint(
         owner_id=owner_id,
     )
     labels = owner_labels(session, items) if owner.is_admin else {}
+    matches = find_matches(session, [j.id for j in items], q) if q else {}
     return JobListResponse(
-        items=[job_to_summary(j, owner_label=labels.get(j.owner_key_id)) for j in items],
+        items=[
+            job_to_summary(
+                j,
+                owner_label=labels.get(j.owner_key_id),
+                is_mine=j.owner_key_id == owner.id,
+                matches=matches.get(j.id),
+            )
+            for j in items
+        ],
         total=total,
         queue_paused=is_queue_paused(session),
     )
@@ -353,6 +365,13 @@ def update_job_speakers(
     )
 
 
+def _save_edit(session: Session, job: Job, result: JobResultPayload) -> None:
+    """What the database keeps about the text, after a correction."""
+    job.edited_segments = count_edited_segments(result)
+    save_search_text(session, job.id, result)
+    session.commit()
+
+
 def _transcript_change(job_id: str, result: Any, **extra: Any) -> TranscriptChangeResponse:
     return TranscriptChangeResponse(
         job_id=job_id, revision=result.revision, result=result.to_dict(include_words=True), **extra
@@ -445,8 +464,7 @@ def update_job_segment(
         raise AppError("VALIDATION_ERROR", "Nothing to change.", status_code=422)
     with locked_result(result_path, body.base_revision, publish=storage.publish) as result:
         seg = apply_segment_update(result, segment_id, changes)
-    job.edited_segments = count_edited_segments(result)
-    session.commit()
+    _save_edit(session, job, result)
     return SegmentUpdateResponse(**segment_response(job_id, result, seg))
 
 
@@ -466,8 +484,7 @@ def revert_job_segment(
     base = body.base_revision if body else None
     with locked_result(result_path, base, publish=storage.publish) as result:
         seg, removed = revert_segment_group(result, segment_id)
-    job.edited_segments = count_edited_segments(result)
-    session.commit()
+    _save_edit(session, job, result)
     return SegmentUpdateResponse(**segment_response(job_id, result, seg), removed_segment_ids=removed)
 
 
@@ -486,17 +503,17 @@ def split_job_segment(
     result_path = _completed_result_path(job_id, job, storage)
     with locked_result(result_path, body.base_revision, publish=storage.publish) as result:
         parts = split_segment(result, segment_id, body.from_word, body.to_word, body.speaker)
-    job.edited_segments = count_edited_segments(result)
-    session.commit()
+    _save_edit(session, job, result)
     return _transcript_change(job_id, result, segment_ids=[p.id for p in parts])
 
 
 @router.get("/{job_id}/export", summary="Bajar el texto o los subtítulos")
 def export_job(
     job_id: str,
-    format: str = Query(default="txt"),
+    format: str = Query(default="txt", description="txt, docx, srt, vtt o json"),
     variant: str = Query(default="original"),
     include_speakers: bool = Query(default=False),
+    include_summary: bool = Query(default=True, description="Solo en docx: empezar con el resumen, si hay uno"),
     owner: ApiKey = Depends(require_api_key),
     session: Session = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
@@ -511,6 +528,20 @@ def export_job(
         )
     storage.ensure_job_local(job.id)
     result = read_result_json(storage.from_relpath(job.result_relpath))
+    filename = safe_export_filename(job.original_filename, format)
+    headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    if format.lower() == "docx":
+        summary = read_summary(storage.job_summary_path(job.id)) if include_summary else None
+        document = export_docx(
+            result,
+            title=document_title(job.original_filename),
+            variant=variant,
+            include_speakers=include_speakers,
+            summary=summary,
+            summary_stale=bool(summary)
+            and summary.get("source_hash") != source_hash(transcript_for_summary(result)),
+        )
+        return Response(content=document, media_type=DOCX_MEDIA_TYPE, headers=headers)
     content, media_type = export_result(
         result=result,
         fmt=format,
@@ -521,12 +552,7 @@ def export_job(
         min_duration=settings.sub_min_duration,
         max_duration=settings.sub_max_duration,
     )
-    filename = safe_export_filename(job.original_filename, format)
-    return Response(
-        content=content.encode("utf-8"),
-        media_type=media_type,
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
+    return Response(content=content.encode("utf-8"), media_type=media_type, headers=headers)
 
 
 @router.get("/{job_id}/playback", summary="Escuchar el audio")

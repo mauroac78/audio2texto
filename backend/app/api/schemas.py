@@ -57,6 +57,12 @@ class JobErrorInfo(BaseModel):
     message: str
 
 
+class SearchMatch(BaseModel):
+    segment_id: int
+    start: float
+    text: str
+
+
 class JobSummary(BaseModel):
     id: str
     status: str
@@ -93,6 +99,10 @@ class JobSummary(BaseModel):
     rtf: float | None = None
     processing_seconds: float | None = None
     error: JobErrorInfo | None = None
+    # Only in the list: whether the key that asks created it, and where the searched words are said
+    is_mine: bool | None = None
+    matches: list[SearchMatch] = []
+    match_count: int = 0
 
 
 class JobDetail(JobSummary):

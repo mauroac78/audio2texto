@@ -79,9 +79,14 @@ El servidor **no avisa cuando termina**: hay que preguntar. Cada 10 o 15 segundo
 
 | Parámetro | Valores |
 |---|---|
-| `format` | `txt`, `srt` o `vtt` (subtítulos) y `json` (todo, con el minuto de cada palabra) |
+| `format` | `txt`, `docx` (Word), `srt` o `vtt` (subtítulos) y `json` (todo, con el minuto de cada palabra) |
 | `variant` | `original` o `translated` |
 | `include_speakers` | `true` agrega quién habla |
+| `include_summary` | Solo en `docx`: empieza con el resumen, si hay uno. `false` lo deja afuera |
+
+### Buscar en todas las transcripciones
+
+`GET /api/v1/jobs?q=presupuesto junio` devuelve las que tienen esas palabras en el nombre o en lo que se dijo. Cada una trae en `matches` hasta tres momentos (`start` en segundos y `text`) y en `match_count`, cuántos hay.
 
 ## 3. Archivos grandes
 

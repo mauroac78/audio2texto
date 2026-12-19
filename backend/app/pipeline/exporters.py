@@ -16,7 +16,7 @@ def _format_timestamp(seconds: float, ms_sep: str) -> str:
     return f"{hours:02d}:{minutes:02d}:{secs:02d}{ms_sep}{ms:03d}"
 
 
-def _ensure_variant_available(result: JobResultPayload, variant: str) -> None:
+def ensure_variant_available(result: JobResultPayload, variant: str) -> None:
     if variant not in {"original", "translated"}:
         raise AppError("VALIDATION_ERROR", f"Unsupported variant '{variant}'.", status_code=422)
     if variant == "translated":
@@ -123,6 +123,21 @@ def _export_vtt(
     return "\n\n".join(blocks) + "\n"
 
 
+def for_export(result: JobResultPayload) -> JobResultPayload:
+    # Segments the person removed as invented never reach an export
+    if any(seg.discarded for seg in result.segments):
+        result = dataclasses.replace(result, segments=[seg for seg in result.segments if not seg.discarded])
+    # Voices added by hand that never got a fragment are not part of the recording
+    used = {seg.speaker for seg in result.segments if seg.speaker}
+    if any(str(e.get("id") or "") not in used for e in result.speakers):
+        result = dataclasses.replace(
+            result,
+            speakers=[e for e in result.speakers if str(e.get("id") or "") in used],
+            speaker_names={k: v for k, v in result.speaker_names.items() if k in used},
+        )
+    return result
+
+
 def export_result(
     result: JobResultPayload,
     fmt: str,
@@ -137,20 +152,9 @@ def export_result(
     if fmt_norm not in {"txt", "srt", "vtt", "json"}:
         raise AppError("VALIDATION_ERROR", f"Unsupported export format '{fmt}'.", status_code=422)
 
-    # Segments the person removed as invented never reach an export
-    if any(seg.discarded for seg in result.segments):
-        result = dataclasses.replace(result, segments=[seg for seg in result.segments if not seg.discarded])
-    # Voices added by hand that never got a fragment are not part of the recording
-    used = {seg.speaker for seg in result.segments if seg.speaker}
-    if any(str(e.get("id") or "") not in used for e in result.speakers):
-        result = dataclasses.replace(
-            result,
-            speakers=[e for e in result.speakers if str(e.get("id") or "") in used],
-            speaker_names={k: v for k, v in result.speaker_names.items() if k in used},
-        )
-
+    result = for_export(result)
     if fmt_norm != "json":
-        _ensure_variant_available(result, variant)
+        ensure_variant_available(result, variant)
 
     if fmt_norm == "txt":
         return _export_txt(result, variant, include_speakers), "text/plain; charset=utf-8"

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  ApiClientError,
   Audio2TextClient,
   DedupLookupResponse,
   JobOptionsPayload,
@@ -10,6 +11,7 @@ import { describeError } from "../lib/errors";
 import { formatMegabytes, languageName } from "../lib/format";
 import { pickTranslator, translatorHint, translatorLabel, translatorsFor } from "../lib/translators";
 import { btnPrimary, btnSecondarySm, focusRing, hintText, inputBase, labelText } from "../lib/ui";
+import { QueuedFile, UploadFileList } from "./UploadFileList";
 import { Wave } from "./Wave";
 import {
   clearPendingUpload,
@@ -19,21 +21,24 @@ import {
   UploadStage,
 } from "../lib/uploader";
 
-export type ExportFormat = "txt" | "srt" | "vtt" | "json";
+const EXPORT_FORMATS = ["txt", "docx", "srt", "vtt", "json"] as const;
+export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 const EXPORT_PREF_KEY = "a2t_pref_export_format";
 
 export function getPreferredExportFormat(): ExportFormat {
   const val = localStorage.getItem(EXPORT_PREF_KEY);
-  if (val === "txt" || val === "srt" || val === "vtt" || val === "json") {
-    return val;
-  }
-  return "txt";
+  return EXPORT_FORMATS.find((f) => f === val) ?? "txt";
 }
 
 interface UploadPanelProps {
   client: Audio2TextClient;
   systemStatus: SystemStatus | null;
+  /** Called as each file gets in the queue. */
   onJobCreated: (job: JobSummary) => void;
+  /** Every file was uploaded. */
+  onFinished: (jobs: JobSummary[]) => void;
+  /** Beside the button that starts. */
+  footer?: React.ReactNode;
 }
 
 export function setPreferredExportFormat(fmt: ExportFormat): void {
@@ -86,12 +91,31 @@ const LANGUAGE_OPTIONS = [
   { code: "zh", label: "Chino" },
 ];
 
+/** Only this file is at fault: the rest of the list goes on. */
+const FILE_PROBLEMS = new Set([
+  "INVALID_MEDIA",
+  "UNSUPPORTED_CONTAINER",
+  "UNSUPPORTED_EXTENSION",
+  "MEDIA_TOO_LONG",
+  "FILE_TOO_LARGE",
+  "PAYLOAD_TOO_LARGE",
+  "UPLOAD_SIZE_MISMATCH",
+]);
+
+const sameFile = (a: { name: string; size: number; lastModified: number }, b: typeof a) =>
+  a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
+
 export const UploadPanel: React.FC<UploadPanelProps> = ({
   client,
   systemStatus,
   onJobCreated,
+  onFinished,
+  footer,
 }) => {
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [items, setItems] = useState<QueuedFile[]>([]);
+  const nextIdRef = useRef(1);
+  // Which one of how many is being uploaded
+  const [position, setPosition] = useState<{ n: number; of: number } | null>(null);
   const [pendingUpload, setPendingUpload] = useState<PendingUploadRecord | null>(() =>
     getPendingUpload()
   );
@@ -217,80 +241,145 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
     };
   };
 
-  const runUpload = async (file: File, resumeRecord: PendingUploadRecord | null) => {
+  const setItem = (id: number, changes: Partial<QueuedFile>) =>
+    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...changes } : i)));
+
+  /** Uploads the files one after another. ``resumeRecord`` belongs to the first one. */
+  const runUpload = async (queue: QueuedFile[], resumeRecord: PendingUploadRecord | null) => {
+    const several = queue.length > 1;
+    const options = buildOptions();
     setBusy(true);
     setPaused(false);
     setError(null);
     cancelRequestedRef.current = false;
-    setProgressPct(0);
-    setStatusMessage(resumeRecord ? "Reanudando subida..." : "Preparando archivo...");
+    setItems((prev) => prev.map((i) => ({ ...i, state: "waiting", problem: undefined })));
 
     const upCtrl = new AbortController();
-    const dedupCtrl = new AbortController();
     uploadAbortRef.current = upCtrl;
-    dedupAbortRef.current = dedupCtrl;
+    const created: JobSummary[] = [];
 
     try {
-      const job = await uploadFileSmart({
-        client,
-        file,
-        options: resumeRecord ? resumeRecord.options : buildOptions(),
-        resumePending: resumeRecord,
-        signal: upCtrl.signal,
-        dedupSignal: dedupCtrl.signal,
-        channels: systemStatus?.upload_channels ?? 0,
-        onStageChange: (st, msg) => {
-          setStage(st);
-          setStatusMessage(msg);
-        },
-        onProgress: (pct) => setProgressPct(pct),
-        confirmDedupAction: (info) =>
-          new Promise<"reuse" | "force">((resolve) => {
-            setDedupPrompt({ info, resolve });
-          }),
-      });
-      setDedupPrompt(null);
+      for (const [index, item] of queue.entries()) {
+        const resume = index === 0 ? resumeRecord : null;
+        // Cancelled while a small file, which goes in one piece, was on its way
+        if (cancelRequestedRef.current) throw new Error("cancelled");
+        const dedupCtrl = new AbortController();
+        dedupAbortRef.current = dedupCtrl;
+        setPosition(several ? { n: index + 1, of: queue.length } : null);
+        setItem(item.id, { state: "uploading" });
+        setProgressPct(0);
+        setStatusMessage(resume ? "Reanudando subida…" : "Preparando archivo…");
+        try {
+          const job = await uploadFileSmart({
+            client,
+            file: item.file,
+            options: resume ? resume.options : options,
+            resumePending: resume,
+            signal: upCtrl.signal,
+            dedupSignal: dedupCtrl.signal,
+            channels: systemStatus?.upload_channels ?? 0,
+            onStageChange: (st, msg) => {
+              setStage(st);
+              setStatusMessage(msg);
+            },
+            onProgress: (pct) => setProgressPct(pct),
+            // With several files nobody is waiting beside each one: the earlier result is used
+            confirmDedupAction: several
+              ? undefined
+              : (info) =>
+                  new Promise<"reuse" | "force">((resolve) => {
+                    setDedupPrompt({ info, resolve });
+                  }),
+          });
+          setDedupPrompt(null);
+          created.push(job);
+          setItem(item.id, { state: "done" });
+          onJobCreated(job);
+        } catch (err) {
+          if (!several || cancelRequestedRef.current || !(err instanceof ApiClientError) || !FILE_PROBLEMS.has(err.code)) {
+            throw err;
+          }
+          setItem(item.id, { state: "failed", problem: describeError(err, "No se pudo subir.").message });
+          await discardPending();
+        }
+      }
       setPendingUpload(getPendingUpload());
-      setSelectedFile(null);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      setStatusMessage(null);
       setStage(null);
       setProgressPct(0);
-      onJobCreated(job);
+      const failed = queue.length - created.length;
+      setItems((prev) => prev.filter((i) => i.state === "failed"));
+      setStatusMessage(
+        failed > 0
+          ? `${created.length === 1 ? "Se subió" : "Se subieron"} ${created.length} de ${queue.length}. ${
+              failed === 1 ? "El que queda" : "Los que quedan"
+            } en la lista no se ${failed === 1 ? "pudo" : "pudieron"} subir.`
+          : null
+      );
+      if (failed === 0) onFinished(created);
     } catch (err) {
       setDedupPrompt(null);
       if (cancelRequestedRef.current) {
         // Cancel = stop + discard what already reached the server
-        const pending = getPendingUpload();
-        if (pending) {
-          try {
-            await client.abortUpload(pending.upload_id);
-          } catch {
-            // already gone
-          }
-          clearPendingUpload();
-        }
+        await discardPending();
         setPendingUpload(null);
         setPaused(false);
         setStage(null);
         setProgressPct(0);
-        setStatusMessage("Subida cancelada. El archivo sigue elegido por si querés volver a intentarlo.");
+        setStatusMessage(
+          several
+            ? `Subida cancelada.${created.length > 0 ? ` Ya se ${created.length === 1 ? "había subido 1" : `habían subido ${created.length}`}.` : ""} El resto sigue en la lista por si querés volver a intentarlo.`
+            : "Subida cancelada. El archivo sigue elegido por si querés volver a intentarlo."
+        );
       } else if (err instanceof Error && /paused/i.test(err.message)) {
         setPendingUpload(getPendingUpload());
         setPaused(true);
         setStatusMessage("Subida pausada. Podés reanudarla cuando quieras.");
       } else {
         setPendingUpload(getPendingUpload());
+        setStatusMessage(null);
         setError(
           describeError(err, "La subida falló. Probá de nuevo; si se cortó a mitad, se reanuda desde donde quedó.")
         );
       }
+      // What was uploaded leaves the list; the rest waits there for another try
+      setItems((prev) =>
+        prev.filter((i) => i.state !== "done").map((i) => (i.state === "uploading" ? { ...i, state: "waiting" } : i))
+      );
     } finally {
       setBusy(false);
+      setPosition(null);
       uploadAbortRef.current = null;
       dedupAbortRef.current = null;
     }
   };
+
+  const discardPending = async () => {
+    const pending = getPendingUpload();
+    if (!pending) return;
+    try {
+      await client.abortUpload(pending.upload_id);
+    } catch {
+      // already gone
+    }
+    clearPendingUpload();
+  };
+
+  // Closing the page would lose what has not been uploaded yet
+  useEffect(() => {
+    if (!busy) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [busy]);
+
+  const pendingItem = pendingUpload ? items.find((i) => sameFile(i.file, pendingUpload)) : undefined;
+  /** Uploads what is in the list, first the one that was left halfway. */
+  const start = () => {
+    if (items.length === 0) return;
+    if (pendingItem) void runUpload([pendingItem, ...items.filter((i) => i !== pendingItem)], pendingUpload);
+    else void runUpload(items, null);
+  };
+  const current = items.find((i) => i.state === "uploading");
 
   const handlePause = () => {
     uploadAbortRef.current?.abort();
@@ -302,20 +391,25 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
     uploadAbortRef.current?.abort();
   };
 
-  const pickFile = (f: File | null) => {
-    if (!f) {
-      setSelectedFile(null);
-      return;
-    }
-    const problem = validateMediaFile(f);
-    if (problem) {
-      setSelectedFile(null);
-      setError({ message: problem, detail: null });
-      return;
-    }
-    setSelectedFile(f);
-    setError(null);
-    setStatusMessage(null);
+  const addFiles = (files: File[]) => {
+    if (files.length === 0) return;
+    const bad = files.filter((f) => validateMediaFile(f) !== null);
+    const good = files.filter((f) => !bad.includes(f));
+    setItems((prev) => {
+      const next = [...prev];
+      for (const file of good) {
+        if (!next.some((i) => sameFile(i.file, file))) next.push({ id: nextIdRef.current++, file, state: "waiting" });
+      }
+      return next;
+    });
+    setError(
+      bad.length === 0
+        ? null
+        : bad.length === 1
+        ? { message: validateMediaFile(bad[0])!, detail: null }
+        : { message: `No se agregaron ${bad.length} archivos: no parecen audios ni videos, están vacíos o pesan más de 5 GB.`, detail: bad.map((f) => f.name).join(", ") }
+    );
+    if (good.length > 0) setStatusMessage(null);
   };
 
   const handleSkipVerification = () => {
@@ -326,30 +420,20 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file || !pendingUpload) return;
-    if (
-      file.name !== pendingUpload.name ||
-      file.size !== pendingUpload.size ||
-      file.lastModified !== pendingUpload.lastModified
-    ) {
+    if (!sameFile(file, pendingUpload)) {
       setError({
         message: `Elegiste ${file.name}, pero la subida pendiente es de ${pendingUpload.name} (${formatMegabytes(pendingUpload.size)}). Elegí ese mismo archivo para reanudar.`,
         detail: null,
       });
       return;
     }
-    setSelectedFile(file);
-    void runUpload(file, pendingUpload);
+    const item: QueuedFile = { id: nextIdRef.current++, file, state: "waiting" };
+    setItems([item, ...items]);
+    void runUpload([item, ...items], pendingUpload);
   };
 
   const handleDiscardPending = async () => {
-    if (pendingUpload) {
-      try {
-        await client.abortUpload(pendingUpload.upload_id);
-      } catch {
-        // ignore if already expired
-      }
-    }
-    clearPendingUpload();
+    await discardPending();
     setPendingUpload(null);
     setPaused(false);
     setStatusMessage(null);
@@ -359,8 +443,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
     e.preventDefault();
     setDragging(false);
     if (busy) return;
-    const f = e.dataTransfer.files?.[0];
-    if (f) pickFile(f);
+    addFiles(Array.from(e.dataTransfer.files ?? []));
   };
 
   const fieldSelect = `${inputBase} mt-1 px-3 py-2`;
@@ -374,8 +457,8 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
         <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-sm text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-100">
           <p className="font-medium">Tenés una subida a medio terminar</p>
           <p className="mt-1 text-sm text-amber-900 dark:text-amber-200/90">
-            <strong>{pendingUpload.name}</strong> ({formatMegabytes(pendingUpload.size)}). Elegí el mismo archivo para
-            seguir desde donde quedó.
+            <strong>{pendingUpload.name}</strong> ({formatMegabytes(pendingUpload.size)}).{" "}
+            {pendingItem ? "Podés seguir desde donde quedó." : "Elegí el mismo archivo para seguir desde donde quedó."}
           </p>
           <div className="mt-2.5 flex flex-wrap gap-2">
             <input
@@ -386,12 +469,10 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
               className="sr-only"
               onChange={handleResumeFilePicked}
             />
-            {selectedFile &&
-            selectedFile.name === pendingUpload.name &&
-            selectedFile.size === pendingUpload.size ? (
+            {pendingItem ? (
               <button
                 type="button"
-                onClick={() => void runUpload(selectedFile, pendingUpload)}
+                onClick={start}
                 className={`${btnPrimary} bg-amber-700 hover:bg-amber-800 dark:hover:bg-amber-600`}
               >
                 Reanudar subida
@@ -421,45 +502,37 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
         id="upload-file"
         ref={fileInputRef}
         type="file"
+        multiple
         accept="audio/*,video/*,.mp3,.wav,.m4a,.ogg,.opus,.flac,.aac,.wma,.webm,.mp4,.mkv,.mov,.avi,.m4v"
         className="peer sr-only"
         disabled={busy}
         aria-describedby="upload-file-hint"
         onChange={(e) => {
-          const f = e.target.files?.[0] || null;
+          const files = Array.from(e.target.files ?? []);
           e.target.value = "";
-          pickFile(f);
+          addFiles(files);
         }}
       />
-      {selectedFile ? (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-brand-300 bg-brand-50/60 p-4 peer-focus-visible:ring-2 peer-focus-visible:ring-brand-500 dark:border-brand-500/40 dark:bg-brand-500/10">
-          <div className="min-w-0 flex-1">
-            <p className="truncate font-medium text-ink-900 dark:text-white" title={selectedFile.name}>
-              {selectedFile.name}
-            </p>
-            <p id="upload-file-hint" className={hintText}>
-              {formatMegabytes(selectedFile.size)}
-              {selectedFile.size > 20 * 1024 * 1024 ? " · se sube por partes y se puede pausar" : ""}
-            </p>
-          </div>
-          {!busy && (
-            <div className="flex gap-2">
-              <label htmlFor="upload-file" className={`${btnSecondarySm} cursor-pointer`}>
-                Cambiar
-              </label>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedFile(null);
-                  setStatusMessage(null);
-                  if (fileInputRef.current) fileInputRef.current.value = "";
-                }}
-                className={btnSecondarySm}
-              >
-                Quitar
-              </button>
-            </div>
-          )}
+      {items.length > 0 ? (
+        <div
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={handleDrop}
+          className="rounded-xl border border-brand-300 bg-brand-50/60 p-4 peer-focus-visible:ring-2 peer-focus-visible:ring-brand-500 dark:border-brand-500/40 dark:bg-brand-500/10"
+        >
+          <UploadFileList
+            items={items}
+            busy={busy}
+            inputId="upload-file"
+            hintId="upload-file-hint"
+            onRemove={(id) => {
+              setItems((prev) => prev.filter((i) => i.id !== id));
+              setStatusMessage(null);
+            }}
+            onClear={() => {
+              setItems([]);
+              setStatusMessage(null);
+            }}
+          />
         </div>
       ) : (
         <label
@@ -478,11 +551,11 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
         >
           <Wave className="mx-auto h-8 w-28" />
           <span className="mt-2 block text-sm font-medium text-ink-900 dark:text-ink-100">
-            Arrastrá un audio o video, o{" "}
-            <span className="text-brand-700 underline underline-offset-2 dark:text-brand-300">elegí un archivo</span>
+            Arrastrá audios o videos, o{" "}
+            <span className="text-brand-700 underline underline-offset-2 dark:text-brand-300">elegí los archivos</span>
           </span>
           <span id="upload-file-hint" className={`mt-1 block ${hintText}`}>
-            MP3, WAV, M4A, OGG, OPUS, FLAC, MP4, MKV, MOV o WEBM, hasta 5 GB
+            MP3, WAV, M4A, OGG, OPUS, FLAC, MP4, MKV, MOV o WEBM, hasta 5 GB cada uno
           </span>
         </label>
       )}
@@ -769,7 +842,10 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
       {(busy || paused || statusMessage) && (
         <div className="mt-4 rounded-xl border border-ink-200 bg-ink-50 p-3 dark:border-ink-800 dark:bg-ink-950/80">
           <div className="flex items-center justify-between gap-3 text-sm text-ink-700 dark:text-ink-300">
-            <span role="status">{statusMessage || "Procesando…"}</span>
+            <span role="status">
+              {position ? `Archivo ${position.n} de ${position.of}: ` : ""}
+              {statusMessage || "Procesando…"}
+            </span>
             {(busy || paused) && <span className="tabular-nums">{progressPct} %</span>}
           </div>
           {(busy || paused) && (
@@ -798,7 +874,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
                 Saltear la comprobación de duplicados
               </button>
             )}
-            {busy && stage === "uploading" && selectedFile && selectedFile.size > 20 * 1024 * 1024 && (
+            {busy && stage === "uploading" && current && current.file.size > 20 * 1024 * 1024 && (
               <button
                 type="button"
                 onClick={handlePause}
@@ -835,14 +911,10 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
         </div>
       )}
 
-      <div className="mt-4 flex justify-end">
-        <button
-          type="button"
-          disabled={!selectedFile || busy}
-          onClick={() => selectedFile && void runUpload(selectedFile, null)}
-          className={`${btnPrimary} px-5`}
-        >
-          {busy ? "Subiendo…" : "Transcribir"}
+      <div className="mt-4 flex flex-wrap items-center justify-end gap-x-4 gap-y-3">
+        {footer && <div className="min-w-0 flex-1 basis-60">{footer}</div>}
+        <button type="button" disabled={items.length === 0 || busy} onClick={start} className={`${btnPrimary} px-5`}>
+          {busy ? "Subiendo…" : items.length > 1 ? `Transcribir ${items.length} archivos` : "Transcribir"}
         </button>
       </div>
     </section>

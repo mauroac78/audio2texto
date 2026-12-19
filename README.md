@@ -11,7 +11,8 @@ Convierte grabaciones de audio y video en texto que se puede leer, corregir, bus
 - **Traduce** el texto y lo muestra junto al original.
 - **Ayuda a revisar:** el texto sigue al audio palabra por palabra, señala lo dudoso y guarda el original de todo lo que corregís.
 - **Resume** cada grabación, con el minuto de cada punto, y responde lo que le pidas sobre el texto. Es opcional y usa tu cuenta de DeepSeek.
-- **Exporta** en texto, subtítulos (`.srt` y `.vtt`) y `.json`.
+- **Busca** en lo que se dijo en todas las grabaciones y abre la que elijas en ese minuto.
+- **Exporta** a Word, texto, subtítulos (`.srt` y `.vtt`) y `.json`.
 
 ## Instalar
 
@@ -51,7 +52,7 @@ Abrí **Actualizar Audio2text** desde el menú Inicio. Respalda la base de datos
 
 - **En tu PC o servidor**, las grabaciones, los textos y las traducciones quedan ahí. Internet se usa para instalar y actualizar.
 - **Con los resúmenes activados**, al tocar «Resumir» se manda a DeepSeek el texto de esa transcripción y lo que pediste, nunca el audio.
-- **Si la publicás en Modal**, las grabaciones se procesan y se guardan en los servidores de Modal, y la lista de trabajos, en una base de datos de Neon.
+- **Si la publicás en Modal**, las grabaciones se procesan y se guardan en los servidores de Modal, y la lista de trabajos y el texto de las transcripciones, en una base de datos de Neon.
 
 ## Documentación
 

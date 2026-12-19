@@ -161,8 +161,8 @@ export function AboutDialog({ open, systemStatus, deployment = "local", onClose 
                 {deployment === "modal" ? (
                   <p>
                     Los archivos se procesan en servidores de Modal, en Estados Unidos: el audio, el video, las
-                    transcripciones y las capturas se guardan allí, y la lista de trabajos, en una base de datos de
-                    Neon. Quien administra Audio2text puede ver todos los trabajos.
+                    transcripciones y las capturas se guardan allí. La lista de trabajos y el texto de las
+                    transcripciones se guardan en una base de datos de Neon. Quien administra Audio2text puede ver todos los trabajos.
                   </p>
                 ) : deployment === "local" ? (
                   <p>

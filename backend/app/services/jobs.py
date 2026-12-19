@@ -5,6 +5,7 @@ import json
 import re
 import shutil
 import uuid
+from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -13,11 +14,12 @@ from fastapi import UploadFile
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.api.schemas import JobDetail, JobErrorInfo, JobOptions, JobSummary
+from app.api.schemas import JobDetail, JobErrorInfo, JobOptions, JobSummary, SearchMatch
 from app.core.config import ALLOWED_EXTENSIONS, Settings
 from app.core.errors import AppError
 from app.db.models import ACTIVE_JOB_STATUSES, ApiKey, IdempotencyKey, Job, TERMINAL_JOB_STATUSES
 from app.models.manager import ModelManager
+from app.pipeline.result_store import read_result_json
 from app.queue.base import JobQueue
 from app.services.dedup import (
     build_job_reuse_info,
@@ -30,6 +32,7 @@ from app.services.dedup import (
 )
 from app.services.hashing import compute_quick_hash_v1
 from app.services.storage import StorageService
+from app.services.transcript_search import Match, name_or_text_matches, save_search_text
 
 _CHUNK_READ_BYTES = 1_048_576
 _SAFE_STEM_RE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -197,7 +200,11 @@ def _job_error_info(job: Job) -> JobErrorInfo | None:
 
 
 def job_to_summary(
-    job: Job, duplicate_of_active: bool = False, owner_label: str | None = None
+    job: Job,
+    duplicate_of_active: bool = False,
+    owner_label: str | None = None,
+    is_mine: bool | None = None,
+    matches: tuple[list[Match], int] | None = None,
 ) -> JobSummary:
     return JobSummary(
         id=job.id,
@@ -217,6 +224,9 @@ def job_to_summary(
         edited_segments=int(job.edited_segments or 0),
         summary_brief=job.summary_brief,
         error=_job_error_info(job),
+        is_mine=is_mine,
+        matches=[SearchMatch(**asdict(m)) for m in matches[0]] if matches else [],
+        match_count=matches[1] if matches else 0,
         **_extract_summary_config(job),
     )
 
@@ -372,6 +382,8 @@ def create_job_with_dedup(
                     completed_at=now,
                 )
                 session.add(job)
+                session.flush()
+                save_search_text(session, job_id, read_result_json(storage.job_result_path(job_id)))
                 record_job_layers(
                     session=session,
                     job_id=job_id,
@@ -655,6 +667,8 @@ def create_job_from_existing(
             completed_at=now,
         )
         session.add(job)
+        session.flush()
+        save_search_text(session, job_id, read_result_json(storage.job_result_path(job_id)))
         record_job_layers(
             session=session,
             job_id=job_id,
@@ -748,9 +762,9 @@ def list_jobs(
         base = base.where(Job.is_favorite == favorite)
         count_q = count_q.where(Job.is_favorite == favorite)
     if q:
-        pattern = f"%{q}%"
-        base = base.where(Job.original_filename.ilike(pattern))
-        count_q = count_q.where(Job.original_filename.ilike(pattern))
+        found = name_or_text_matches(q)
+        base = base.where(found)
+        count_q = count_q.where(found)
 
     total = int(session.scalar(count_q) or 0)
     items = list(

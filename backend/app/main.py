@@ -91,7 +91,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.model_manager = model_manager
         app.state.job_queue = job_queue
         app.state.dispatcher = create_job_dispatcher(
-            cfg.job_dispatcher, cfg.modal_app_name, cfg.modal_gpu_function
+            cfg.job_dispatcher,
+            cfg.modal_app_name,
+            cfg.modal_gpu_function,
+            ready_jobs=job_queue.ready_length,
+            max_gpus=cfg.modal_max_gpus,
         )
 
         supervisor: WorkerSupervisor | None = None

@@ -17,6 +17,8 @@ interface ExportMenuProps {
   viewingBoth?: boolean;
   /** What the file will carry: hand corrections, fragments still to review, parts without translation. */
   summary?: ExportSummary;
+  /** The transcript has a summary, which the Word document can start with. */
+  hasSummary?: boolean;
   /** Close the panel and go to the first fragment still to review. */
   onReview?: () => void;
 }
@@ -29,6 +31,7 @@ export interface ExportSummary {
 
 const FORMATS: Array<{ fmt: ExportFormat; name: string; use: string }> = [
   { fmt: "txt", name: "Texto", use: "Para leer o pegar en un documento" },
+  { fmt: "docx", name: "Documento de Word", use: "Con el minuto de cada parte, listo para mandar" },
   { fmt: "srt", name: "Subtítulos SRT", use: "Para reproductores y editores de video" },
   { fmt: "vtt", name: "Subtítulos VTT", use: "Para video en la web" },
   { fmt: "json", name: "Datos JSON", use: "Con tiempos por palabra, para otros programas" },
@@ -73,11 +76,13 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({
   defaultVariant = "original",
   viewingBoth = false,
   summary,
+  hasSummary = false,
   onReview,
 }) => {
   const [open, setOpen] = useState(false);
   const [variant, setVariant] = useState<"original" | "translated">(defaultVariant);
   const [includeSpeakers, setIncludeSpeakers] = useState(true);
+  const [includeSummary, setIncludeSummary] = useState(true);
   const [format, setFormat] = useState<ExportFormat>(() => getPreferredExportFormat());
   const [status, setStatus] = useState<string>("");
   const [busy, setBusy] = useState(false);
@@ -127,7 +132,13 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({
     setError(null);
     setStatus("");
     try {
-      const { blob, filename } = await client.exportBlob(jobId, format, effectiveVariant, effectiveSpeakers);
+      const { blob, filename } = await client.exportBlob(
+        jobId,
+        format,
+        effectiveVariant,
+        effectiveSpeakers,
+        includeSummary
+      );
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -280,6 +291,18 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({
               ))}
             </div>
           </fieldset>
+
+          {hasSummary && format === "docx" && (
+            <label className="mb-2 flex items-center gap-2 text-sm text-ink-800 dark:text-ink-200">
+              <input
+                type="checkbox"
+                checked={includeSummary}
+                onChange={(e) => setIncludeSummary(e.target.checked)}
+                className="h-4 w-4 rounded border-ink-400 text-brand-600 dark:border-ink-600"
+              />
+              Empezar con el resumen
+            </label>
+          )}
 
           {hasSpeakers && (
             <label className="mb-4 flex items-center gap-2 text-sm text-ink-800 dark:text-ink-200">

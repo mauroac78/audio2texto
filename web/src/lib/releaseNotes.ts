@@ -13,6 +13,16 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "0.12.0",
+    date: "2026-12-19",
+    changes: [
+      "El buscador de la lista encuentra también lo que se dijo en cada grabación y la abre en ese minuto.",
+      "Exportar a Word: el resumen primero, quién habla y el minuto de cada parte.",
+      "Se pueden subir varios archivos juntos, y el navegador te avisa cuando terminan si activás «Avisarme cuando termine».",
+      "En Modal se procesan dos audios a la vez.",
+    ],
+  },
+  {
     version: "0.11.0",
     date: "2026-12-19",
     changes: [

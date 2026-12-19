@@ -52,6 +52,13 @@ export interface ApiKeyInfo {
   revoked_at: string | null;
 }
 
+/** A moment of a recording where the searched words are said. */
+export interface SearchMatch {
+  segment_id: number;
+  start: number;
+  text: string;
+}
+
 export interface JobSummary {
   id: string;
   status: "queued" | "running" | "cancelling" | "completed" | "failed" | "cancelled";
@@ -89,6 +96,11 @@ export interface JobSummary {
   speaker_count?: number | null;
   rtf?: number | null;
   processing_seconds?: number | null;
+  /** Whether the key in use created it (only in the list). */
+  is_mine?: boolean | null;
+  /** First moments where the searched words are said, and how many there are (only when searching). */
+  matches?: SearchMatch[];
+  match_count?: number;
   /** Why it failed (failed jobs). Older servers leave it out. */
   error?: { code: string; message: string } | null;
 }
@@ -727,14 +739,17 @@ export class Audio2TextClient {
 
   async exportBlob(
     jobId: string,
-    format: "txt" | "srt" | "vtt" | "json",
+    format: "txt" | "docx" | "srt" | "vtt" | "json",
     variant: "original" | "translated" = "original",
-    includeSpeakers = false
+    includeSpeakers = false,
+    /** Only for Word: start with the summary, when there is one. */
+    includeSummary = true
   ): Promise<{ blob: Blob; filename: string }> {
     const qs = new URLSearchParams({
       format,
       variant,
       include_speakers: String(includeSpeakers),
+      include_summary: String(includeSummary),
     });
     const resp = await this.fetchImpl(`${this.baseUrl}/jobs/${jobId}/export?${qs.toString()}`, {
       headers: { "X-API-Key": this.apiKey },
