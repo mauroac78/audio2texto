@@ -3,6 +3,12 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
+## Sin publicar
+
+### Arreglos
+
+- «Actualizar Audio2text» fallaba al abrirlo desde el menú Inicio: «No se puede mover el elemento porque está en uso». El actualizador bloqueaba la misma carpeta que tenía que reemplazar. La app no se veía afectada: volvía sola a la versión anterior.
+
 ## [0.7.0] - 2026-12-18
 
 Publicación en Modal, subidas más resistentes y transcripciones que siguen donde quedaron.

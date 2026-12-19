@@ -815,7 +815,10 @@ function Invoke-StageCode {
     if ($KeepPrevious) {
       $previousDir = Join-Path $script:Dir 'app-anterior'
       if (Test-Path -LiteralPath $previousDir) { Remove-Item -LiteralPath $previousDir -Recurse -Force }
-      Move-Item -LiteralPath $appDir -Destination $previousDir
+      try { Move-Item -LiteralPath $appDir -Destination $previousDir }
+      catch {
+        throw (New-StageError -Stage $stageName -Message "No se pudo reemplazar $appDir porque otro programa la está usando. Cerrá las ventanas del Explorador, las terminales y los editores abiertos en esa carpeta, y volvé a actualizar. Detalle: $($_.Exception.Message)")
+      }
       $script:Upd.CodeSwapped = $true
     }
     else { Remove-Item -LiteralPath $appDir -Recurse -Force }
@@ -1027,7 +1030,8 @@ function Set-UpdaterShortcut {
     $shell = New-Object -ComObject WScript.Shell
     $link = $shell.CreateShortcut((Join-Path $folder 'Actualizar Audio2text.lnk'))
     $link.TargetPath = $bat
-    $link.WorkingDirectory = Split-Path -Parent $bat
+    # Fuera de app\: la actualización mueve esa carpeta, y Windows no deja si está en uso.
+    $link.WorkingDirectory = $script:Dir
     $link.Description = 'Actualizar Audio2text o volver a la versión anterior'
     $link.Save()
     Write-Ok 'Acceso «Actualizar Audio2text» en el menú Inicio'

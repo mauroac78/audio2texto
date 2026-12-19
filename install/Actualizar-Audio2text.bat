@@ -6,16 +6,15 @@ rem  Actualiza la instalacion a la ultima version publicada en GitHub, o vuelve 
 rem  que habia antes de la ultima actualizacion. Antes de actualizar respalda la base de datos y,
 rem  si algo falla, vuelve solo a la version anterior.
 rem
-rem  Se copia a %LOCALAPPDATA%\Audio2text\actualizador antes de correr, porque la actualizacion
-rem  reemplaza la carpeta app\ desde la que se lo suele abrir. Si install.ps1 no esta al lado,
-rem  se descarga de GitHub.
+rem  Corre desde una copia: la actualizacion reemplaza app\.
+rem  Sin install.ps1 al lado, lo baja.
 rem
 rem  Argumentos (se pasan a install.ps1): -Update o -Rollback para no mostrar el menu,
 rem                                      -InstallDir "carpeta", -Version 0.3.0, -DryRun, -Yes
 rem
 rem  Este archivo es solo ASCII y con fin de linea CRLF a proposito: cmd.exe lee mal los
 rem  caracteres acentuados y las etiquetas con fin de linea LF.
-rem ===========================================================================================
+rem ========================================================================================
 setlocal
 
 rem Abierto desde PowerShell 7, Windows PowerShell heredaria sus modulos y fallaria al cargarlos.
@@ -40,6 +39,9 @@ if exist "%A2T_PS1%" goto menu
 goto fail
 
 :menu
+rem Windows no deja mover app\ si este archivo queda parado ahi.
+cd /d "%LOCALAPPDATA%"
+setlocal EnableDelayedExpansion
 if not "%~1"=="" goto run
 echo.
 echo Audio2text
@@ -49,18 +51,15 @@ echo   3) Salir
 choice /c 123 /n /m "Elegi una opcion (1, 2 o 3): "
 if errorlevel 3 exit /b 0
 if errorlevel 2 goto rollback
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%A2T_PS1%" -Update
-goto done
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%A2T_PS1%" -Update & exit /b !errorlevel!
 
-:rollback
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%A2T_PS1%" -Rollback
-goto done
+rem ------------------- Sale en la misma linea: al volver, este archivo puede ser otro.
 
 :run
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%A2T_PS1%" %*
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%A2T_PS1%" %* & exit /b !errorlevel!
 
-:done
-exit /b %errorlevel%
+:rollback
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%A2T_PS1%" -Rollback & exit /b !errorlevel!
 
 :fail
 echo.
