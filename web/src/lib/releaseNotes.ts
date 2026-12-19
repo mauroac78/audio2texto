@@ -12,6 +12,11 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "0.10.1",
+    date: "2026-12-19",
+    changes: ["Pantalla de ingreso más simple, sin comandos: las claves se crean en «Usuarios»."],
+  },
+  {
     version: "0.10.0",
     date: "2026-12-19",
     changes: [

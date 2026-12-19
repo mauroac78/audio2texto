@@ -95,6 +95,17 @@ describe("LoginView", () => {
   });
 });
 
+describe("LoginView: who has no key", () => {
+  it("says whom to ask, with no commands, and where the first key is only on an own installation", () => {
+    act(() => root.render(<LoginView onLogin={() => {}} deployment="modal" />));
+    expect(host.textContent).toContain("Pedísela a quien administra Audio2text");
+    expect(host.textContent).not.toContain("keys create");
+    expect(host.textContent).not.toContain("api-key.txt");
+    act(() => root.render(<LoginView onLogin={() => {}} deployment="local" />));
+    expect(host.textContent).toContain("api-key.txt");
+  });
+});
+
 describe("LoginView: where the recordings are processed", () => {
   const notice = () => host.querySelector("[data-privacy-notice]")!.textContent;
 
