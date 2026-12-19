@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Audio2TextClient, TranscriptSummary } from "../api/client";
 import { describeError, FriendlyError } from "./errors";
+import { formatClock } from "./format";
 
 export interface SummaryState {
   /** The saved summary was asked for and the answer arrived. */
@@ -78,16 +79,18 @@ export function useSummary(client: Audio2TextClient, jobId: string, open: boolea
   return { state, load, generate };
 }
 
+const withTime = (start: number | null, text: string) => (start === null ? text : `${formatClock(start)} · ${text}`);
+
 /** Plain text to paste in a mail or a document. */
 export function summaryAsText(summary: TranscriptSummary, title: string): string {
   const parts = [`Resumen: ${title}`, summary.overview];
-  if (summary.points.length > 0) parts.push(`Puntos principales\n${summary.points.map((p) => `- ${p}`).join("\n")}`);
+  if (summary.points.length > 0) parts.push(`Puntos principales\n${summary.points.map((p) => `- ${withTime(p.start, p.text)}`).join("\n")}`);
   if (summary.actions.length > 0) {
     parts.push(
       `Tareas y acuerdos\n${summary.actions
         .map((a) => {
           const extra = [a.owner, a.due].filter(Boolean).join(", ");
-          return `- ${a.text}${extra ? ` (${extra})` : ""}`;
+          return `- ${withTime(a.start, a.text)}${extra ? ` (${extra})` : ""}`;
         })
         .join("\n")}`
     );

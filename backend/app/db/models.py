@@ -115,6 +115,8 @@ class Job(Base):
     )
     # Fragments corrected by hand (kept here so the jobs list can show it without reading result.json)
     edited_segments: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # What the recording is about, from its saved summary; None: it has no summary
+    summary_brief: Mapped[str | None] = mapped_column(Text, nullable=True)
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     worker_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

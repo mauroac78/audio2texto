@@ -64,6 +64,7 @@ def init_db(engine: Engine) -> None:
 _SQLITE_ADDED_COLUMNS = (
     ("jobs", "is_favorite", "BOOLEAN NOT NULL DEFAULT 0"),
     ("jobs", "edited_segments", "INTEGER NOT NULL DEFAULT 0"),
+    ("jobs", "summary_brief", "TEXT"),
     ("jobs", "is_paused", "BOOLEAN NOT NULL DEFAULT 0"),
     ("api_keys", "role", "VARCHAR(16) NOT NULL DEFAULT 'user'"),
 )

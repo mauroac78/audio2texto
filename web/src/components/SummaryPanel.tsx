@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { formatDateTime } from "../lib/format";
+import { formatClock, formatDateTime } from "../lib/format";
 import { summaryAsText, SummaryState } from "../lib/summary";
 import { btnPrimary, btnSecondarySm, focusRing } from "../lib/ui";
 import { IconAlert, IconCheck, IconCopy, IconRefresh, IconSparkles } from "./icons";
@@ -12,12 +12,32 @@ interface SummaryPanelProps {
   title: string;
   onGenerate: (force: boolean) => void;
   onReload: () => void;
+  /** Plays from that second; without it (no audio kept) the minutes are plain text. */
+  onSeek?: (time: number) => void;
 }
+
+/** The minute where something is said: a button that plays it. Summaries of before had none. */
+const Minute: React.FC<{ start: number | null; onSeek?: (time: number) => void }> = ({ start, onSeek }) => {
+  if (start === null) return null;
+  const clock = formatClock(start);
+  if (!onSeek) return <span className="mr-2 text-sm tabular-nums text-ink-600 dark:text-ink-400">{clock}</span>;
+  return (
+    <button
+      type="button"
+      onClick={() => onSeek(start)}
+      title="Escuchar desde acá"
+      aria-label={`Escuchar desde ${clock}`}
+      className={`mr-2 rounded px-1 py-0.5 text-sm font-semibold tabular-nums text-brand-700 underline decoration-brand-300 underline-offset-4 transition-colors hover:bg-brand-50 hover:decoration-brand-600 dark:text-brand-300 dark:decoration-brand-500/60 dark:hover:bg-brand-500/15 ${focusRing}`}
+    >
+      {clock}
+    </button>
+  );
+};
 
 const heading = "text-base font-semibold text-ink-900 dark:text-white";
 const bodyText = "text-[15px] leading-relaxed text-ink-800 dark:text-ink-100";
 
-export const SummaryPanel: React.FC<SummaryPanelProps> = ({ state, provider, title, onGenerate, onReload }) => {
+export const SummaryPanel: React.FC<SummaryPanelProps> = ({ state, provider, title, onGenerate, onReload, onSeek }) => {
   const { loaded, summary, stale, generating, error, loadFailed } = state;
   const [copied, setCopied] = useState<"ok" | "failed" | null>(null);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
@@ -141,8 +161,8 @@ export const SummaryPanel: React.FC<SummaryPanelProps> = ({ state, provider, tit
         {loaded && !summary && !generating && (
           <div className="mt-4 max-w-prose space-y-4">
             <p className={bodyText}>
-              Un párrafo con lo importante, los puntos principales y las tareas o acuerdos que se mencionen. Siempre en
-              español, aunque la grabación esté en otro idioma.
+              Un párrafo con lo importante, los puntos principales y las tareas o acuerdos, cada uno con su minuto para
+              escucharlo. Siempre en español, aunque la grabación esté en otro idioma.
             </p>
             <button type="button" onClick={() => onGenerate(false)} className={btnPrimary}>
               <IconSparkles className="h-4 w-4" />
@@ -163,7 +183,10 @@ export const SummaryPanel: React.FC<SummaryPanelProps> = ({ state, provider, tit
                 <h3 className={`${heading} mt-7`}>Puntos principales</h3>
                 <ul className={`mt-2.5 list-disc space-y-2 pl-5 marker:text-brand-500 ${bodyText}`}>
                   {summary.points.map((p, i) => (
-                    <li key={i}>{p}</li>
+                    <li key={i}>
+                      <Minute start={p.start} onSeek={onSeek} />
+                      {p.text}
+                    </li>
                   ))}
                 </ul>
               </>
@@ -176,6 +199,7 @@ export const SummaryPanel: React.FC<SummaryPanelProps> = ({ state, provider, tit
                   const extra = [a.owner, a.due].filter(Boolean).join(" · ");
                   return (
                     <li key={i}>
+                      <Minute start={a.start} onSeek={onSeek} />
                       {a.text}
                       {extra && <span className="block text-sm text-ink-600 dark:text-ink-400">{extra}</span>}
                     </li>

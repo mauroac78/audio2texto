@@ -247,6 +247,9 @@ def get_job_summary(
     saved = read_summary(storage.job_summary_path(job.id))
     if saved is None:
         return SummaryResponse(summary=None, stale=False)
+    if job.summary_brief is None:  # written before the list showed it
+        job.summary_brief = saved["brief"]
+        session.commit()
     current = source_hash(transcript_for_summary(read_result_json(result_path)))
     return SummaryResponse(summary=saved, stale=saved.get("source_hash") != current)
 
@@ -266,17 +269,21 @@ def create_job_summary(
     # The answer takes a while: do not hold a database connection meanwhile
     session.close()
     with one_summary_at_a_time(job_id):
-        transcript = transcript_for_summary(read_result_json(result_path))
+        result = read_result_json(result_path)
+        transcript = transcript_for_summary(result)
         if not transcript:
             raise AppError("SUMMARY_NO_TEXT", "This transcript has no text to summarize.", status_code=409)
         path = storage.job_summary_path(job_id)
         saved = read_summary(path)
         if saved is None or body.force or saved.get("source_hash") != source_hash(transcript):
-            saved = generate_summary(settings, transcript)
+            saved = generate_summary(settings, result)
             if not result_path.is_file():
                 raise AppError("NOT_FOUND", f"Job '{job_id}' was deleted.", status_code=404)
             write_summary(path, saved)
             storage.publish(path)
+            fresh = get_job_or_404(session, job_id, owner, settings)
+            fresh.summary_brief = saved["brief"]
+            session.commit()
         # Someone may have corrected the text while the summary was being written
         current = source_hash(transcript_for_summary(read_result_json(result_path)))
     return SummaryResponse(summary=saved, stale=saved.get("source_hash") != current)
