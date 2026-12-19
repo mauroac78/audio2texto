@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import queue
+import threading
 import time
 from datetime import timedelta
 from types import SimpleNamespace
@@ -276,8 +277,29 @@ def test_the_gpu_does_not_wait_forever_for_a_job_that_is_alive(world):
     assert time.monotonic() - started < 5
 
 
+def test_a_second_gpu_does_not_wait_for_a_job_the_other_one_is_processing(world):
+    job_id = upload(world)
+    _cut_off(world, job_id, lease_seconds=60)
+    world.sup.settings = world.sup.settings.model_copy(update={"heartbeat_interval_seconds": 1})
+    alive = threading.Event()
+
+    def other_gpu() -> None:
+        while not alive.wait(0.3):
+            world.sup.queue.renew_lease(job_id, "gone")
+
+    other = threading.Thread(target=other_gpu)
+    other.start()
+    try:
+        started = time.monotonic()
+        assert world.sup.run_until_empty() == 0
+        assert time.monotonic() - started < 10
+    finally:
+        alive.set()
+        other.join()
+
+
 def test_the_gpu_ends_at_once_when_nothing_is_being_processed(world):
-    assert world.sup.queue.seconds_until_a_lease_expires() is None
+    assert world.sup.queue.active_leases() == {}
     started = time.monotonic()
     assert world.sup.run_until_empty() == 0
     assert time.monotonic() - started < 2

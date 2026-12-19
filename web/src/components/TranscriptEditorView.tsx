@@ -5,6 +5,7 @@ import {
   AudioPeaksPayload,
   JobDetail,
   JobResult,
+  SearchMatch,
   SegmentChanges,
   SegmentItem,
   SegmentUpdateResult,
@@ -46,7 +47,7 @@ import {
   SelectionLayer,
 } from "../lib/selection";
 import { ThemeMode } from "../lib/theme";
-import { btnGhostIcon, btnSecondarySm, focusRing, hintText, inputBase, toggleOff, toggleOn } from "../lib/ui";
+import { btnGhostIcon, btnSecondarySm, focusRing, hintText, inputBase, searchMark, toggleOff, toggleOn } from "../lib/ui";
 import { Dialog } from "./Dialog";
 import { ExportMenu } from "./ExportMenu";
 import { PendingFavorites, settlePendingFavorite, withPendingFavorite } from "../lib/favorites";
@@ -83,6 +84,8 @@ interface TranscriptEditorViewProps {
   theme: ThemeMode;
   /** Who writes the summaries; without it the button does not appear. */
   summaryProvider?: string | null;
+  /** Open at this moment instead of the beginning (a result of the search). */
+  openAt?: SearchMatch | null;
   onBackToJobs: () => void;
   onOpenMetrics: (jobId: string) => void;
   onPlayingChange?: (playing: boolean) => void;
@@ -122,8 +125,7 @@ const renderDiff = (tokens: DiffToken[]) => {
   ));
 };
 
-const SEARCH_MARK = "rounded-sm bg-yellow-200 text-ink-950 dark:bg-yellow-400/35 dark:text-yellow-50";
-const SEARCH_MARK_CURRENT =
+const searchMark_CURRENT =
   "rounded-sm bg-amber-300 text-ink-950 shadow-[0_0_0_2px] shadow-amber-500 dark:bg-amber-400 dark:text-ink-950";
 const UPCOMING_WORD = "text-ink-600 dark:text-ink-400";
 const POS_KEY = (jobId: string) => `a2t_pos_${jobId}`;
@@ -214,6 +216,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   jobId,
   theme,
   summaryProvider = null,
+  openAt = null,
   onBackToJobs,
   onOpenMetrics,
   onPlayingChange,
@@ -416,7 +419,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     try {
       const saved = Number(localStorage.getItem(POS_KEY(jobId)));
       const dur = detail?.duration_seconds ?? 0;
-      if (Number.isFinite(saved) && saved > 10 && (!dur || saved < dur - 5)) setResumeAt(saved);
+      if (Number.isFinite(saved) && saved > 10 && (!dur || saved < dur - 5) && !openAt) setResumeAt(saved);
     } catch {
       // storage unavailable
     }
@@ -672,6 +675,18 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     },
     [tab, virtualizer, isPlaying, autoFollow]
   );
+
+  // Opened from a search: show that moment, and leave the player there, once each is ready
+  const shownOpenAtRef = useRef(false);
+  useEffect(() => {
+    if (!openAt || shownOpenAtRef.current || segments.length === 0) return;
+    shownOpenAtRef.current = true;
+    const byId = segments.findIndex((s) => s.id === openAt.segment_id);
+    revealSegment(byId >= 0 ? byId : segments.findIndex((s) => s.end >= openAt.start));
+  }, [openAt, segments, revealSegment]);
+  useEffect(() => {
+    if (openAt && playbackUrl) seekTo(openAt.start, false);
+  }, [openAt, playbackUrl, seekTo]);
 
   const stepMatch = useCallback(
     (dir: 1 | -1) => {
@@ -1175,7 +1190,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     isCurrentMatch: boolean
   ) => {
     const palette = getSpeakerPalette(seg.speaker);
-    const markFor = (text: string) => (matchesQuery(text, q) ? (isCurrentMatch ? SEARCH_MARK_CURRENT : SEARCH_MARK) : "");
+    const markFor = (text: string) => (matchesQuery(text, q) ? (isCurrentMatch ? searchMark_CURRENT : searchMark) : "");
     if (!seg.words || seg.words.length === 0) {
       return (
         <span
@@ -1239,7 +1254,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
         else if (wIdx < est) cls = palette.spokenWordClass;
         else cls = UPCOMING_WORD;
       }
-      if (matchesQuery(w, q) && wIdx !== est) cls = isCurrentMatch ? SEARCH_MARK_CURRENT : SEARCH_MARK;
+      if (matchesQuery(w, q) && wIdx !== est) cls = isCurrentMatch ? searchMark_CURRENT : searchMark;
       return (
         <React.Fragment key={`${seg.id}-t-${wIdx}`}>
           {wIdx > 0 ? " " : ""}
@@ -2631,7 +2646,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             Revisalo con N.
           </li>
           <li>
-            <span className={SEARCH_MARK}>Resaltado amarillo</span>: coincide con la búsqueda; la actual tiene borde.
+            <span className={searchMark}>Resaltado amarillo</span>: coincide con la búsqueda; la actual tiene borde.
           </li>
           <li>
             <IconPencil className="inline h-3.5 w-3.5 text-brand-700 dark:text-brand-300" /> Corregido a mano: tocalo

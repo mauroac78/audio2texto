@@ -9,7 +9,7 @@ Para que varias personas usen Audio2text por internet sin dejar una PC prendida.
 | Parte | Qué hace | Cuándo está prendida |
 |---|---|---|
 | `web` | La página y la API, en CPU | Cuando alguien la usa; se apaga a los 15 minutos. Vuelve sola en unos 7 segundos |
-| `process_queue` | Transcribe, separa voces y traduce en una GPU L4, de a un trabajo | Se prende sola al haber trabajos y se apaga unos 2 minutos después del último |
+| `process_queue` | Transcribe, separa voces y traduce. Hasta dos trabajos a la vez, cada uno en su GPU L4 | Se prende sola al haber trabajos y se apaga unos 2 minutos después del último |
 | `check_queue` | Retoma lo que quedó cortado, aplica la retención y prende la GPU si hace falta | Un momento cada 30 minutos |
 | Volume `a2t-datos` | Los archivos de los trabajos | Siempre guardado |
 | Volume `a2t-modelos` | Los modelos descargados | Siempre guardado |
@@ -130,6 +130,8 @@ Se paga a Modal por el tiempo que están prendidas la GPU y la web. Los precios 
 | 1 hora de audio traducida al inglés con Hy-MT3, sin separar voces | 3 min 48 s |
 | 3 horas de audio, con separación de voces (antes de acortar el paso final) | 13 min 56 s |
 | Subir 43 MB | 20 s |
+
+**Dos audios a la vez.** Si llegan dos trabajos juntos, Modal prende dos GPU; el tercero espera. Cada audio cuesta casi lo mismo que de a uno, porque se paga por el tiempo que cada GPU está prendida, pero el gasto máximo por hora se duplica. Para cambiarlo, editá `MAX_GPUS` en [modal_app.py](../docker/modal/modal_app.py) y publicá de nuevo; con `1` vuelve a procesar de a uno.
 
 La revisión de cada 30 minutos despierta la base unos 5 minutos: son unas 4 horas por día, pensadas para entrar en el plan gratis de Neon.
 

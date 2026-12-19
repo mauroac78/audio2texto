@@ -6,6 +6,7 @@ import {
   JobDetail,
   JobResult,
   JobSummary,
+  SearchMatch,
   SystemStatus,
 } from "./api/client";
 import { JobsDashboardView } from "./components/JobsDashboardView";
@@ -33,6 +34,8 @@ export function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  // The moment to open it in, when it comes from a search
+  const [openAt, setOpenAt] = useState<SearchMatch | null>(null);
   const [editorPlaying, setEditorPlaying] = useState(false);
   const [playerHeight, setPlayerHeight] = useState<number | null>(null);
   const [refreshSignal, setRefreshSignal] = useState(0);
@@ -173,12 +176,14 @@ export function App() {
 
   const navigate = useCallback((view: AppView) => {
     setActiveView(view);
+    if (view !== "editor") setOpenAt(null);
     setSidebarCollapsed(view === "editor");
   }, []);
 
   const openInEditor = useCallback(
-    (jobId: string) => {
+    (jobId: string, at?: SearchMatch) => {
       setSelectedJobId(jobId);
+      setOpenAt(at ?? null);
       navigate("editor");
     },
     [navigate]
@@ -307,6 +312,7 @@ export function App() {
             key={selectedJobId}
             client={client}
             jobId={selectedJobId}
+            openAt={openAt}
             theme={theme}
             summaryProvider={systemStatus?.summary_provider ?? null}
             onBackToJobs={() => navigate("jobs")}

@@ -31,6 +31,9 @@ import modal
 
 APP_NAME = "audio2text"
 GPU = "L4"
+# Cuántos audios se procesan a la vez, cada uno en su GPU. Se paga por el tiempo que cada una está
+# prendida: subirlo no encarece cada audio, pero sube lo máximo que se puede gastar por hora
+MAX_GPUS = 2
 DATA_VOLUME = "a2t-datos"
 MODELS_VOLUME = "a2t-modelos"
 SECRET = "a2t-secretos"
@@ -75,6 +78,7 @@ WEB_ENV = {
     "DATA_DIR": "/tmp/a2t-data",
     "FILE_SYNC": "modal-api",
     "JOB_DISPATCHER": "modal",
+    "MODAL_MAX_GPUS": str(MAX_GPUS),
     "WEB_DIST_DIR": "/app/web/dist",
     # Modal limita cada conexión a ~0,3 MB/s: el navegador sube por 8 WebSocket a la vez
     "UPLOAD_CHANNELS": "8",
@@ -165,7 +169,7 @@ def web():
     gpu=GPU,
     secrets=secrets,
     volumes={"/data": data_volume, "/models": models_volume.read_only()},
-    max_containers=1,
+    max_containers=MAX_GPUS,
     timeout=24 * 60 * 60,
 )
 def process_queue() -> int:
@@ -186,9 +190,9 @@ def check_queue() -> dict:
     """Red de seguridad. Cada revisión despierta la base de Neon unos 5 minutos: con 30 minutos
     son unas 4 horas por día, dentro de las 100 horas gratis por mes."""
     from app.core.config import get_settings
-    from app.db.session import create_db_engine, create_session_factory
+    from app.db.session import create_db_engine
     from app.queue.factory import create_job_queue
-    from app.services.app_settings import is_queue_paused
+    from app.services.dispatcher import start_gpus
     from app.services.retention import RetentionService
     from app.services.storage import StorageService
 
@@ -203,14 +207,9 @@ def check_queue() -> dict:
         )
         reaped = queue.reap_expired_leases(storage)
         maintenance = RetentionService(settings, engine, storage).run_maintenance()
-        with create_session_factory(engine)() as session:
-            paused = is_queue_paused(session)
-        waiting = queue.queue_length()
-        started = False
-        if waiting and not paused and process_queue.get_current_stats().backlog == 0:
-            process_queue.spawn()
-            started = True
-        return {"reaped": reaped, "waiting": waiting, "gpu_started": started, **maintenance}
+        ready = queue.ready_length()
+        started = start_gpus(process_queue, ready, MAX_GPUS)
+        return {"reaped": reaped, "ready": ready, "gpus_started": started, **maintenance}
     finally:
         engine.dispose()
 

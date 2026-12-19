@@ -3,7 +3,8 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { FavoriteButton } from "./FavoriteButton";
 import { JobBriefCard, useBriefPeek } from "./JobBrief";
 import { Menu } from "./Menu";
-import { ApiKeyInfo, Audio2TextClient, JobSummary } from "../api/client";
+import { SearchMatches } from "./SearchMatches";
+import { ApiKeyInfo, Audio2TextClient, JobSummary, SearchMatch } from "../api/client";
 import { IconAlert, IconAudioFile, IconMore, IconPause, IconPencil, IconPlus, IconRefresh, IconSearch, IconSparkles, IconVideoFile } from "./icons";
 import { resolveMediaKind } from "../lib/mediaKind";
 import { PendingFavorites, settlePendingFavorite, withPendingFavorite } from "../lib/favorites";
@@ -25,7 +26,8 @@ import { Wave } from "./Wave";
 interface JobsDashboardViewProps {
   client: Audio2TextClient;
   selectedJobId: string | null;
-  onOpenJobInEditor: (jobId: string) => void;
+  /** ``at``: the moment to open it in, when it comes from a search */
+  onOpenJobInEditor: (jobId: string, at?: SearchMatch) => void;
   onOpenMetrics: (jobId: string) => void;
   onNewTranscription: () => void;
   onCountsChange?: (counts: { total: number; active: number }) => void;
@@ -123,6 +125,8 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
   const [jobs, setJobs] = useState<JobSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [search, setSearch] = useState("");
+  // What is asked to the server: the box, once the person stops typing
+  const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<StatusFilter>("all");
   const [sort, setSort] = useState<SortKey>("newest");
   const [pages, setPages] = useState(1);
@@ -146,9 +150,18 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
   const onQueuePausedChangeRef = useRef(onQueuePausedChange);
   onQueuePausedChangeRef.current = onQueuePausedChange;
 
+  useEffect(() => {
+    const next = search.trim();
+    const id = window.setTimeout(() => setQuery(next), next ? 300 : 0);
+    return () => window.clearTimeout(id);
+  }, [search]);
+
+  // Only the latest question may answer: a slow one must not cover the results of a newer search
+  const turnRef = useRef(0);
   const fetchJobs = useCallback(async () => {
+    const turn = ++turnRef.current;
     try {
-      const q = search.trim() || undefined;
+      const q = query || undefined;
       const serverStatus =
         filter === "completed" || filter === "failed" || filter === "cancelled" ? filter : undefined;
       const responses = await Promise.all(
@@ -164,6 +177,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
           })
         )
       );
+      if (turn !== turnRef.current) return;
       const paused = responses[0]?.queue_paused === true;
       setQueuePaused(paused);
       onQueuePausedChangeRef.current?.(paused);
@@ -201,10 +215,11 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
         });
       }
     } catch (err) {
+      if (turn !== turnRef.current) return;
       // Polling keeps going; the message says the list may be stale
       setLoadError(describeError(err, "No se pudo actualizar la lista.").message);
     }
-  }, [client, filter, search, pages, ownerFilter]);
+  }, [client, filter, query, pages, ownerFilter]);
 
   useEffect(() => {
     void fetchJobs();
@@ -232,7 +247,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
   useEffect(() => {
     setPages(1);
     setSelected(new Set());
-  }, [filter, search, ownerFilter]);
+  }, [filter, query, ownerFilter]);
 
   const hasActive = jobs.some((j) => ACTIVE_STATUSES.has(j.status));
   // Paused jobs change only when somebody resumes them, maybe from another window: look less often
@@ -460,7 +475,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
       <div className="mt-5 flex flex-wrap items-center gap-3">
         <div className="relative w-full sm:w-72">
           <label htmlFor="jobs-search" className="sr-only">
-            Buscar por nombre de archivo
+            Buscar en los nombres y en lo que se dice
           </label>
           <IconSearch className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-500 dark:text-ink-400" />
           <input
@@ -468,7 +483,8 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar por nombre de archivo"
+            placeholder="Buscar en nombres y textos"
+            maxLength={200}
             className={`${inputBase} py-2 pl-9 pr-3`}
           />
         </div>
@@ -669,7 +685,8 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
             return (
               <li
                 key={job.id}
-                {...rowProps(job.id, job.summary_brief)}
+                // While searching, what is found takes the place of the description
+                {...rowProps(job.id, job.matches?.length ? null : job.summary_brief)}
                 className={`relative rounded-xl border bg-white px-3 py-3 shadow-sm transition-colors focus-within:z-20 focus-within:border-brand-400 hover:border-brand-400 dark:bg-ink-900/90 dark:hover:border-brand-500/60 sm:px-4 ${peek?.id === job.id ? "z-20" : ""} ${
                   isSelected
                     ? "border-brand-400 ring-1 ring-brand-400/40 dark:border-brand-500/60"
@@ -753,6 +770,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                         {job.summary_brief}
                       </p>
                     )}
+                    <SearchMatches job={job} query={query} onOpen={(m) => onOpenJobInEditor(job.id, m)} />
                     {failReason && (
                       <p className="mt-1 flex items-start gap-1.5 text-sm text-rose-800 dark:text-rose-300">
                         <IconAlert className="mt-0.5 h-4 w-4 shrink-0" />
@@ -854,7 +872,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                   <span className={`font-medium ${STATUS_TEXT_CLASS[job.status]}`}>{jobStatusLabel(job)}</span>
                   <span className="text-ink-600 dark:text-ink-400">· {relativeTime(job.created_at, now)}</span>
                 </p>
-                {job.summary_brief && peek?.id === job.id && (
+                {job.summary_brief && !job.matches?.length && peek?.id === job.id && (
                   <JobBriefCard name={job.original_filename} brief={job.summary_brief} above={peek.above} />
                 )}
               </li>

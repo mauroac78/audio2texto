@@ -4,12 +4,13 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import Engine, case, func, select, update
+from sqlalchemy import Engine, case, func, select, text, update
 from sqlalchemy.orm import sessionmaker
 
 from app.db.models import Job
 from app.db.session import create_session_factory
 from app.queue.base import ClaimedJob, StopRequest
+from app.services.app_settings import is_queue_paused
 from app.services.storage import StorageService
 
 
@@ -198,19 +199,16 @@ class BaseSQLJobQueue:
         if job is not None and job.status == "cancelling":
             self.mark_cancelled(job_id)  # cancelled while it was being stopped
 
-    def seconds_until_a_lease_expires(self) -> float | None:
-        """Time left on the first lease to expire, or None if no job is being processed."""
+    def active_leases(self) -> dict[str, datetime]:
+        """Until when each job being processed is reserved. Its worker keeps moving it forward."""
         with self.Session() as session:
-            leases = session.scalars(
-                select(Job.lease_expires_at).where(
+            rows = session.execute(
+                select(Job.id, Job.lease_expires_at).where(
                     Job.status.in_(["running", "cancelling"]),
                     Job.lease_expires_at.is_not(None),
                 )
             ).all()
-        if not leases:
-            return None
-        first = min(d if d.tzinfo else d.replace(tzinfo=timezone.utc) for d in leases)
-        return max(0.0, (first - datetime.now(timezone.utc)).total_seconds())
+        return {job_id: d if d.tzinfo else d.replace(tzinfo=timezone.utc) for job_id, d in rows}
 
     def reap_expired_leases(self, storage: StorageService) -> int:
         now = datetime.now(timezone.utc)
@@ -278,6 +276,20 @@ class BaseSQLJobQueue:
             return int(
                 session.scalar(
                     select(func.count(Job.id)).where(Job.status == "queued", Job.is_paused.is_(False))
+                )
+                or 0
+            )
+
+    def ready_length(self) -> int:
+        """The jobs that ``claim_next`` would hand out right now."""
+        with self.Session() as session:
+            if is_queue_paused(session):
+                return 0
+            return int(
+                session.scalar(
+                    select(func.count(Job.id)).where(
+                        Job.status == "queued", Job.is_paused.is_(False), text(NOT_WAITING_SQL)
+                    )
                 )
                 or 0
             )

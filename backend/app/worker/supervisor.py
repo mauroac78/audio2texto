@@ -6,20 +6,24 @@ import shutil
 import threading
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy import Engine
+from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.db.models import Job
 from app.db.session import create_session_factory
+from app.pipeline.result_store import read_result_json
 from app.queue.base import ClaimedJob, StopRequest
 from app.queue.factory import create_job_queue
 from app.services.dedup import copy_frames_if_available, record_completed_job_layers_and_unblock
 from app.services.retention import RetentionService
 from app.services.storage import StorageService
+from app.services.transcript_search import save_search_text
 from app.worker.child import run_job_in_child
 from app.worker.lock import WorkerLock
 
@@ -309,6 +313,7 @@ class WorkerSupervisor:
                         settings=self.settings,
                         storage=self.storage,
                     )
+                    self._save_search_text(session, job_id, result_path)
             if not self.settings.keep_original_media:
                 self.storage.cleanup_input_dir(job_id)
         elif final_outcome and final_outcome.get("type") in {"failed", "oom"}:
@@ -324,6 +329,14 @@ class WorkerSupervisor:
                 error_code="INTERNAL_ERROR",
                 error_message="Worker child exited unexpectedly without reporting an outcome.",
             )
+
+    def _save_search_text(self, session: Session, job_id: str, result_path: Path) -> None:
+        try:
+            save_search_text(session, job_id, read_result_json(result_path))
+            session.commit()
+        except Exception:  # noqa: BLE001 - the transcript is done; the maintenance adds it later
+            session.rollback()
+            logger.exception("Could not save the text to search", extra={"job_id": job_id})
 
     def process_one(self) -> bool:
         """Claim and execute a single queued job synchronously (useful for tests & CLI)."""
@@ -343,25 +356,36 @@ class WorkerSupervisor:
 
         If the previous GPU was cut off, its job still looks taken until the lease expires:
         this waits for that and goes on with it, instead of leaving it to the periodic check.
+        A lease that moves forward has a live worker (the other GPU): that one is not waited for.
         """
         done = 0
-        give_up_at: float | None = None
+        first_seen: dict[str, datetime] | None = None
+        give_up_at = 0.0
         while max_jobs is None or done < max_jobs:
             self.storage.sync.refresh()
             if self.process_one():
                 self.storage.sync.commit()
                 done += 1
-                give_up_at = None
+                first_seen = None
                 continue
-            left = self.queue.seconds_until_a_lease_expires()
-            if left is None:
+            leases = self.queue.active_leases()
+            if first_seen is None:
+                first_seen = leases
+                give_up_at = time.monotonic() + self.settings.lease_duration_seconds + 10
+            maybe_lost = [until for job_id, until in leases.items() if first_seen.get(job_id) == until]
+            if not maybe_lost or time.monotonic() >= give_up_at:
                 break
-            now_m = time.monotonic()
-            if give_up_at is None:
-                give_up_at = now_m + self.settings.lease_duration_seconds + 10
-            elif now_m >= give_up_at:
-                break  # somebody keeps renewing it: that job has a live worker
-            self._stop_event.wait(timeout=min(left + 0.5, give_up_at - now_m))
+            left = (min(maybe_lost) - datetime.now(timezone.utc)).total_seconds()
+            self._stop_event.wait(
+                timeout=max(
+                    0.0,
+                    min(
+                        max(0.0, left) + 0.5,
+                        self.settings.heartbeat_interval_seconds / 2,
+                        give_up_at - time.monotonic(),
+                    ),
+                )
+            )
         return done
 
     def _run_loop(self) -> None:

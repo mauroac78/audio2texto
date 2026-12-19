@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     deployment: str = Field(default="local", pattern="^(local|modal)$")
     modal_app_name: str = Field(default="audio2text")
     modal_gpu_function: str = Field(default="process_queue")
+    # How many jobs Modal may process at once, one GPU each
+    modal_max_gpus: int = Field(default=1, ge=1)
 
     # Security
     bootstrap_api_key: str | None = Field(default=None)

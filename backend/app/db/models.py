@@ -182,6 +182,20 @@ class JobLayer(Base):
     job: Mapped[Job] = relationship(back_populates="layers")
 
 
+class JobText(Base):
+    """The copy of a transcript that the search looks in (see ``transcript_search``)."""
+
+    __tablename__ = "job_texts"
+
+    job_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("jobs.id", ondelete="CASCADE"), primary_key=True
+    )
+    # Everything said, without accents or capitals
+    folded: Mapped[str] = mapped_column(Text, nullable=False)
+    # As it is shown: [[fragment id, start second, text], ...]
+    lines: Mapped[list[list[Any]]] = mapped_column(JSON, nullable=False)
+
+
 class UploadSession(Base):
     __tablename__ = "upload_sessions"
     __table_args__ = (

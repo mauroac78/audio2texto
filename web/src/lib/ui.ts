@@ -30,3 +30,6 @@ export const hintText = "text-xs leading-5 text-ink-600 dark:text-ink-400";
 
 /** Small uppercase-free section heading used in panels. */
 export const panelHeading = "text-sm font-semibold text-ink-900 dark:text-white";
+
+/** Searched words inside a text. */
+export const searchMark = "rounded-sm bg-yellow-200 text-ink-950 dark:bg-yellow-400/35 dark:text-yellow-50";

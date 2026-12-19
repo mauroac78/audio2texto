@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,12 +13,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
+from app.db.models import Job
 from app.main import create_app
 from app.services.dispatcher import (
     JobDispatcher,
     ModalJobDispatcher,
     create_job_dispatcher,
     may_make_a_job_ready,
+    start_gpus,
 )
 from app.worker.supervisor import WorkerSupervisor
 
@@ -137,8 +140,8 @@ class FakeFunction:
         self.done.set()
 
 
-def _dispatch(fn: FakeFunction) -> None:
-    dispatcher = ModalJobDispatcher("audio2text", "process_queue")
+def _dispatch(fn: FakeFunction, ready: int = 1, max_gpus: int = 1) -> None:
+    dispatcher = ModalJobDispatcher("audio2text", "process_queue", lambda: ready, max_gpus)
     dispatcher._function = fn
     dispatcher.notify()
     assert fn.done.wait(5)
@@ -155,6 +158,65 @@ def test_modal_dispatcher_starts_the_gpu_unless_a_call_is_already_waiting():
     assert waiting.spawned == 0
 
 
+@pytest.mark.parametrize(
+    "ready,backlog,expected",
+    [
+        (1, 0, 1),  # one job, or a second one while the first is being processed
+        (2, 0, 2),  # two at once
+        (2, 1, 1),  # the second arrived before the GPU of the first had started
+        (2, 2, 0),
+        (5, 0, 2),  # never more than the limit
+        (5, 2, 0),
+        (0, 0, 0),  # somebody already took it, or the processing is paused
+    ],
+)
+def test_one_gpu_for_each_job_that_is_ready_up_to_the_limit(ready, backlog, expected):
+    fn = FakeFunction(backlog=backlog)
+    assert start_gpus(fn, ready, max_gpus=2) == expected
+    assert fn.spawned == expected
+
+
+def test_jobs_that_cannot_start_do_not_count_as_ready(tmp_path):
+    settings = Settings(
+        data_dir=tmp_path / "data", bootstrap_api_key=API_KEY, embedded_worker=False,
+        asr_backend="fake", default_whisper_model="tiny", allowed_models="tiny",
+    )
+    app = create_app(settings)
+    with TestClient(app, headers={"X-API-Key": API_KEY}) as client:
+        queue = app.state.job_queue
+        wav = _wav(tmp_path)
+        ids = [
+            client.post("/api/v1/jobs", files={"file": (f"{n}.wav", wav + bytes(n + 1), "audio/wav")}).json()["id"]
+            for n in range(3)
+        ]
+        assert queue.ready_length() == 3
+        client.post(f"/api/v1/jobs/{ids[0]}/pause")
+        with app.state.session_factory() as s:  # the same file as another one: it waits for its result
+            s.get(Job, ids[1]).depends_on_job_id = ids[2]
+            s.commit()
+        assert queue.ready_length() == 1
+        client.post("/api/v1/admin/queue/pause")
+        assert queue.ready_length() == 0
+
+
+def test_two_gpus_share_the_queue_without_repeating_a_job(tmp_path):
+    settings = Settings(
+        data_dir=tmp_path / "data", bootstrap_api_key=API_KEY, embedded_worker=False,
+        asr_backend="fake", default_whisper_model="tiny", allowed_models="tiny",
+    )
+    app = create_app(settings)
+    with TestClient(app, headers={"X-API-Key": API_KEY}) as client:
+        wav = _wav(tmp_path)
+        for n in range(2):
+            client.post("/api/v1/jobs", files={"file": (f"{n}.wav", wav + bytes(n + 1), "audio/wav")})
+        gpus = [WorkerSupervisor(settings=settings, engine=app.state.engine) for _ in range(2)]
+        with ThreadPoolExecutor(2) as pool:
+            done = list(pool.map(lambda gpu: gpu.run_until_empty(), gpus))
+        assert done == [1, 1]
+        jobs = client.get("/api/v1/jobs").json()["items"]
+        assert [j["status"] for j in jobs] == ["completed", "completed"]
+
+
 def test_modal_dispatcher_never_fails_the_request():
     broken = FakeFunction(fail=True)
     _dispatch(broken)  # the error is logged; the periodic check starts the GPU later
@@ -162,5 +224,5 @@ def test_modal_dispatcher_never_fails_the_request():
 
 
 def test_dispatcher_by_setting():
-    assert type(create_job_dispatcher("none", "a", "b")) is JobDispatcher
-    assert isinstance(create_job_dispatcher("modal", "a", "b"), ModalJobDispatcher)
+    assert type(create_job_dispatcher("none", "a", "b", lambda: 0)) is JobDispatcher
+    assert isinstance(create_job_dispatcher("modal", "a", "b", lambda: 0), ModalJobDispatcher)
