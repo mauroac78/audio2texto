@@ -72,7 +72,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     <div className="relative flex min-h-screen flex-col items-center bg-ink-50 px-4 pb-12 pt-[12vh] dark:bg-ink-950">
       <main className="w-full max-w-md">
         <div className="rounded-2xl border border-ink-200 bg-white p-6 shadow-xl shadow-ink-900/5 sm:p-8 dark:border-ink-800 dark:bg-ink-900 dark:shadow-black/30">
-          <h1>
+          <h1 className="flex justify-center">
             <BrandLogo wordmark size="lg" />
           </h1>
           {/* Reserved height, so the form does not jump when the server answers */}
