@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiClientError, Audio2TextClient, SummaryResponse, TranscriptSummary } from "../../api/client";
-import { summaryAsText, useSummary } from "../../lib/summary";
+import { DEFAULT_REQUEST, parseAnswer, summaryAsText, useSummary } from "../../lib/summary";
 import { SummaryPanel } from "../SummaryPanel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -46,7 +46,7 @@ function Harness({ canPlay = true }: { canPlay?: boolean }) {
   const [open, setOpen] = useState(true);
   const [revision, setRevision] = useState(1);
   const [client] = useState(() => ({ getSummary, createSummary }) as unknown as Audio2TextClient);
-  const { state, load, generate } = useSummary(client, "job-1", open, revision);
+  const { state, load, generate, request, setRequest } = useSummary(client, "job-1", open, revision);
   return (
     <>
       <button onClick={() => setOpen((v) => !v)}>alternar</button>
@@ -56,6 +56,8 @@ function Harness({ canPlay = true }: { canPlay?: boolean }) {
           state={state}
           provider="DeepSeek"
           title="reunion.mp3"
+          request={request}
+          onRequestChange={setRequest}
           onGenerate={(force) => void generate(force)}
           onReload={() => void load()}
           onSeek={canPlay ? onSeek : undefined}
@@ -70,18 +72,25 @@ const button = (label: string) =>
 const mount = () => act(async () => root.render(<Harness />));
 const click = (label: string) => act(async () => button(label).click());
 
+const box = () => host.querySelector("textarea") as HTMLTextAreaElement;
+const write = (text: string) =>
+  act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box(), text);
+    box().dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
 describe("SummaryPanel", () => {
   it("says where the text goes and sends nothing until «Resumir»", async () => {
     createSummary.mockImplementation(
       () => new Promise<SummaryResponse>((r) => setTimeout(() => r({ summary: SUMMARY, stale: false }), 20))
     );
     await mount();
-    expect(host.textContent).toContain("se manda a DeepSeek");
+    expect(host.textContent).toContain("y tu pedido se mandan a DeepSeek");
     expect(host.textContent).toContain("El audio no se manda");
     expect(createSummary).not.toHaveBeenCalled();
 
     await click("Resumir");
-    expect(createSummary).toHaveBeenCalledWith("job-1", false);
+    expect(createSummary).toHaveBeenCalledWith("job-1", DEFAULT_REQUEST, false);
     await act(async () => new Promise((r) => setTimeout(r, 60)));
     expect(host.textContent).toContain("Se habló del presupuesto.");
     expect(host.textContent).toContain("Hay que bajar costos");
@@ -89,13 +98,42 @@ describe("SummaryPanel", () => {
     expect(document.activeElement?.id).toBe("summary-heading");
   });
 
-  it("opens the saved one, and «Rehacer» replaces it", async () => {
-    getSummary.mockResolvedValue({ summary: { ...SUMMARY, actions: [] }, stale: false });
+  it("asks for what is written in the box, and shows the answer with minutes that play", async () => {
+    createSummary.mockResolvedValue({
+      summary: { ...SUMMARY, actions: [], request: "Un correo", answer: "Hola a todos:\n- [12:40] Bajar costos" },
+      stale: false,
+    });
     await mount();
-    expect(host.textContent).toContain("No se mencionan tareas ni acuerdos.");
-    expect(host.textContent).not.toContain("cambió después");
+    expect(box().value).toBe(DEFAULT_REQUEST);
+    await write("  Un correo ");
+    await click("Resumir");
+    expect(createSummary).toHaveBeenCalledWith("job-1", "Un correo", false);
+    expect(host.textContent).toContain("Lo que pediste");
+    expect(host.textContent).toContain("Hola a todos:");
+    expect(host.textContent).not.toContain("Tareas y acuerdos");
+    const minutes = Array.from(host.querySelectorAll("button")).filter((b) => b.textContent === "12:40");
+    await act(async () => minutes[1].click());
+    expect(onSeek).toHaveBeenLastCalledWith(760);
+  });
+
+  it("opens the saved one, and «Pedir otra cosa» replaces it", async () => {
+    getSummary.mockResolvedValue({ summary: { ...SUMMARY, request: "", answer: null }, stale: false });
+    await mount();
+    expect(box()).toBeNull();
+    await click("Pedir otra cosa");
+    expect(box().value).toBe(""); // nothing was asked the last time: the tasks do not come back by themselves
+    expect(document.activeElement).toBe(box());
+    await write("algo");
+    await click("Cancelar");
+    await click("Pedir otra cosa");
+    expect(box().value).toBe("");
+    await write("Las preguntas");
+    let finish: (r: SummaryResponse) => void = () => undefined;
+    createSummary.mockImplementation(() => new Promise<SummaryResponse>((resolve) => (finish = resolve)));
     await click("Rehacer");
-    expect(createSummary).toHaveBeenCalledWith("job-1", true);
+    await act(async () => finish({ summary: SUMMARY, stale: false }));
+    expect(createSummary).toHaveBeenCalledWith("job-1", "Las preguntas", true);
+    expect(box()).toBeNull();
   });
 
   it("plays from the minute of a point, only when there is audio", async () => {
@@ -115,7 +153,7 @@ describe("SummaryPanel", () => {
     await mount();
     expect(host.textContent).toContain("La transcripción cambió después de este resumen.");
     await click("Actualizar el resumen");
-    expect(createSummary).toHaveBeenCalledWith("job-1", false);
+    expect(createSummary).toHaveBeenCalledWith("job-1", DEFAULT_REQUEST, false);
     expect(host.textContent).not.toContain("cambió después");
   });
 
@@ -132,8 +170,11 @@ describe("SummaryPanel", () => {
     getSummary.mockResolvedValue({ summary: SUMMARY, stale: false });
     createSummary.mockRejectedValue(new ApiClientError(502, "SUMMARY_NO_BALANCE", "no balance"));
     await mount();
+    await click("Pedir otra cosa");
+    await write("Un pedido largo");
     await click("Rehacer");
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("se quedó sin saldo");
+    expect(box().value).toBe("Un pedido largo");
     expect(host.textContent).toContain("Se habló del presupuesto.");
   });
 
@@ -162,7 +203,22 @@ describe("SummaryPanel", () => {
   });
 });
 
+describe("parseAnswer", () => {
+  it("tells paragraphs, lists and minutes apart", () => {
+    expect(parseAnswer("Hola:\nva [1:02:05] esto\n\n- [0:07] Uno\n\n- Dos [nota]\nChau")).toEqual([
+      { list: false, lines: [["Hola:"], ["va", { start: 3725 }, "esto"]] },
+      { list: true, lines: [[{ start: 7 }, "Uno"], ["Dos [nota]"]] },
+      { list: false, lines: [["Chau"]] },
+    ]);
+  });
+});
+
 describe("summaryAsText", () => {
+  it("includes what was asked", () => {
+    const text = summaryAsText({ ...SUMMARY, points: [], actions: [], request: "¿Quién?", answer: "- [0:07] Ana" }, "a");
+    expect(text).toBe("Resumen: a\n\nSe habló del presupuesto.\n\n¿Quién?\n- [0:07] Ana");
+  });
+
   it("is ready to paste", () => {
     expect(summaryAsText(SUMMARY, "reunion.mp3")).toBe(
       "Resumen: reunion.mp3\n\nSe habló del presupuesto.\n\nPuntos principales\n- 12:40 · Hay que bajar costos\n\n" +

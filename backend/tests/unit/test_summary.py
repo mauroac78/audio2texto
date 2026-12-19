@@ -24,7 +24,7 @@ KEY = "sk-clave-de-prueba"
 GOOD = {
     "resumen": "Se habló del presupuesto.",
     "puntos": [{"punto": "Primero", "minuto": "0:00"}, "  ", 7, "Segundo", {"punto": "Tercero", "minuto": "9:59"}],
-    "tareas": [{"tarea": "Mandar el informe", "responsable": "Ana", "plazo": None, "minuto": "[1:02:05]"}, {"responsable": "Nadie"}],
+    "respuesta": "**Tareas**\n* [1:02:05] Ana manda el informe [9:59]\n\n\n\n- Nada más",
     "descripcion": "Reunión de presupuesto.",
 }
 
@@ -84,12 +84,12 @@ def test_parse_keeps_only_what_is_usable() -> None:
         "brief": "Reunión de presupuesto.",
         "overview": "Se habló del presupuesto.",
         "points": [{"text": "Primero", "start": 0.4}, {"text": "Segundo", "start": None}, {"text": "Tercero", "start": None}],
-        "actions": [{"text": "Mandar el informe", "owner": "Ana", "due": None, "start": 3725.8}],
+        "answer": "Tareas\n- [1:02:05] Ana manda el informe\n\n- Nada más",
     }
     for bad in ("", "   ", "no es json", "[]", '{"resumen": ""}', '{"resumen": "Cortado', '{"puntos": ["a"]}'):
         assert parse_summary(bad, {}) is None
-    assert parse_summary('{"resumen": "Algo", "puntos": null, "tareas": "x"}', {}) == {
-        "brief": "Algo", "overview": "Algo", "points": [], "actions": [],
+    assert parse_summary('{"resumen": "Algo", "puntos": null, "respuesta": ["Uno", 7, "Dos"]}', {}) == {
+        "brief": "Algo", "overview": "Algo", "points": [], "answer": "- Uno\n- Dos",
     }
 
 
@@ -129,7 +129,7 @@ def test_the_request_sends_the_text_and_asks_not_to_reason() -> None:
         seen.append(request)
         return _answer(json.dumps(GOOD))
 
-    out = generate_summary(_settings(), HOLA, httpx.MockTransport(handler))
+    out = generate_summary(_settings(), HOLA, transport=httpx.MockTransport(handler))
     assert str(seen[0].url) == "https://api.deepseek.com/chat/completions"
     assert seen[0].headers["Authorization"] == f"Bearer {KEY}"
     body = json.loads(seen[0].content)
@@ -143,6 +143,37 @@ def test_the_request_sends_the_text_and_asks_not_to_reason() -> None:
     assert KEY not in json.dumps(out)
 
 
+def test_what_the_person_asks_goes_before_the_transcript_and_comes_back_answered() -> None:
+    bodies: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return _answer(json.dumps({**GOOD, "respuesta": "" if len(bodies) == 1 else "- [0:00] Saludó"}))
+
+    # An answer without what was asked is asked once more
+    out = generate_summary(_settings(), HOLA, "¿Quién saluda?", httpx.MockTransport(handler))
+    assert bodies[0]["messages"][1]["content"].startswith("Pedido adicional: ¿Quién saluda?\n\nTranscripción:")
+    assert len(bodies) == 2
+    assert (out["request"], out["answer"], out["overview"]) == ("¿Quién saluda?", "- [0:00] Saludó", GOOD["resumen"])
+
+    # Nothing asked: nothing extra is kept, whatever comes back
+    out = generate_summary(_settings(), HOLA, "", httpx.MockTransport(handler))
+    assert "Pedido adicional: ninguno" in bodies[2]["messages"][1]["content"]
+    assert (out["request"], out["answer"], len(bodies)) == ("", None, 3)
+
+
+def test_an_answer_that_does_not_fit_is_not_paid_twice() -> None:
+    calls: list[int] = []
+
+    def handler(_r: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(200, json={"choices": [{"finish_reason": "length", "message": {"content": '{"resumen": "Se'}}]})
+
+    with pytest.raises(AppError) as exc:
+        generate_summary(_settings(), HOLA, "Traducí todo", httpx.MockTransport(handler))
+    assert (exc.value.code, len(calls)) == ("SUMMARY_TOO_LONG", 1)
+
+
 def test_another_service_does_not_get_the_deepseek_option() -> None:
     bodies: list[dict] = []
 
@@ -151,7 +182,7 @@ def test_another_service_does_not_get_the_deepseek_option() -> None:
         return _answer(json.dumps(GOOD))
 
     settings = _settings(summary_base_url="https://modelos.ejemplo.org/v1/")
-    generate_summary(settings, HOLA, httpx.MockTransport(handler))
+    generate_summary(settings, HOLA, transport=httpx.MockTransport(handler))
     assert "thinking" not in bodies[0]
     assert summary_provider(settings) == "modelos.ejemplo.org"
     assert summary_provider(_settings(deepseek_api_key="  ")) is None
@@ -159,12 +190,12 @@ def test_another_service_does_not_get_the_deepseek_option() -> None:
 
 def test_a_blank_answer_is_asked_once_more() -> None:
     answers = iter([_answer("    "), _answer(json.dumps(GOOD))])
-    out = generate_summary(_settings(), HOLA, httpx.MockTransport(lambda _r: next(answers)))
+    out = generate_summary(_settings(), HOLA, transport=httpx.MockTransport(lambda _r: next(answers)))
     assert out["overview"] == "Se habló del presupuesto."
     assert out["usage"]["input_tokens"] == 200
 
     with pytest.raises(AppError) as exc:
-        generate_summary(_settings(), HOLA, httpx.MockTransport(lambda _r: _answer(" ")))
+        generate_summary(_settings(), HOLA, transport=httpx.MockTransport(lambda _r: _answer(" ")))
     assert exc.value.code == "SUMMARY_FAILED"
 
 
@@ -183,7 +214,7 @@ def test_a_blank_answer_is_asked_once_more() -> None:
 def test_provider_errors_never_show_the_key(status: int, code: str, ours: int, caplog: pytest.LogCaptureFixture) -> None:
     leaky = httpx.MockTransport(lambda _r: httpx.Response(status, json={"error": {"message": f"bad key {KEY}"}}))
     with caplog.at_level(logging.DEBUG), pytest.raises(AppError) as exc:
-        generate_summary(_settings(), HOLA, leaky)
+        generate_summary(_settings(), HOLA, transport=leaky)
     assert (exc.value.code, exc.value.status_code) == (code, ours)
     assert KEY not in json.dumps(exc.value.to_payload())
     assert KEY not in caplog.text
@@ -198,13 +229,13 @@ def test_network_problems_have_their_own_codes() -> None:
 
     for handler, code in ((slow, "SUMMARY_TIMEOUT"), (down, "SUMMARY_UNREACHABLE")):
         with pytest.raises(AppError) as exc:
-            generate_summary(_settings(), HOLA, httpx.MockTransport(handler))
+            generate_summary(_settings(), HOLA, transport=httpx.MockTransport(handler))
         assert exc.value.code == code
 
 
 def test_without_a_key_nothing_is_sent_and_the_key_is_not_printed() -> None:
     with pytest.raises(AppError) as exc:
-        generate_summary(_settings(deepseek_api_key=None), HOLA, httpx.MockTransport(lambda _r: pytest.fail("sent")))
+        generate_summary(_settings(deepseek_api_key=None), HOLA, transport=httpx.MockTransport(lambda _r: pytest.fail("sent")))
     assert exc.value.code == "SUMMARY_NOT_CONFIGURED"
     assert KEY not in repr(_settings())
 

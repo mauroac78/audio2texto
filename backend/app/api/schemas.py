@@ -348,7 +348,12 @@ class TranscriptSummary(BaseModel):
     brief: str
     overview: str
     points: list[SummaryPoint]
-    actions: list[SummaryAction]
+    # Only in summaries of 0.9.1 and before; now the tasks are asked for in ``request``
+    actions: list[SummaryAction] = []
+    # What the person asked for besides the basics ("" for nothing; None: written before one could
+    # ask), and the answer: plain lines, with "[12:40]" where something is said
+    request: str | None = None
+    answer: str | None = None
     provider: str | None = None
     model: str
     created_at: str
@@ -357,6 +362,8 @@ class TranscriptSummary(BaseModel):
 class SummaryRequest(BaseModel):
     # Write it again even if the saved one is up to date
     force: bool = False
+    # What to ask for besides the basics; None keeps what the saved summary was asked
+    request: str | None = Field(default=None, max_length=2000)
 
 
 class SummaryResponse(BaseModel):

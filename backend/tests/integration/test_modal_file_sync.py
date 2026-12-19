@@ -240,11 +240,11 @@ def test_a_summary_outlives_the_web_container_that_wrote_it(tmp_path, modal_pair
     volume, _, web_settings, gpu_settings = modal_pair
     written: list[str] = []
 
-    def fake_summary(settings: Settings, result) -> dict:
+    def fake_summary(settings: Settings, result, request: str) -> dict:
         transcript = transcript_for_summary(result)
         written.append(transcript)
         return {
-            "schema_version": 2, "brief": "b", "overview": "De qué se habló", "points": [], "actions": [], "provider": "DeepSeek",
+            "schema_version": 2, "brief": "b", "overview": "De qué se habló", "points": [], "request": request, "provider": "DeepSeek",
             "model": "m", "created_at": "2026-12-19T00:00:00+00:00", "source_hash": source_hash(transcript),
         }
 

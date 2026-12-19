@@ -243,7 +243,12 @@ export interface TranscriptSummary {
   brief: string;
   overview: string;
   points: SummaryPoint[];
+  /** Only in summaries of 0.9.1 and before; now the tasks are part of what is asked for. */
   actions: Array<SummaryPoint & { owner: string | null; due: string | null }>;
+  /** What was asked for besides the basics: "" for nothing, null if written before one could ask. */
+  request?: string | null;
+  /** Plain lines, with "[12:40]" where something is said. */
+  answer?: string | null;
   provider: string | null;
   model: string;
   created_at: string;
@@ -467,12 +472,12 @@ export class Audio2TextClient {
     return this.request(`/jobs/${jobId}/summary`);
   }
 
-  /** Writes the summary with the outside service; `force` replaces one that is up to date. */
-  createSummary(jobId: string, force = false): Promise<SummaryResponse> {
+  /** Writes the summary with the outside service, plus what `request` asks; `force` replaces one that is up to date. */
+  createSummary(jobId: string, request: string, force = false): Promise<SummaryResponse> {
     return this.request(`/jobs/${jobId}/summary`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ force }),
+      body: JSON.stringify({ request, force }),
     });
   }
 

@@ -263,7 +263,8 @@ def create_job_summary(
     settings: Settings = Depends(get_app_settings),
     storage: StorageService = Depends(get_storage),
 ) -> SummaryResponse:
-    """Write (and keep) the summary. An up-to-date one is returned as it is, unless ``force``."""
+    """Write (and keep) the summary. An up-to-date one that was asked the same is returned as it is,
+    unless ``force``."""
     job = get_job_or_404(session, job_id, owner, settings)
     result_path = _completed_result_path(job_id, job, storage)
     # The answer takes a while: do not hold a database connection meanwhile
@@ -275,8 +276,11 @@ def create_job_summary(
             raise AppError("SUMMARY_NO_TEXT", "This transcript has no text to summarize.", status_code=409)
         path = storage.job_summary_path(job_id)
         saved = read_summary(path)
-        if saved is None or body.force or saved.get("source_hash") != source_hash(transcript):
-            saved = generate_summary(settings, result)
+        asked = (saved or {}).get("request") or ""
+        request = asked if body.request is None else body.request.strip()
+        up_to_date = saved is not None and saved.get("source_hash") == source_hash(transcript) and request == asked
+        if saved is None or body.force or not up_to_date:
+            saved = generate_summary(settings, result, request)
             if not result_path.is_file():
                 raise AppError("NOT_FOUND", f"Job '{job_id}' was deleted.", status_code=404)
             write_summary(path, saved)

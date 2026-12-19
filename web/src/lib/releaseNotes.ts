@@ -12,6 +12,14 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "0.10.0",
+    date: "2026-12-19",
+    changes: [
+      "Al resumen le podés pedir lo que quieras sobre el texto: un correo, las preguntas sin responder, todo lo que se dijo de un tema.",
+      "En Modal, la pestaña «Servidor» muestra la placa de video que transcribe.",
+    ],
+  },
+  {
     version: "0.9.1",
     date: "2026-12-19",
     changes: ["«Acerca de» cuenta todo lo que hace la app y las novedades de cada versión."],

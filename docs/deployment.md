@@ -158,7 +158,7 @@ docker compose -p audio2text -f app\docker\docker-compose.yml --env-file app\doc
 
 ## 7. Resúmenes con DeepSeek (opcional)
 
-Con una clave de DeepSeek, cada transcripción terminada tiene un botón **Resumen**. Al usarlo se manda a DeepSeek el texto de esa transcripción, con los nombres de los hablantes; el audio y el nombre del archivo, no. Lo cobra DeepSeek en tu cuenta, y el resumen queda guardado.
+Con una clave de DeepSeek, cada transcripción terminada tiene un botón **Resumen**. Trae siempre un párrafo, los puntos principales con su minuto y una descripción corta para la lista; en un cuadro se puede pedir cualquier otra cosa sobre el texto. Al usarlo se manda a DeepSeek el texto de esa transcripción, con los nombres de los hablantes, y lo que se pidió; el audio y el nombre del archivo, no. Lo cobra DeepSeek en tu cuenta, y el resumen queda guardado.
 
 1. Abrí la configuración con el Bloc de notas (en la instalación de Windows; si elegiste otra carpeta, cambiá la ruta):
 

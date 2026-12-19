@@ -273,7 +273,7 @@ Cada cambio lleva `base_revision`; una revisión vieja responde `409 RESULT_CONF
 
 - `PATCH /api/v1/jobs/{id}/segments/{segment_id}`, `POST .../segments/{segment_id}/revert` y `POST .../segments/{segment_id}/split`. Con `reviewed: false` y `restore_flags` se devuelven solo las marcas de revisión.
 - `POST /api/v1/jobs/{id}/speakers` (crear), `POST .../speakers/merge`, `POST .../speakers/merge/undo` y `POST .../speakers/{speaker_id}/delete`.
-- `GET` y `POST /api/v1/jobs/{id}/summary`: el resumen guardado y hacerlo con el servicio externo (`force: true` lo rehace).
+- `GET` y `POST /api/v1/jobs/{id}/summary`: el resumen guardado y hacerlo con el servicio externo (`request` es lo que se pide además de lo básico, hasta 2000 caracteres; `force: true` lo rehace).
 - `GET /api/v1/system/status` lista los traductores instalados en `capabilities.translators`; se elige uno con `options.translator` al subir.
 
 ## 4. Comandos, pruebas y benchmarks

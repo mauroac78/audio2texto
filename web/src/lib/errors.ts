@@ -64,6 +64,7 @@ const MESSAGES: Record<string, string> = {
   SUMMARY_TIMEOUT: "El servicio que hace los resúmenes tardó demasiado en responder. Probá de nuevo.",
   SUMMARY_UNREACHABLE: "No se pudo conectar con el servicio que hace los resúmenes. Revisá que el servidor tenga internet y probá de nuevo.",
   SUMMARY_FAILED: "El servicio que hace los resúmenes no pudo hacerlo. Probá de nuevo.",
+  SUMMARY_TOO_LONG: "Lo que pediste no entró en una sola respuesta. Pedí algo más corto, o una parte por vez.",
   SUMMARY_IN_PROGRESS: "Ya se está haciendo un resumen de esta transcripción. Esperá unos segundos y volvé a abrirlo.",
   SUMMARY_NO_TEXT: "Esta transcripción no tiene texto para resumir.",
   DEDUP_NOT_FOUND: "El resultado anterior ya no está disponible; se va a procesar de nuevo.",
