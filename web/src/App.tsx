@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Audio2TextClient,
   Deployment,
@@ -15,6 +15,7 @@ import { UsersView } from "./components/UsersView";
 import { MetricsModal } from "./components/MetricsModal";
 import { AppView, Sidebar } from "./components/Sidebar";
 import { TranscriptEditorView } from "./components/TranscriptEditorView";
+import { NotifyToggle } from "./components/NotifyToggle";
 import { UploadPanel } from "./components/UploadPanel";
 import { AboutDialog } from "./components/AboutDialog";
 import { BrandLogo } from "./components/BrandLogo";
@@ -22,6 +23,7 @@ import { IconMenu, IconPause } from "./components/icons";
 import { btnGhostIcon, btnSecondarySm } from "./lib/ui";
 import { clearStoredApiKey, readStoredApiKey, replaceStoredApiKey, storeApiKey } from "./lib/apiKey";
 import { describeError } from "./lib/errors";
+import { createFinishedTracker, notifyEnabled, notifyFinished } from "./lib/notifications";
 import { isInProgress } from "./lib/progress";
 import { applyTheme, getInitialTheme, ThemeMode, toggleThemeMode } from "./lib/theme";
 
@@ -30,6 +32,11 @@ export function App() {
   const [apiKey, setApiKey] = useState<string | null>(() => readStoredApiKey());
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
   const [activeView, setActiveView] = useState<AppView>("jobs");
+  const activeViewRef = useRef(activeView);
+  activeViewRef.current = activeView;
+  // Once opened it stays behind the other views, so that they can be used while files are uploaded
+  const [uploadOpened, setUploadOpened] = useState(false);
+  const [notifyOn, setNotifyOn] = useState(() => notifyEnabled());
   const [initialViewResolved, setInitialViewResolved] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -65,6 +72,7 @@ export function App() {
     setSystemStatus(null);
     setSelectedJobId(null);
     setActiveView("jobs");
+    setUploadOpened(false);
     setInitialViewResolved(false);
     setMetricsJobId(null);
     setShowLicenses(false);
@@ -120,6 +128,33 @@ export function App() {
     }
   };
 
+  const navigate = useCallback((view: AppView) => {
+    setActiveView(view);
+    if (view !== "editor") setOpenAt(null);
+    setSidebarCollapsed(view === "editor");
+  }, []);
+
+  const openInEditor = useCallback(
+    (jobId: string, at?: SearchMatch) => {
+      setSelectedJobId(jobId);
+      setOpenAt(at ?? null);
+      navigate("editor");
+    },
+    [navigate]
+  );
+
+  useEffect(() => {
+    if (activeView === "upload") setUploadOpened(true);
+  }, [activeView]);
+
+  // Which jobs ended since the last look; a new one for each key
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const takeFinished = useMemo(() => createFinishedTracker(), [client]);
+  const lookForFinished = useCallback(
+    (jobs: JobSummary[]) => notifyFinished(takeFinished(jobs), openInEditor),
+    [takeFinished, openInEditor]
+  );
+
   // Sidebar counters (and initial view: "upload" when there are no jobs yet)
   const refreshCounts = useCallback(async () => {
     if (!client) return;
@@ -128,6 +163,7 @@ export function App() {
       const active = resp.items.filter((j) => isInProgress(j)).length;
       setJobCounts({ total: resp.total, active });
       setQueuePaused(resp.queue_paused === true);
+      lookForFinished(resp.items);
       if (!initialViewResolved) {
         setInitialViewResolved(true);
         if (resp.total === 0) setActiveView("upload");
@@ -135,17 +171,18 @@ export function App() {
     } catch {
       // ignore transient errors
     }
-  }, [client, initialViewResolved]);
+  }, [client, initialViewResolved, lookForFinished]);
 
   useEffect(() => {
     void refreshCounts();
   }, [refreshCounts, refreshSignal]);
 
   useEffect(() => {
-    if (!client || jobCounts.active === 0 || activeView === "jobs") return;
-    const id = window.setInterval(() => void refreshCounts(), 5000);
+    // The list looks by itself, but only at what its filter and its search let through
+    if (!client || jobCounts.active === 0 || (activeView === "jobs" && !notifyOn)) return;
+    const id = window.setInterval(() => void refreshCounts(), activeView === "jobs" ? 10000 : 5000);
     return () => window.clearInterval(id);
-  }, [client, jobCounts.active, activeView, refreshCounts]);
+  }, [client, jobCounts.active, activeView, notifyOn, refreshCounts]);
 
   // Metrics modal loader (opened from Jobs rows or the Editor)
   useEffect(() => {
@@ -173,21 +210,6 @@ export function App() {
       cancelled = true;
     };
   }, [client, metricsJobId]);
-
-  const navigate = useCallback((view: AppView) => {
-    setActiveView(view);
-    if (view !== "editor") setOpenAt(null);
-    setSidebarCollapsed(view === "editor");
-  }, []);
-
-  const openInEditor = useCallback(
-    (jobId: string, at?: SearchMatch) => {
-      setSelectedJobId(jobId);
-      setOpenAt(at ?? null);
-      navigate("editor");
-    },
-    [navigate]
-  );
 
   if (!apiKey || !client) {
     return (
@@ -265,6 +287,7 @@ export function App() {
             onOpenMetrics={setMetricsJobId}
             onNewTranscription={() => navigate("upload")}
             onCountsChange={setJobCounts}
+            onJobsSeen={lookForFinished}
             refreshSignal={refreshSignal}
             isAdmin={isAdmin}
             onQueuePausedChange={setQueuePaused}
@@ -286,23 +309,30 @@ export function App() {
           />
         )}
 
-        {activeView === "upload" && (
-          <div className="mx-auto w-full max-w-3xl px-6 py-8">
+        {(activeView === "upload" || uploadOpened) && (
+          <div hidden={activeView !== "upload"} className="mx-auto w-full max-w-3xl px-6 py-8">
             <h1 className="mb-1 text-2xl font-bold tracking-tight text-ink-900 dark:text-white">
               Nueva transcripción
             </h1>
             <p className="mb-5 text-sm text-ink-600 dark:text-ink-400">
               {systemStatus?.deployment === "modal"
-                ? "Subí un audio o video; se procesa en servidores de Modal."
-                : "Subí un audio o video; se procesa localmente en este servidor."}
+                ? "Subí uno o varios audios o videos; se procesan en servidores de Modal."
+                : "Subí uno o varios audios o videos; se procesan localmente en este servidor."}
             </p>
             <UploadPanel
               client={client}
               systemStatus={systemStatus}
               onJobCreated={(job: JobSummary) => {
+                lookForFinished([job]); // a short one may end before the next look
                 setRefreshSignal((n) => n + 1);
-                openInEditor(job.id);
               }}
+              onFinished={(jobs: JobSummary[]) => {
+                // Somebody who went on to another view stays there
+                if (activeViewRef.current !== "upload") return;
+                if (jobs.length === 1) openInEditor(jobs[0].id);
+                else navigate("jobs");
+              }}
+              footer={<NotifyToggle onChange={setNotifyOn} />}
             />
           </div>
         )}

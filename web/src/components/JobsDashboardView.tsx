@@ -31,6 +31,8 @@ interface JobsDashboardViewProps {
   onOpenMetrics: (jobId: string) => void;
   onNewTranscription: () => void;
   onCountsChange?: (counts: { total: number; active: number }) => void;
+  /** The jobs of each look at the server, as they come. */
+  onJobsSeen?: (jobs: JobSummary[]) => void;
   refreshSignal: number;
   /** Shows whose each job is, the filter by user and the pause of the whole queue */
   isAdmin?: boolean;
@@ -118,6 +120,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
   onOpenMetrics,
   onNewTranscription,
   onCountsChange,
+  onJobsSeen,
   refreshSignal,
   isAdmin = false,
   onQueuePausedChange,
@@ -147,6 +150,8 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
   const filterRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const onCountsChangeRef = useRef(onCountsChange);
   onCountsChangeRef.current = onCountsChange;
+  const onJobsSeenRef = useRef(onJobsSeen);
+  onJobsSeenRef.current = onJobsSeen;
   const onQueuePausedChangeRef = useRef(onQueuePausedChange);
   onQueuePausedChangeRef.current = onQueuePausedChange;
 
@@ -183,6 +188,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
       onQueuePausedChangeRef.current?.(paused);
       const seen = new Set<string>();
       const rawItems = responses.flatMap((r) => r.items).filter((j) => (seen.has(j.id) ? false : (seen.add(j.id), true)));
+      onJobsSeenRef.current?.(rawItems);
       const respTotal = responses[0]?.total ?? 0;
       const pending = pendingFavoritesRef.current;
       const items = rawItems
