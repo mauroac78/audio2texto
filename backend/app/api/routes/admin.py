@@ -55,14 +55,14 @@ def _last_admin() -> AppError:
     )
 
 
-@router.get("/keys", response_model=ApiKeyListResponse)
+@router.get("/keys", summary="Ver las claves", response_model=ApiKeyListResponse)
 def list_keys(
     admin: ApiKey = Depends(require_admin), session: Session = Depends(get_db)
 ) -> ApiKeyListResponse:
     return ApiKeyListResponse(items=[_key_info(k, admin) for k in list_api_keys(session)])
 
 
-@router.post("/keys", response_model=ApiKeyCreateResponse, status_code=201)
+@router.post("/keys", summary="Crear una clave", response_model=ApiKeyCreateResponse, status_code=201)
 def create_key(
     body: ApiKeyCreateRequest,
     admin: ApiKey = Depends(require_admin),
@@ -72,7 +72,7 @@ def create_key(
     return ApiKeyCreateResponse(key=_key_info(record, admin), api_key=raw)
 
 
-@router.patch("/keys/{key_id}", response_model=ApiKeyInfo)
+@router.patch("/keys/{key_id}", summary="Cambiar el nombre o el rol de una clave", response_model=ApiKeyInfo)
 def update_key(
     key_id: str,
     body: ApiKeyUpdateRequest,
@@ -93,7 +93,7 @@ def update_key(
     return _key_info(record, admin)
 
 
-@router.post("/keys/{key_id}/regenerate", response_model=ApiKeyCreateResponse)
+@router.post("/keys/{key_id}/regenerate", summary="Cambiar una clave por otra nueva", response_model=ApiKeyCreateResponse)
 def regenerate_key(
     key_id: str,
     admin: ApiKey = Depends(require_admin),
@@ -109,7 +109,7 @@ def regenerate_key(
     return ApiKeyCreateResponse(key=_key_info(record, admin), api_key=raw)
 
 
-@router.post("/keys/{key_id}/revoke", response_model=ApiKeyInfo)
+@router.post("/keys/{key_id}/revoke", summary="Anular una clave", response_model=ApiKeyInfo)
 def revoke_key(
     key_id: str,
     admin: ApiKey = Depends(require_admin),
@@ -124,14 +124,14 @@ def revoke_key(
     return _key_info(session.get_one(ApiKey, key_id), admin)
 
 
-@router.post("/queue/pause", response_model=QueueStateResponse)
+@router.post("/queue/pause", summary="Pausar el procesamiento", response_model=QueueStateResponse)
 def pause_queue(session: Session = Depends(get_db)) -> QueueStateResponse:
     """No new job starts; the ones already running finish."""
     set_queue_paused(session, True)
     return QueueStateResponse(queue_paused=True)
 
 
-@router.post("/queue/resume", response_model=QueueStateResponse)
+@router.post("/queue/resume", summary="Reanudar el procesamiento", response_model=QueueStateResponse)
 def resume_queue(session: Session = Depends(get_db)) -> QueueStateResponse:
     set_queue_paused(session, False)
     return QueueStateResponse(queue_paused=False)

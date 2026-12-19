@@ -6,6 +6,8 @@ export default defineConfig({
   plugins: [react()],
   // The version lives only in package.json
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
+  // api-docs.html is what the server shows in /docs
+  build: { rollupOptions: { input: ["index.html", "api-docs.html"] } },
   server: {
     proxy: {
       "/api": {

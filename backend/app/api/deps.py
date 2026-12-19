@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from collections.abc import Generator
 
-from fastapi import Depends, Header, Request
+from fastapi import Depends, Request, Security
+from fastapi.security import APIKeyHeader
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -38,8 +39,12 @@ def get_job_queue(request: Request) -> JobQueue:
     return request.app.state.job_queue
 
 
+# Declared as a security scheme so /docs asks for the key once, with «Authorize»
+api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False, description="Clave de acceso (a2t_…)")
+
+
 def require_api_key(
-    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+    x_api_key: str | None = Security(api_key_header),
     session: Session = Depends(get_db),
 ) -> ApiKey:
     record = verify_api_key(session, x_api_key)

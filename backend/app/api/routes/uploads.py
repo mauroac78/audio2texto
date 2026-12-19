@@ -44,7 +44,7 @@ from app.services.uploads import (
 router = APIRouter(prefix="/uploads", tags=["uploads"])
 
 
-@router.post("", status_code=201)
+@router.post("", summary="Empezar una subida por partes", status_code=201)
 def start_upload(
     body: UploadCreateRequest,
     owner: ApiKey = Depends(require_api_key),
@@ -77,7 +77,7 @@ def start_upload(
     )
 
 
-@router.get("/{upload_id}", response_model=UploadStatusResponse)
+@router.get("/{upload_id}", summary="Ver hasta dónde llegó una subida", response_model=UploadStatusResponse)
 def get_upload_status(
     upload_id: str,
     owner: ApiKey = Depends(require_api_key),
@@ -97,7 +97,7 @@ def get_upload_status(
     )
 
 
-@router.patch("/{upload_id}", response_model=UploadPatchResponse)
+@router.patch("/{upload_id}", summary="Mandar una parte", response_model=UploadPatchResponse)
 async def upload_chunk(
     upload_id: str,
     request: Request,
@@ -126,7 +126,7 @@ async def upload_chunk(
     return UploadPatchResponse(received_bytes=received, next_offset=next_offset)
 
 
-@router.delete("/{upload_id}", status_code=204)
+@router.delete("/{upload_id}", summary="Cancelar una subida", status_code=204)
 def delete_upload(
     upload_id: str,
     owner: ApiKey = Depends(require_api_key),
@@ -144,7 +144,7 @@ def delete_upload(
     return Response(status_code=204)
 
 
-@router.post("/{upload_id}/complete", response_model=JobSummary, status_code=202)
+@router.post("/{upload_id}/complete", summary="Terminar la subida y crear el trabajo", response_model=JobSummary, status_code=202)
 def complete_upload(
     upload_id: str,
     owner: ApiKey = Depends(require_api_key),

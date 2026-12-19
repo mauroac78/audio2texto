@@ -29,12 +29,12 @@ from app.version import app_version
 router = APIRouter(tags=["system"])
 
 
-@router.get("/health", response_model=HealthResponse)
+@router.get("/health", summary="Ver si el servidor responde y su versión", response_model=HealthResponse)
 def health(settings: Settings = Depends(get_app_settings)) -> HealthResponse:
     return HealthResponse(status="ok", version=app_version(), deployment=settings.deployment)
 
 
-@router.get("/system/status")
+@router.get("/system/status", summary="Modelos, traductores y estado del servidor")
 def system_status(
     key: ApiKey = Depends(require_api_key),
     settings: Settings = Depends(get_app_settings),

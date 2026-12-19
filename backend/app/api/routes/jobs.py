@@ -110,7 +110,7 @@ def _parse_options(raw_options: str | None) -> JobOptions:
         ) from exc
 
 
-@router.post("", response_model=JobSummary, status_code=202)
+@router.post("", summary="Mandar un audio (hasta 200 MB)", response_model=JobSummary, status_code=202)
 def create_job_direct(
     request: Request,
     file: UploadFile = File(...),
@@ -142,7 +142,7 @@ def create_job_direct(
     return JSONResponse(status_code=status_code, content=jsonable_encoder(summary))
 
 
-@router.get("", response_model=JobListResponse)
+@router.get("", summary="Ver la lista de trabajos", response_model=JobListResponse)
 def list_jobs_endpoint(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
@@ -175,7 +175,7 @@ def list_jobs_endpoint(
     )
 
 
-@router.get("/{job_id}", response_model=JobDetail)
+@router.get("/{job_id}", summary="Ver cómo va un trabajo", response_model=JobDetail)
 def get_job_detail(
     job_id: str,
     owner: ApiKey = Depends(require_api_key),
@@ -187,7 +187,7 @@ def get_job_detail(
     return job_to_detail(job, queue, session=session)
 
 
-@router.get("/{job_id}/result")
+@router.get("/{job_id}/result", summary="Leer la transcripción completa")
 def get_job_result(
     job_id: str,
     include_words: bool = Query(default=True),
@@ -208,7 +208,7 @@ def get_job_result(
     return result.to_dict(include_words=include_words)
 
 
-@router.patch("/{job_id}/favorite", response_model=JobSummary)
+@router.patch("/{job_id}/favorite", summary="Marcar como favorito", response_model=JobSummary)
 def update_job_favorite(
     job_id: str,
     body: FavoriteUpdateRequest,
@@ -234,7 +234,7 @@ def _completed_result_path(job_id: str, job: Any, storage: StorageService) -> An
     return storage.from_relpath(job.result_relpath)
 
 
-@router.get("/{job_id}/summary", response_model=SummaryResponse)
+@router.get("/{job_id}/summary", summary="Leer el resumen guardado", response_model=SummaryResponse)
 def get_job_summary(
     job_id: str,
     owner: ApiKey = Depends(require_api_key),
@@ -254,7 +254,7 @@ def get_job_summary(
     return SummaryResponse(summary=saved, stale=saved.get("source_hash") != current)
 
 
-@router.post("/{job_id}/summary", response_model=SummaryResponse)
+@router.post("/{job_id}/summary", summary="Hacer el resumen", response_model=SummaryResponse)
 def create_job_summary(
     job_id: str,
     body: SummaryRequest,
@@ -293,7 +293,7 @@ def create_job_summary(
     return SummaryResponse(summary=saved, stale=saved.get("source_hash") != current)
 
 
-@router.patch("/{job_id}/speakers", response_model=SpeakerNamesUpdateResponse)
+@router.patch("/{job_id}/speakers", summary="Ponerles nombre a los hablantes", response_model=SpeakerNamesUpdateResponse)
 def update_job_speakers(
     job_id: str,
     body: SpeakerNamesUpdateRequest,
@@ -359,7 +359,7 @@ def _transcript_change(job_id: str, result: Any, **extra: Any) -> TranscriptChan
     )
 
 
-@router.post("/{job_id}/speakers/merge", response_model=TranscriptChangeResponse)
+@router.post("/{job_id}/speakers/merge", summary="Unir dos hablantes", response_model=TranscriptChangeResponse)
 def merge_job_speakers(
     job_id: str,
     body: SpeakerMergeRequest,
@@ -376,7 +376,7 @@ def merge_job_speakers(
     return _transcript_change(job_id, result, moved_segments=moved)
 
 
-@router.post("/{job_id}/speakers/merge/undo", response_model=TranscriptChangeResponse)
+@router.post("/{job_id}/speakers/merge/undo", summary="Deshacer la unión de hablantes", response_model=TranscriptChangeResponse)
 def undo_job_speaker_merge(
     job_id: str,
     body: SpeakerMergeUndoRequest,
@@ -392,7 +392,7 @@ def undo_job_speaker_merge(
     return _transcript_change(job_id, result, speaker_id=body.from_speaker, moved_segments=moved)
 
 
-@router.post("/{job_id}/speakers", response_model=TranscriptChangeResponse, status_code=201)
+@router.post("/{job_id}/speakers", summary="Agregar un hablante", response_model=TranscriptChangeResponse, status_code=201)
 def create_job_speaker(
     job_id: str,
     body: SpeakerCreateRequest,
@@ -409,7 +409,7 @@ def create_job_speaker(
     return _transcript_change(job_id, result, speaker_id=new_id)
 
 
-@router.post("/{job_id}/speakers/{speaker_id}/delete", response_model=TranscriptChangeResponse)
+@router.post("/{job_id}/speakers/{speaker_id}/delete", summary="Quitar un hablante", response_model=TranscriptChangeResponse)
 def delete_job_speaker(
     job_id: str,
     speaker_id: str,
@@ -427,7 +427,7 @@ def delete_job_speaker(
     return _transcript_change(job_id, result, speaker_id=speaker_id)
 
 
-@router.patch("/{job_id}/segments/{segment_id}", response_model=SegmentUpdateResponse)
+@router.patch("/{job_id}/segments/{segment_id}", summary="Corregir un fragmento", response_model=SegmentUpdateResponse)
 def update_job_segment(
     job_id: str,
     segment_id: int,
@@ -450,7 +450,7 @@ def update_job_segment(
     return SegmentUpdateResponse(**segment_response(job_id, result, seg))
 
 
-@router.post("/{job_id}/segments/{segment_id}/revert", response_model=SegmentUpdateResponse)
+@router.post("/{job_id}/segments/{segment_id}/revert", summary="Volver un fragmento a su texto original", response_model=SegmentUpdateResponse)
 def revert_job_segment(
     job_id: str,
     segment_id: int,
@@ -471,7 +471,7 @@ def revert_job_segment(
     return SegmentUpdateResponse(**segment_response(job_id, result, seg), removed_segment_ids=removed)
 
 
-@router.post("/{job_id}/segments/{segment_id}/split", response_model=TranscriptChangeResponse)
+@router.post("/{job_id}/segments/{segment_id}/split", summary="Dividir un fragmento", response_model=TranscriptChangeResponse)
 def split_job_segment(
     job_id: str,
     segment_id: int,
@@ -491,7 +491,7 @@ def split_job_segment(
     return _transcript_change(job_id, result, segment_ids=[p.id for p in parts])
 
 
-@router.get("/{job_id}/export")
+@router.get("/{job_id}/export", summary="Bajar el texto o los subtítulos")
 def export_job(
     job_id: str,
     format: str = Query(default="txt"),
@@ -529,7 +529,7 @@ def export_job(
     )
 
 
-@router.get("/{job_id}/playback")
+@router.get("/{job_id}/playback", summary="Escuchar el audio")
 def stream_playback(
     job_id: str,
     request: Request,
@@ -612,7 +612,7 @@ def stream_playback(
     )
 
 
-@router.get("/{job_id}/peaks", response_model=AudioPeaksResponse)
+@router.get("/{job_id}/peaks", summary="Forma de onda del audio", response_model=AudioPeaksResponse)
 def get_job_peaks(
     job_id: str,
     owner: ApiKey = Depends(require_api_key),
@@ -645,7 +645,7 @@ def get_job_peaks(
     return AudioPeaksResponse.model_validate(payload)
 
 
-@router.get("/{job_id}/frames")
+@router.get("/{job_id}/frames", summary="Ver qué imágenes hay del video")
 def get_job_frames(
     job_id: str,
     owner: ApiKey = Depends(require_api_key),
@@ -663,7 +663,7 @@ def get_job_frames(
     return manifest
 
 
-@router.get("/{job_id}/frames/{index}")
+@router.get("/{job_id}/frames/{index}", summary="Bajar una imagen del video")
 def get_job_frame_image(
     job_id: str,
     index: int,
@@ -691,7 +691,7 @@ def get_job_frame_image(
     )
 
 
-@router.post("/{job_id}/cancel", response_model=JobSummary)
+@router.post("/{job_id}/cancel", summary="Cancelar un trabajo", response_model=JobSummary)
 def cancel_job_endpoint(
     job_id: str,
     owner: ApiKey = Depends(require_api_key),
@@ -704,7 +704,7 @@ def cancel_job_endpoint(
     return job_to_summary(updated)
 
 
-@router.post("/{job_id}/pause", response_model=JobSummary)
+@router.post("/{job_id}/pause", summary="Pausar un trabajo", response_model=JobSummary)
 def pause_job_endpoint(
     job_id: str,
     owner: ApiKey = Depends(require_api_key),
@@ -716,7 +716,7 @@ def pause_job_endpoint(
     return job_to_summary(set_job_paused(session, job, True))
 
 
-@router.post("/{job_id}/resume", response_model=JobSummary)
+@router.post("/{job_id}/resume", summary="Reanudar un trabajo", response_model=JobSummary)
 def resume_job_endpoint(
     job_id: str,
     owner: ApiKey = Depends(require_api_key),
@@ -727,7 +727,7 @@ def resume_job_endpoint(
     return job_to_summary(set_job_paused(session, job, False))
 
 
-@router.post("/{job_id}/retry", response_model=JobSummary, status_code=202)
+@router.post("/{job_id}/retry", summary="Reintentar un trabajo", response_model=JobSummary, status_code=202)
 def retry_job_endpoint(
     job_id: str,
     owner: ApiKey = Depends(require_api_key),
@@ -740,7 +740,7 @@ def retry_job_endpoint(
     return job_to_summary(updated)
 
 
-@router.delete("/{job_id}", status_code=204)
+@router.delete("/{job_id}", summary="Borrar un trabajo", status_code=204)
 def delete_job(
     job_id: str,
     owner: ApiKey = Depends(require_api_key),

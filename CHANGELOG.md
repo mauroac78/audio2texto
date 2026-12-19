@@ -3,6 +3,16 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
+## Sin publicar
+
+### Novedades
+
+- [Guía de la API](docs/api.md): cómo mandar un audio y recibir el texto desde otra aplicación, con ejemplos para copiar.
+
+### Arreglos
+
+- La página `/docs`, con la lista de pedidos de la API y un formulario para probarlos, no cargaba. Ahora carga, está en español y sus archivos salen de la propia instalación.
+
 ## [0.10.3] - 2026-12-19
 
 Detalle visual en la pantalla de ingreso.
