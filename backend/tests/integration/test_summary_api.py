@@ -30,7 +30,7 @@ class FakeService:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 outer.requests.append({"path": self.path, "auth": self.headers["Authorization"], "body": body})
                 content = {"resumen": f"Resumen {len(outer.requests)}", "puntos": [{"punto": "Uno", "minuto": "0:00"}],
-                           "tareas": [], "descripcion": f"Descripción {len(outer.requests)}"}
+                           "respuesta": f"Respuesta {len(outer.requests)}", "descripcion": f"Descripción {len(outer.requests)}"}
                 data = json.dumps({"choices": [{"message": {"content": json.dumps(content)}}]}).encode()
                 self.send_response(outer.status)
                 self.send_header("Content-Length", str(len(data)))
@@ -131,18 +131,28 @@ def test_summary_is_saved_goes_stale_and_is_written_again(tmp_path: Path, servic
 
         assert listed() == "Descripción 3"
 
+        # Asking for something else writes it again; the same request, or none given, is not charged
+        asked = client.post(url, headers=headers, json={"request": "  Un correo  "}).json()["summary"]
+        assert (asked["request"], asked["answer"], asked["overview"]) == ("Un correo", "Respuesta 4", "Resumen 4")
+        for same in ({}, {"request": "Un correo"}):
+            assert client.post(url, headers=headers, json=same).json()["summary"] == asked
+        assert len(service.requests) == 4
+        assert client.post(url, headers=headers, json={"request": "x" * 2001}).status_code == 422
+        back = client.post(url, headers=headers, json={"request": ""}).json()["summary"]
+        assert (back["request"], back["answer"]) == ("", None)
+
         # One written before the list showed it gets there when it is opened
         with app.state.session_factory() as s:
             s.get(Job, job_id).summary_brief = None
             s.commit()
         assert client.get(url, headers=headers).status_code == 200
-        assert listed() == "Descripción 3"
+        assert listed() == "Descripción 5"
 
         # A failure keeps the saved one, and is never a 401 (it would sign the person out)
         service.status = 401
         failed = client.post(url, headers=headers, json={"force": True})
         assert (failed.status_code, failed.json()["error"]["code"]) == (502, "SUMMARY_KEY_REJECTED")
-        assert client.get(url, headers=headers).json()["summary"]["overview"] == "Resumen 3"
+        assert client.get(url, headers=headers).json()["summary"]["overview"] == "Resumen 5"
 
         # Another person cannot see it nor pay for it
         other = client.post("/api/v1/admin/keys", headers=headers, json={"label": "otra"}).json()

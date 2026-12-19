@@ -3,6 +3,20 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
+## Sin publicar
+
+### Nuevo
+
+- **Pedile lo que quieras al resumen.** Un cuadro de texto permite pedir cualquier cosa sobre la transcripción: un correo, las preguntas sin responder, todo lo que se dijo de un tema. Viene con las tareas y los acuerdos ya escrito, y se puede cambiar o borrar.
+  - Lo básico viene siempre, en español: el párrafo, los puntos principales con su minuto y la descripción para la lista.
+  - Los minutos de la respuesta también se pueden tocar para escuchar.
+  - Con un resumen ya hecho, «Pedir otra cosa» lo reemplaza. Los resúmenes anteriores se siguen viendo igual.
+
+### Cambios
+
+- Se espera hasta 2 minutos la respuesta de DeepSeek (antes, 1), porque un pedido largo tarda más.
+- Si lo pedido no entra en una respuesta, avisa en lugar de volver a intentarlo y cobrarlo dos veces.
+
 ## [0.9.1] - 2026-12-19
 
 «Acerca de» al día y documentación más simple.

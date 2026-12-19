@@ -107,7 +107,7 @@ Para volver a una versión anterior que no tenga migraciones de por medio, hacé
 
 ## 6. Resúmenes con DeepSeek (opcional)
 
-Con una clave de DeepSeek, cada transcripción terminada tiene un botón **Resumen**: un párrafo, los puntos principales y las tareas o acuerdos. No hace falta crear nada más en Modal.
+Con una clave de DeepSeek, cada transcripción terminada tiene un botón **Resumen**: un párrafo, los puntos principales con su minuto y lo que se le pida en un cuadro (viene con las tareas y los acuerdos). No hace falta crear nada más en Modal.
 
 1. Creá una clave en [platform.deepseek.com](https://platform.deepseek.com/api_keys) y cargale saldo a esa cuenta.
 2. En Modal, abrí **Secrets → a2t-secretos → Edit** y agregá `DEEPSEEK_API_KEY` con esa clave. No toques las demás.
@@ -115,7 +115,7 @@ Con una clave de DeepSeek, cada transcripción terminada tiene un botón **Resum
 
 Qué tener en cuenta:
 
-- Al tocar «Resumir» se manda a DeepSeek **el texto** de esa transcripción, con los nombres de los hablantes. El audio y el nombre del archivo no se mandan. Si nadie lo toca, no se manda nada.
+- Al tocar «Resumir» se manda a DeepSeek **el texto** de esa transcripción, con los nombres de los hablantes, y lo que se pidió. El audio y el nombre del archivo no se mandan. Si nadie lo toca, no se manda nada.
 - Lo paga tu cuenta de DeepSeek, también cuando lo usa otra persona con su clave de Audio2text. El resumen queda guardado: volver a abrirlo no cuesta nada.
 - Para apagarlo, borrá `DEEPSEEK_API_KEY` del Secret y publicá de nuevo.
 - Para usar otro servicio compatible con OpenAI, agregá también `SUMMARY_BASE_URL` y `SUMMARY_MODEL`.

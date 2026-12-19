@@ -2195,6 +2195,8 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
               state={summary.state}
               provider={summaryProvider}
               title={detail.original_filename}
+              request={summary.request}
+              onRequestChange={summary.setRequest}
               onGenerate={(force) => void summary.generate(force)}
               onReload={() => void summary.load()}
               onSeek={playbackUrl !== null ? (t) => seekTo(t, true) : undefined}

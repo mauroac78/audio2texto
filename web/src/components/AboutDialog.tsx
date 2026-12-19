@@ -51,7 +51,7 @@ function features(summaryProvider: string | null | undefined): Array<[string, st
     ["Distingue las voces", "y muestra quién habla en cada momento. Podés ponerles nombre, unirlas o separarlas."],
     ["Traduce", "el texto y lo muestra junto al original."],
     ...(summaryProvider
-      ? ([["Resume", "cada grabación: los puntos principales y las tareas, con el minuto para escucharlos."]] as Array<
+      ? ([["Resume", "cada grabación, con los puntos principales y el minuto para escucharlos, y te responde lo que le pidas sobre el texto."]] as Array<
           [string, string]
         >)
       : []),
@@ -175,7 +175,7 @@ export function AboutDialog({ open, systemStatus, deployment = "local", onClose 
                 ) : null}
                 {systemStatus?.summary_provider && (
                   <p>
-                    Solo si alguien toca «Resumir», el texto de esa transcripción se manda a {systemStatus.summary_provider}{" "}
+                    Solo si alguien toca «Resumir», el texto de esa transcripción y lo que se pida se mandan a {systemStatus.summary_provider}{" "}
                     para escribir el resumen. El audio y el nombre del archivo no se mandan.
                   </p>
                 )}

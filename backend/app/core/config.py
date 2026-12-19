@@ -109,7 +109,7 @@ class Settings(BaseSettings):
     deepseek_api_key: str | None = Field(default=None, repr=False)
     summary_base_url: str = Field(default="https://api.deepseek.com", pattern="^https?://")
     summary_model: str = Field(default="deepseek-flash", min_length=1)
-    summary_timeout_seconds: float = Field(default=60.0, gt=0)
+    summary_timeout_seconds: float = Field(default=120.0, gt=0)
 
     # Subtitles
     sub_max_chars_per_line: int = Field(default=42)

@@ -85,9 +85,9 @@ describe("AboutDialog", () => {
   it("lists the summaries only where they are set up, saying who writes them", () => {
     render();
     expect(host.textContent).not.toContain("Los resúmenes los escribe");
-    expect(host.textContent).not.toContain("con el minuto para escucharlos");
+    expect(host.textContent).not.toContain("el minuto para escucharlos");
     act(() => root.render(<AboutDialog open systemStatus={{ ...status, summary_provider: "DeepSeek" }} onClose={vi.fn()} />));
-    expect(host.textContent).toContain("con el minuto para escucharlos");
+    expect(host.textContent).toContain("el minuto para escucharlos");
     expect(host.textContent).toContain("Los resúmenes los escribe DeepSeek.");
   });
 
