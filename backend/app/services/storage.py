@@ -71,6 +71,9 @@ class StorageService:
         path.parent.mkdir(parents=True, exist_ok=True)
         return path
 
+    def job_summary_path(self, job_id: str) -> Path:
+        return self.job_dir(job_id) / "summary.json"
+
     def job_playback_path(self, job_id: str) -> Path:
         path = self.job_dir(job_id) / "playback.opus"
         path.parent.mkdir(parents=True, exist_ok=True)

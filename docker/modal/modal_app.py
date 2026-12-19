@@ -20,6 +20,7 @@ El Secret ``a2t-secretos`` (lo crea el dueño en Modal, nunca pasa por el reposi
     DATABASE_URL_DIRECT  la directa, sin «-pooler» (la de las migraciones)
     HF_TOKEN             token de Hugging Face (para descargar pyannote)
     BOOTSTRAP_API_KEY    la clave del administrador, generada en la PC del dueño
+    DEEPSEEK_API_KEY     opcional: con ella aparece «Resumen» en cada transcripción
 """
 
 from __future__ import annotations
@@ -253,6 +254,7 @@ def check_secret() -> dict:
     out["directa_igual_salvo_pooler"] = bool(direct) and pooled.replace("-pooler.", ".") == direct
     out["clave_empieza_con_a2t"] = os.environ.get("BOOTSTRAP_API_KEY", "").startswith("a2t_")
     out["clave_largo_ok"] = len(os.environ.get("BOOTSTRAP_API_KEY", "")) >= 32
+    out["resumenes_configurados"] = bool(os.environ.get("DEEPSEEK_API_KEY", "").strip())
     out["hf_token_empieza_con_hf"] = os.environ.get("HF_TOKEN", "").startswith("hf_")
     for label, url in (("base_pooled", pooled), ("base_directa", direct)):
         if not url:

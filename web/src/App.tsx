@@ -308,6 +308,7 @@ export function App() {
             client={client}
             jobId={selectedJobId}
             theme={theme}
+            summaryProvider={systemStatus?.summary_provider ?? null}
             onBackToJobs={() => navigate("jobs")}
             onOpenMetrics={setMetricsJobId}
             onPlayingChange={setEditorPlaying}

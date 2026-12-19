@@ -100,7 +100,7 @@ describe("LoginView: where the recordings are processed", () => {
 
   it("promises this server when it runs locally", () => {
     act(() => root.render(<LoginView onLogin={() => {}} deployment="local" />));
-    expect(notice()).toBe("Tus grabaciones se procesan en este servidor, sin enviarse a servicios en la nube.");
+    expect(notice()).toBe("Tus grabaciones se procesan en este servidor: el audio no se manda a servicios en la nube.");
   });
 
   it("warns that Modal processes them and the administrator sees every job", () => {

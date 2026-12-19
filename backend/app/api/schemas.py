@@ -329,3 +329,29 @@ class AudioPeaksResponse(BaseModel):
     peaks_per_second: float
     duration_seconds: float
     peaks: list[float]
+
+
+class SummaryAction(BaseModel):
+    text: str
+    owner: str | None = None
+    due: str | None = None
+
+
+class TranscriptSummary(BaseModel):
+    overview: str
+    points: list[str]
+    actions: list[SummaryAction]
+    provider: str | None = None
+    model: str
+    created_at: str
+
+
+class SummaryRequest(BaseModel):
+    # Write it again even if the saved one is up to date
+    force: bool = False
+
+
+class SummaryResponse(BaseModel):
+    summary: TranscriptSummary | None
+    # The text or the names changed after the summary was written
+    stale: bool

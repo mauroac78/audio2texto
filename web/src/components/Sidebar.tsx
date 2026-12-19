@@ -73,11 +73,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
   // The drawer on small screens always shows labels
   const collapsed = collapsedProp && !mobileOpen;
   const onModal = systemStatus?.deployment === "modal";
-  const whereTitle = onModal ? "En la nube" : "Sin nube";
-  const whereText = onModal ? "Los audios se procesan en servidores de Modal" : "Todo se procesa en este servidor";
+  // With summaries set up the text of a transcript can leave the server; the audio never does
+  const withSummaries = Boolean(systemStatus?.summary_provider);
+  const whereTitle = onModal ? "En la nube" : withSummaries ? "En este servidor" : "Sin nube";
+  const whereText = onModal
+    ? "Los audios se procesan en servidores de Modal"
+    : withSummaries
+    ? "Los audios no salen de acá"
+    : "Todo se procesa en este servidor";
   const WhereIcon = onModal ? IconInfo : IconShield;
   const whereLabel = onModal
     ? "En la nube: los audios se procesan en servidores de Modal"
+    : withSummaries
+    ? "En este servidor: los audios no salen de acá"
     : "Sin nube: todo se procesa en este servidor";
 
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);

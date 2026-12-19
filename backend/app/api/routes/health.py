@@ -23,6 +23,7 @@ from app.pipeline.media import get_ffmpeg_version
 from app.queue.base import JobQueue
 from app.services.app_settings import is_queue_paused
 from app.services.storage import StorageService
+from app.services.summary import summary_provider
 from app.version import app_version
 
 router = APIRouter(tags=["system"])
@@ -64,6 +65,8 @@ def system_status(
         "key_label": key.label,
         "deployment": settings.deployment,
         "upload_channels": settings.upload_channels,
+        # Who writes the summaries (the text is sent there), or null when they are not set up
+        "summary_provider": summary_provider(settings),
         "capabilities": model_manager.get_capabilities(),
         "licenses": model_manager.get_license_summary(),
     }

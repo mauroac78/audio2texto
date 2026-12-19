@@ -51,6 +51,10 @@ services:
       RATE_LIMIT_WRITE_PER_MINUTE: ${RATE_LIMIT_WRITE_PER_MINUTE:-120}
       RATE_LIMIT_CHUNK_PER_MINUTE: ${RATE_LIMIT_CHUNK_PER_MINUTE:-600}
       TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-false}
+      # Opcional: con una clave aparece «Resumen» en cada transcripción
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      SUMMARY_BASE_URL: ${SUMMARY_BASE_URL:-https://api.deepseek.com}
+      SUMMARY_MODEL: ${SUMMARY_MODEL:-deepseek-flash}
     ports:
       - "${API_BIND_IP:-127.0.0.1}:${API_PORT:-8000}:8000"
     volumes:

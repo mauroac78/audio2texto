@@ -21,6 +21,7 @@ BODIES = {
     ("POST", "/speakers/merge"): {"from": "a", "into": "b"},
     ("POST", "/speakers/merge/undo"): {"from": "a"},
     ("POST", "/speakers"): {"name": "Ana"},
+    ("POST", "/summary"): {},
     ("PATCH", "/segments/{segment_id}"): {"text": "hola"},
     ("POST", "/segments/{segment_id}/split"): {"from_word": 0, "to_word": 0, "speaker": "a"},
 }

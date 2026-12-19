@@ -156,7 +156,26 @@ docker compose -p audio2text -f app\docker\docker-compose.yml --env-file app\doc
 
 > El instalador descarga el código de `master` (o de la rama indicada): los cambios de Docker que necesita tienen que estar en esa rama.
 
-## 7. Actualizar una instalación y volver a la versión anterior
+## 7. Resúmenes con DeepSeek (opcional)
+
+Con una clave de DeepSeek, cada transcripción terminada tiene un botón **Resumen**. Al usarlo se manda a DeepSeek el texto de esa transcripción, con los nombres de los hablantes; el audio y el nombre del archivo, no. Lo cobra DeepSeek en tu cuenta, y el resumen queda guardado.
+
+1. Abrí la configuración con el Bloc de notas (en la instalación de Windows; si elegiste otra carpeta, cambiá la ruta):
+
+   ```powershell
+   notepad C:\Audio2text\app\docker\.env
+   ```
+
+2. Agregá una línea con tu clave, sin comillas ni espacios, y guardá: `DEEPSEEK_API_KEY=tu_clave`. El actualizador la conserva.
+3. Aplicá el cambio:
+
+   ```powershell
+   docker compose -p audio2text -f C:\Audio2text\app\docker\docker-compose.yml --env-file C:\Audio2text\app\docker\.env up -d api
+   ```
+
+Para apagarlo, dejá la línea vacía (`DEEPSEEK_API_KEY=`) y repetí el paso 3. Con `SUMMARY_BASE_URL` y `SUMMARY_MODEL` se puede usar otro servicio compatible con OpenAI.
+
+## 8. Actualizar una instalación y volver a la versión anterior
 
 Para pasar una instalación hecha con el instalador a una versión publicada en [GitHub Releases](https://github.com/mauroac78/audio2texto/releases). Diseño completo: [spec del actualizador](superpowers/specs/2026-12-13-actualizador-design.md).
 

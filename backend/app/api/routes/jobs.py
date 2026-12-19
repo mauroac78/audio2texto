@@ -34,6 +34,8 @@ from app.api.schemas import (
     SpeakerMergeUndoRequest,
     SpeakerNamesUpdateRequest,
     SpeakerNamesUpdateResponse,
+    SummaryRequest,
+    SummaryResponse,
     TranscriptChangeResponse,
 )
 from app.core.config import Settings
@@ -60,6 +62,14 @@ from app.services.jobs import (
     set_job_paused,
 )
 from app.services.storage import StorageService
+from app.services.summary import (
+    generate_summary,
+    one_summary_at_a_time,
+    read_summary,
+    source_hash,
+    transcript_for_summary,
+    write_summary,
+)
 from app.services.transcript_edits import (
     apply_segment_update,
     count_edited_segments,
@@ -222,6 +232,54 @@ def _completed_result_path(job_id: str, job: Any, storage: StorageService) -> An
         )
     storage.ensure_job_local(job.id)
     return storage.from_relpath(job.result_relpath)
+
+
+@router.get("/{job_id}/summary", response_model=SummaryResponse)
+def get_job_summary(
+    job_id: str,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    storage: StorageService = Depends(get_storage),
+) -> SummaryResponse:
+    job = get_job_or_404(session, job_id, owner, settings)
+    result_path = _completed_result_path(job_id, job, storage)
+    saved = read_summary(storage.job_summary_path(job.id))
+    if saved is None:
+        return SummaryResponse(summary=None, stale=False)
+    current = source_hash(transcript_for_summary(read_result_json(result_path)))
+    return SummaryResponse(summary=saved, stale=saved.get("source_hash") != current)
+
+
+@router.post("/{job_id}/summary", response_model=SummaryResponse)
+def create_job_summary(
+    job_id: str,
+    body: SummaryRequest,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    storage: StorageService = Depends(get_storage),
+) -> SummaryResponse:
+    """Write (and keep) the summary. An up-to-date one is returned as it is, unless ``force``."""
+    job = get_job_or_404(session, job_id, owner, settings)
+    result_path = _completed_result_path(job_id, job, storage)
+    # The answer takes a while: do not hold a database connection meanwhile
+    session.close()
+    with one_summary_at_a_time(job_id):
+        transcript = transcript_for_summary(read_result_json(result_path))
+        if not transcript:
+            raise AppError("SUMMARY_NO_TEXT", "This transcript has no text to summarize.", status_code=409)
+        path = storage.job_summary_path(job_id)
+        saved = read_summary(path)
+        if saved is None or body.force or saved.get("source_hash") != source_hash(transcript):
+            saved = generate_summary(settings, transcript)
+            if not result_path.is_file():
+                raise AppError("NOT_FOUND", f"Job '{job_id}' was deleted.", status_code=404)
+            write_summary(path, saved)
+            storage.publish(path)
+        # Someone may have corrected the text while the summary was being written
+        current = source_hash(transcript_for_summary(read_result_json(result_path)))
+    return SummaryResponse(summary=saved, stale=saved.get("source_hash") != current)
 
 
 @router.patch("/{job_id}/speakers", response_model=SpeakerNamesUpdateResponse)

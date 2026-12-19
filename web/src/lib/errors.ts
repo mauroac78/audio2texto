@@ -57,6 +57,15 @@ const MESSAGES: Record<string, string> = {
   INTERNAL_ERROR: `Algo falló en el servidor. Reintentá; si se repite, ${ADMIN}.`,
   VALIDATION_ERROR: "Alguna opción no es válida. Revisá el formulario y probá de nuevo.",
   IDEMPOTENCY_CONFLICT: "Esa acción ya se estaba procesando. Actualizá para ver el resultado.",
+  SUMMARY_NOT_CONFIGURED: `Los resúmenes no están configurados en este servidor; ${ADMIN}.`,
+  SUMMARY_KEY_REJECTED: `El servicio que hace los resúmenes no aceptó la clave; ${ADMIN}.`,
+  SUMMARY_NO_BALANCE: `La cuenta del servicio que hace los resúmenes se quedó sin saldo; ${ADMIN}.`,
+  SUMMARY_PROVIDER_BUSY: "El servicio que hace los resúmenes está muy ocupado. Probá de nuevo en un rato.",
+  SUMMARY_TIMEOUT: "El servicio que hace los resúmenes tardó demasiado en responder. Probá de nuevo.",
+  SUMMARY_UNREACHABLE: "No se pudo conectar con el servicio que hace los resúmenes. Revisá que el servidor tenga internet y probá de nuevo.",
+  SUMMARY_FAILED: "El servicio que hace los resúmenes no pudo hacerlo. Probá de nuevo.",
+  SUMMARY_IN_PROGRESS: "Ya se está haciendo un resumen de esta transcripción. Esperá unos segundos y volvé a abrirlo.",
+  SUMMARY_NO_TEXT: "Esta transcripción no tiene texto para resumir.",
   DEDUP_NOT_FOUND: "El resultado anterior ya no está disponible; se va a procesar de nuevo.",
 };
 

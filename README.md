@@ -2,7 +2,7 @@
 
 Plataforma privada y **100 % operativa offline** (una vez descargados los modelos) para transcribir audio y video local (desde minutos hasta grabaciones de varias horas), detectar automáticamente el idioma, identificar hablantes (diarización), traducir por bloques con contexto y exportar en `.txt`, `.srt`, `.vtt` y `.json`.
 
-> **Versión 0.7.2** ([registro de cambios](CHANGELOG.md)): pantalla nueva para el instalador y el actualizador de Windows. La 0.7.1 arregló «Actualizar Audio2text», que fallaba desde el menú Inicio. La 0.7.0 trajo publicación opcional en Modal, reanudar desde la última etapa terminada, porcentaje que avanza en todas las etapas y subidas que se recuperan solas de un corte. La 0.6.0 trajo administrador y pantalla de Usuarios, trabajos privados por clave, y pausar y reanudar transcripciones o todo el procesamiento. La 0.5.1 arregló el formulario que quedaba tapado en la vista por fragmentos. La 0.5.0 trajo el editor pulido, con más espacio para el texto, deshacer en todas las correcciones, qué se corrigió a la vista, mejor uso con teclado y la identidad del logo en toda la app. La 0.4.0 trajo el traductor de mejor calidad (Hy-MT3) y su elección en cada transcripción. La 0.3 trajo el actualizador con respaldo y vuelta atrás automática. La 0.2.0 trajo la corrección a mano en el editor, las acciones sobre el texto seleccionado y el cambio de la cantidad de voces.
+> **Versión 0.8.0** ([registro de cambios](CHANGELOG.md)): resúmenes opcionales con tu cuenta de DeepSeek. La 0.7.2 trajo una pantalla nueva para el instalador y el actualizador de Windows. La 0.7.1 arregló «Actualizar Audio2text», que fallaba desde el menú Inicio. La 0.7.0 trajo publicación opcional en Modal, reanudar desde la última etapa terminada, porcentaje que avanza en todas las etapas y subidas que se recuperan solas de un corte. La 0.6.0 trajo administrador y pantalla de Usuarios, trabajos privados por clave, y pausar y reanudar transcripciones o todo el procesamiento. La 0.5.1 arregló el formulario que quedaba tapado en la vista por fragmentos. La 0.5.0 trajo el editor pulido, con más espacio para el texto, deshacer en todas las correcciones, qué se corrigió a la vista, mejor uso con teclado y la identidad del logo en toda la app. La 0.4.0 trajo el traductor de mejor calidad (Hy-MT3) y su elección en cada transcripción. La 0.3 trajo el actualizador con respaldo y vuelta atrás automática. La 0.2.0 trajo la corrección a mano en el editor, las acciones sobre el texto seleccionado y el cambio de la cantidad de voces.
 >
 > **Estado actual:** **Etapa 1 + Etapa 2 completas (Docker, PostgreSQL, Rate Limiting, Google Colab e instalador de Windows)** — Web + API REST `/api/v1` + Worker local o en contenedores (`SQLite` / `PostgreSQL`) con ASR (`faster-whisper`), diarización (`pyannote-community-1` por defecto, `pyannote-3.1` opcional), traducción elegible por transcripción (`Hy-MT3` en GPU, `Argos OPUS-MT` / `CTranslate2`), suite de benchmarks local, notebook GPU en Colab e instalador de un solo archivo para Windows (Docker, GPU NVIDIA o CPU) con actualizador y vuelta atrás, probado en una RTX 5080.
 
@@ -10,7 +10,7 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 
 ## Tabla de contenidos
 
-1. [Qué está implementado hoy (versión 0.7.2)](#qué-está-implementado-hoy-versión-072)
+1. [Qué está implementado hoy (versión 0.8.0)](#qué-está-implementado-hoy-versión-080)
 2. [Arquitectura y estructura del proyecto](#arquitectura-y-estructura-del-proyecto)
 3. [Cómo reproducirlo en otra computadora](#cómo-reproducirlo-en-otra-computadora)
    - [Requisitos previos](#requisitos-previos)
@@ -29,7 +29,7 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 
 ---
 
-## Qué está implementado hoy (versión 0.7.2)
+## Qué está implementado hoy (versión 0.8.0)
 
 ### Hito 1A — Núcleo backend y pipeline ASR
 - API REST versionada bajo `/api/v1` (`FastAPI`) con autenticación `X-API-Key` (claves `a2t_...` almacenadas como hash SHA-256), `GET /api/v1/health`, `GET /api/v1/system/status` y manejo uniforme de errores (`VALIDATION_ERROR`, `MODEL_NOT_ALLOWED`, `INSUFFICIENT_STORAGE`, etc.).
@@ -114,6 +114,11 @@ Plataforma privada y **100 % operativa offline** (una vez descargados los modelo
 - **Porcentaje:** avanza también al identificar hablantes y al traducir.
 - **Final más corto:** el audio para escuchar se prepara mientras se transcribe. Si no se puede preparar, el texto se conserva (`PLAYBACK_FAILED` como aviso).
 - **Subidas:** cada trozo se reintenta solo. Con `UPLOAD_CHANNELS` (0 por defecto, 8 en Modal) el navegador sube por varios WebSockets a la vez; necesita un solo proceso web.
+
+### Versión 0.8.0 — Resúmenes
+
+- Botón **Resumen** en cada transcripción terminada: un párrafo, los puntos principales y las tareas o acuerdos, en español. Queda guardado y avisa si después se corrige el texto.
+- Es opcional: aparece solo con una clave de DeepSeek (`DEEPSEEK_API_KEY`). Se manda el texto, nunca el audio, y solo al tocar «Resumir» ([cómo se configura](docs/deployment.md#7-resúmenes-con-deepseek-opcional)).
 
 ### Versión 0.7.2 — Pantalla nueva del instalador y el actualizador
 
@@ -269,6 +274,7 @@ Ajustá según la PC destino:
 | `HF_TOKEN` | `hf_...` | `hf_...` | Solo para descargar los modelos de `pyannote` (no se usa en ejecución) |
 | `DEFAULT_DIARIZATION_MODEL` | `pyannote-community-1` | `pyannote-community-1` | O `pyannote-3.1` |
 | `TRANSLATOR_BACKEND` | `argos` | `hymt3` (o `argos`) | Traductor elegido por defecto; cada transcripción puede elegir entre los descargados |
+| `DEEPSEEK_API_KEY` | *(vacía)* | *(vacía)* | Opcional: habilita «Resumen» en cada transcripción. Al usarlo se manda el texto, nunca el audio, a DeepSeek ([cómo se configura](docs/deployment.md#7-resúmenes-con-deepseek-opcional)) |
 | `KEEP_PLAYBACK_AUDIO` | `false` (o `true` para reproductor web) | `false` / `true` | Guarda copia Opus 32 kbps |
 
 ---

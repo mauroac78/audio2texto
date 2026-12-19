@@ -231,6 +231,21 @@ export interface JobResult {
 /** Where the server runs: on Modal audios are processed in Modal's servers, not on this computer. */
 export type Deployment = "local" | "modal";
 
+export interface TranscriptSummary {
+  overview: string;
+  points: string[];
+  actions: Array<{ text: string; owner: string | null; due: string | null }>;
+  provider: string | null;
+  model: string;
+  created_at: string;
+}
+
+export interface SummaryResponse {
+  summary: TranscriptSummary | null;
+  /** The text or the names changed after the summary was written. */
+  stale: boolean;
+}
+
 export interface ServerHealth {
   status: string;
   version: string;
@@ -271,6 +286,8 @@ export interface SystemStatus {
   deployment?: Deployment;
   /** Connections to open at once for an upload (absent or 0: one chunk after another). */
   upload_channels?: number;
+  /** Who writes the summaries; null (or absent on older servers) when they are not set up. */
+  summary_provider?: string | null;
   capabilities: {
     asr_models_allowed: string[];
     asr_models_cached: string[];
@@ -434,6 +451,20 @@ export class Audio2TextClient {
 
   getJob(jobId: string): Promise<JobDetail> {
     return this.request(`/jobs/${jobId}`);
+  }
+
+  /** The saved summary, if there is one. Sends nothing outside the server. */
+  getSummary(jobId: string): Promise<SummaryResponse> {
+    return this.request(`/jobs/${jobId}/summary`);
+  }
+
+  /** Writes the summary with the outside service; `force` replaces one that is up to date. */
+  createSummary(jobId: string, force = false): Promise<SummaryResponse> {
+    return this.request(`/jobs/${jobId}/summary`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ force }),
+    });
   }
 
   getJobResult(jobId: string, includeWords = false): Promise<JobResult> {
