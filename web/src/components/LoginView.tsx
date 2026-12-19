@@ -202,7 +202,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           </div>
         </div>
 
-        <footer className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-1 text-xs text-ink-600 dark:text-ink-400">
+        <footer className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 px-1 text-center text-xs text-ink-600 dark:text-ink-400">
           <span>
             Servidor: <span className="font-mono">{host}</span>
           </span>

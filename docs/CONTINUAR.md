@@ -14,7 +14,7 @@ Este archivo está en un repositorio público: acá no van claves, contraseñas 
 - **0.9.0:** minutos en el resumen, y en la lista la marca «Con resumen» y la descripción al pasar el mouse. Trae la migración `0005_job_summary_brief`.
 - **0.9.1:** «Acerca de» con novedades (`web/src/lib/releaseNotes.ts`), README corto y guía de desarrollo.
 - **0.10.0:** cuadro para pedir lo que se quiera en el resumen (`request` y `answer` en `summary.json`). Sin migraciones.
-- **0.10.1:** pantalla de ingreso sin comandos para crear claves.
+- **0.10.1 y 0.10.2:** pantalla de ingreso sin comandos para crear claves y con el pie centrado.
 - De la 0.7.0 quedó sin probar: el porcentaje con los traductores que no son Hy-MT3 (modelos reales). La actualización de una instalación con Docker se probó el 2026-12-19, de la 0.6.0 a la 0.7.1.
 - Quedó sin probar a mano: los trabajos privados con dos claves. Los cubren tests de integración.
 - Diseño: [spec](superpowers/specs/2026-12-17-administrador-y-modal-design.md) y [plan](superpowers/plans/2026-12-17-administrador.md).

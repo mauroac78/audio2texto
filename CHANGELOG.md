@@ -3,6 +3,23 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
+## [0.10.2] - 2026-12-19
+
+Detalle visual en la pantalla de ingreso.
+
+### Cambios
+
+- El pie de la pantalla de ingreso (servidor y «Acerca de») queda centrado.
+
+### Para quien actualiza
+
+- No hay migraciones de base de datos ni modelos nuevos para bajar.
+- **Desde la 0.7.0 o una anterior, no uses el acceso del menú Inicio:** falla. Corré este comando en PowerShell (si instalaste en otra carpeta, cambiá la ruta):
+
+  ```powershell
+  Set-Location C:\; & "C:\Audio2text\app\install\Actualizar-Audio2text.bat" -Update
+  ```
+
 ## [0.10.1] - 2026-12-19
 
 Pantalla de ingreso más simple.
