@@ -8,6 +8,7 @@ Este archivo está en un repositorio público: acá no van claves, contraseñas 
 - **Parte 1, administrador: publicada como 0.6.0** (unida a `master`). Rol de administrador, pantalla **Usuarios**, trabajos privados con `SCOPE_JOBS_BY_KEY=true` y pausar o reanudar trabajos y el procesamiento. Detalle en [CHANGELOG.md](../CHANGELOG.md).
 - Probada en una instalación real con Docker, GPU y PostgreSQL: la migración `0004_admin_and_pause` se aplicó y siguieron todas las transcripciones.
 - **Parte 2, publicar en Modal: publicada como 0.7.0** (unida a `master`, [PR 11](https://github.com/mauroac78/audio2texto/pull/11)). Cómo se publica en Modal: [modal.md](modal.md). Mediciones y decisiones: [plan](superpowers/plans/2026-12-18-modal.md).
+- **0.7.1:** arregla el actualizador, que fallaba desde el menú Inicio. Para pasar a ella desde una versión anterior se usa el comando del [registro de cambios](../CHANGELOG.md).
 - De la 0.7.0 quedó sin probar: el porcentaje con los traductores que no son Hy-MT3 (modelos reales) y la actualización de una instalación con Docker.
 - Quedó sin probar a mano: los trabajos privados con dos claves. Los cubren tests de integración.
 - Diseño: [spec](superpowers/specs/2026-12-17-administrador-y-modal-design.md) y [plan](superpowers/plans/2026-12-17-administrador.md).

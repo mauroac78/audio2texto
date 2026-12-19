@@ -188,6 +188,8 @@ No actualiza si hay una transcripción procesándose: avisa y termina sin tocar 
 .\Actualizar-Audio2text.bat -Update -Ref mi-rama
 ```
 
+> **Hasta la 0.7.0, el acceso del menú Inicio falla** («No se puede mover el elemento porque está en uso»). Para salir de esas versiones, corré `Set-Location C:\; & "C:\Audio2text\app\install\Actualizar-Audio2text.bat" -Update` en PowerShell.
+
 > Una instalación 0.2.0 o anterior no tiene el actualizador en su carpeta: bajá [Actualizar-Audio2text.bat](../install/Actualizar-Audio2text.bat) y ejecutalo; descarga el resto de `master`. Desde la 0.3.0, el acceso del menú Inicio queda creado y se mantiene en cada actualización.
 
 **Publicar una versión** (para que el actualizador la ofrezca):
