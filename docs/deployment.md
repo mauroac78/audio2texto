@@ -213,7 +213,20 @@ No actualiza si hay una transcripción procesándose: avisa y termina sin tocar 
 
 **Publicar una versión** (para que el actualizador la ofrezca):
 
-1. Subir el número en `backend/pyproject.toml` y `web/package.json` (la API y la web lo leen de ahí) y agregar la entrada en `CHANGELOG.md`.
+1. Subir el número en `backend/pyproject.toml` y `web/package.json` (la API y la web lo leen de ahí) agregar la entrada en `CHANGELOG.md` y contar lo nuevo, en palabras simples, en `web/src/lib/releaseNotes.ts` (es lo que muestra «Acerca de»; una prueba falla si falta). El README no lleva número de versión.
 2. Unir a `master`, crear la etiqueta `vX.Y.Z` sobre el commit unido y publicar el release en GitHub con las notas del `CHANGELOG`. Los borradores y las versiones preliminares no se ofrecen.
 3. Si la app está publicada en Modal, publicarla también ahí: [docs/modal.md](modal.md#5-actualizar).
 
+## 9. Usuarios, administrador y trabajos privados
+
+- **Roles.** Un *administrador* ve, pausa, cancela, edita y borra los trabajos de todos, pausa el procesamiento y crea o anula claves en **Usuarios**. Un *usuario* maneja los suyos. La primera clave de una instalación nueva es de administrador.
+- **Trabajos privados.** Por defecto (`SCOPE_JOBS_BY_KEY=false`) todas las claves ven todos los trabajos. Con `SCOPE_JOBS_BY_KEY=true` en `backend/.env` (o `docker/.env`) y un reinicio, cada clave ve solo los suyos. Los trabajos de una clave anulada los ve solo el administrador.
+- **Si actualizás desde la 0.5.1 o anterior**, tus claves quedan como usuario y no hay ningún administrador. Elegí una, desde `backend/`:
+
+  ```powershell
+  .\.venv\Scripts\python.exe -m app.cli keys list
+  .\.venv\Scripts\python.exe -m app.cli keys set-role <KEY_UUID> admin
+  ```
+
+  Con Docker: `docker compose -f docker/docker-compose.yml exec api python -m app.cli keys set-role <KEY_UUID> admin`.
+- **Pausar** una transcripción que se está procesando la detiene; al reanudar conserva las etapas ya terminadas (texto, hablantes) y rehace la que estaba en curso. Pausar todo el procesamiento deja terminar las que ya empezaron.

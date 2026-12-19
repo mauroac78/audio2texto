@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot, Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SystemStatus } from "../../api/client";
+import { CHANGELOG_URL, RELEASE_NOTES } from "../../lib/releaseNotes";
 import { AboutDialog } from "../AboutDialog";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -71,6 +72,23 @@ describe("AboutDialog", () => {
     render();
     expect(host.querySelector('[role="dialog"]')?.getAttribute("aria-labelledby")).toBe("about-title");
     expect(host.textContent).toContain("se procesan localmente");
+  });
+
+  it("tells what changed in the version in use", () => {
+    render();
+    expect(host.textContent).toContain("Novedades");
+    expect(host.textContent).toContain(`Versión ${RELEASE_NOTES[0].version} · `);
+    for (const change of RELEASE_NOTES[0].changes) expect(host.textContent).toContain(change);
+    expect(Array.from(host.querySelectorAll("a")).map((a) => a.getAttribute("href"))).toContain(CHANGELOG_URL);
+  });
+
+  it("lists the summaries only where they are set up, saying who writes them", () => {
+    render();
+    expect(host.textContent).not.toContain("Los resúmenes los escribe");
+    expect(host.textContent).not.toContain("con el minuto para escucharlos");
+    act(() => root.render(<AboutDialog open systemStatus={{ ...status, summary_provider: "DeepSeek" }} onClose={vi.fn()} />));
+    expect(host.textContent).toContain("con el minuto para escucharlos");
+    expect(host.textContent).toContain("Los resúmenes los escribe DeepSeek.");
   });
 
   it("credits each active model with links to its source and license text", () => {

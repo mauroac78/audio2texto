@@ -3,6 +3,24 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
+## [0.9.1] - 2026-12-19
+
+«Acerca de» al día y documentación más simple.
+
+### Mejoras
+
+- «Acerca de» cuenta todo lo que hace la app hoy y las novedades de las últimas versiones, y la pestaña «Servidor» dice si los resúmenes están configurados.
+- README más corto, pensado para quien llega por primera vez. Lo técnico pasó a la [guía de desarrollo](docs/desarrollo.md).
+
+### Para quien actualiza
+
+- No hay migraciones de base de datos ni modelos nuevos para bajar.
+- **Desde la 0.7.0 o una anterior, no uses el acceso del menú Inicio:** falla. Corré este comando en PowerShell (si instalaste en otra carpeta, cambiá la ruta):
+
+  ```powershell
+  Set-Location C:\; & "C:\Audio2text\app\install\Actualizar-Audio2text.bat" -Update
+  ```
+
 ## [0.9.0] - 2026-12-19
 
 El resumen lleva al audio, y la lista dice de qué va cada grabación.

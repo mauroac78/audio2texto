@@ -3,6 +3,8 @@ import type { Deployment, SystemStatus } from "../api/client";
 import { APP_NAME, APP_VERSION, CATEGORY_LABEL, commercialUseLabel, THIRD_PARTY_SOFTWARE } from "../lib/legal";
 import { Dialog } from "./Dialog";
 import { IconX } from "./icons";
+import { formatDay } from "../lib/format";
+import { CHANGELOG_URL, RELEASE_NOTES } from "../lib/releaseNotes";
 import { translatorName } from "../lib/translators";
 import { btnGhostIcon, focusRing } from "../lib/ui";
 
@@ -40,6 +42,23 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
       <div className="space-y-2 text-sm leading-relaxed text-ink-600 dark:text-ink-300">{children}</div>
     </section>
   );
+}
+
+/** What the app does, one line per thing. The summary is listed only where it is set up. */
+function features(summaryProvider: string | null | undefined): Array<[string, string]> {
+  return [
+    ["Transcribe", "audio y video, desde notas cortas hasta grabaciones de varias horas, y detecta el idioma."],
+    ["Distingue las voces", "y muestra quién habla en cada momento. Podés ponerles nombre, unirlas o separarlas."],
+    ["Traduce", "el texto y lo muestra junto al original."],
+    ...(summaryProvider
+      ? ([["Resume", "cada grabación: los puntos principales y las tareas, con el minuto para escucharlos."]] as Array<
+          [string, string]
+        >)
+      : []),
+    ["Ayuda a revisar", "con el texto que sigue al audio palabra por palabra, lo dudoso señalado y el original siempre guardado."],
+    ["Muestra el video", "en capturas, para ubicar lo que se estaba viendo."],
+    ["Exporta", "en texto, subtítulos (SRT y VTT) y JSON."],
+  ];
 }
 
 export function AboutDialog({ open, systemStatus, deployment = "local", onClose }: AboutDialogProps) {
@@ -110,8 +129,32 @@ export function AboutDialog({ open, systemStatus, deployment = "local", onClose 
             <>
               <Section title="Qué hace">
                 <p>
-                  {APP_NAME} transcribe audio y video, identifica quién habla en cada momento, traduce el texto y
-                  captura imágenes de los videos para ubicar lo que se dice.
+                  {APP_NAME} convierte grabaciones en texto que se puede leer, corregir, buscar y compartir.
+                </p>
+                <ul className="list-disc space-y-1.5 pl-5 marker:text-brand-500">
+                  {features(systemStatus?.summary_provider).map(([name, text]) => (
+                    <li key={name}>
+                      <span className="font-medium text-ink-900 dark:text-white">{name}</span> {text}
+                    </li>
+                  ))}
+                </ul>
+              </Section>
+              <Section title="Novedades">
+                {RELEASE_NOTES.slice(0, 3).map((r) => (
+                  <div key={r.version}>
+                    <p className="font-medium text-ink-900 dark:text-white">
+                      Versión {r.version}{" "}
+                      <span className="font-normal text-ink-600 dark:text-ink-400">· {formatDay(r.date)}</span>
+                    </p>
+                    <ul className="mt-1 list-disc space-y-1 pl-5 marker:text-brand-500">
+                      {r.changes.map((c) => (
+                        <li key={c}>{c}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+                <p>
+                  <ExtLink href={CHANGELOG_URL}>Ver los cambios de todas las versiones</ExtLink>
                 </p>
               </Section>
               <Section title="Privacidad">
@@ -140,8 +183,11 @@ export function AboutDialog({ open, systemStatus, deployment = "local", onClose 
               <Section title="Construido con">
                 <p>
                   Modelos Whisper de OpenAI (convertidos por SYSTRAN y Mobius Labs), modelos de pyannote para
-                  identificar hablantes, Argos Translate con modelos OPUS-MT para traducir y FFmpeg para procesar
-                  audio y video. El detalle de cada licencia está en la pestaña{" "}
+                  identificar hablantes, Argos Translate con modelos OPUS-MT{" "}
+                  {systemStatus?.capabilities.translators?.some((t) => t.id === "hymt3") ? "y Hy-MT3 de Tencent " : ""}
+                  para traducir y FFmpeg para procesar audio y video.
+                  {systemStatus?.summary_provider ? ` Los resúmenes los escribe ${systemStatus.summary_provider}.` : ""} El
+                  detalle de cada licencia está en la pestaña{" "}
                   <button type="button" className={linkClass} onClick={() => setTab("licenses")}>
                     Licencias
                   </button>
@@ -215,8 +261,8 @@ export function AboutDialog({ open, systemStatus, deployment = "local", onClose 
             <>
               <Section title="Resultados generados automáticamente">
                 <p>
-                  Las transcripciones, la identificación de hablantes y las traducciones las genera una inteligencia
-                  artificial y pueden tener errores: palabras mal reconocidas, frases atribuidas a la persona
+                  Las transcripciones, la identificación de hablantes, las traducciones y los resúmenes los genera una
+                  inteligencia artificial y pueden tener errores: palabras mal reconocidas, frases atribuidas a la persona
                   equivocada o traducciones imprecisas. Revisalas antes de usarlas para tomar decisiones, publicarlas
                   o presentarlas en ámbitos legales, médicos o laborales.
                 </p>
@@ -232,7 +278,7 @@ export function AboutDialog({ open, systemStatus, deployment = "local", onClose 
                 <p>
                   Las grabaciones contienen voces y datos personales. En Argentina su tratamiento se rige por la Ley
                   25.326 de Protección de Datos Personales. Guardá solo lo necesario y eliminá los trabajos que ya no
-                  uses: al eliminar un trabajo se borran la transcripción, la traducción, el audio y las capturas.
+                  uses: al eliminar un trabajo se borran la transcripción, la traducción, el resumen, el audio y las capturas.
                 </p>
               </Section>
               <Section title="Licencias de los modelos">
@@ -275,6 +321,7 @@ export function AboutDialog({ open, systemStatus, deployment = "local", onClose 
                         "No disponible"
                       : systemStatus.capabilities.translation_backend,
                   ],
+                  ["Resúmenes", systemStatus.summary_provider || "Sin configurar"],
                   ["Modo offline", systemStatus.capabilities.offline_mode ? "Sí" : "No"],
                 ].map(([k, v]) => (
                   <div
