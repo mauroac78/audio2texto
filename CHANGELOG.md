@@ -14,8 +14,13 @@ Los números siguen [versionado semántico](https://semver.org/lang/es/): el del
 
 ### Cambios
 
+- Los botones del resumen quedan centrados, y el texto, en una columna al medio.
 - Se espera hasta 2 minutos la respuesta de DeepSeek (antes, 1), porque un pedido largo tarda más.
 - Si lo pedido no entra en una respuesta, avisa en lugar de volver a intentarlo y cobrarlo dos veces.
+
+### Arreglos
+
+- En Modal, la pestaña «Servidor» de «Acerca de» decía «CPU · int8», que es donde corre la web. Ahora muestra la placa que transcribe (NVIDIA L4) y cómo trabaja.
 
 ## [0.9.1] - 2026-12-19
 

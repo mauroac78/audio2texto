@@ -153,9 +153,9 @@ export const SummaryPanel: React.FC<SummaryPanelProps> = ({
 
   return (
     <div className="relative min-h-0 flex-1 overflow-y-auto">
-      <section aria-labelledby="summary-heading" aria-busy={generating} className="mx-auto max-w-4xl px-6 py-6">
-        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
-          <div className="min-w-0">
+      <section aria-labelledby="summary-heading" aria-busy={generating} className="mx-auto max-w-2xl px-6 py-6">
+        <div className="space-y-3">
+          <div>
             <h2
               id="summary-heading"
               ref={headingRef}
@@ -173,7 +173,7 @@ export const SummaryPanel: React.FC<SummaryPanelProps> = ({
             )}
           </div>
           {summary && !generating && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-center gap-2">
               <button type="button" onClick={() => void copy()} className={btnSecondarySm}>
                 {copied === "ok" ? <IconCheck className="h-3.5 w-3.5" /> : <IconCopy className="h-3.5 w-3.5" />}
                 {copied === "ok" ? "Copiado" : "Copiar"}
@@ -246,24 +246,26 @@ export const SummaryPanel: React.FC<SummaryPanelProps> = ({
         )}
 
         {loaded && !summary && !generating && (
-          <div className="mt-4 max-w-prose space-y-4">
+          <div className="mt-4 space-y-4">
             <p className={bodyText}>
               Siempre vas a tener un párrafo con lo importante, los puntos principales con su minuto para escucharlos y una
               descripción corta para la lista de transcripciones, en español.
             </p>
             {requestField}
-            <button type="button" onClick={() => onGenerate(false)} className={btnPrimary}>
-              <IconSparkles className="h-4 w-4" />
-              Resumir
-            </button>
+            <div className="flex justify-center">
+              <button type="button" onClick={() => onGenerate(false)} className={btnPrimary}>
+                <IconSparkles className="h-4 w-4" />
+                Resumir
+              </button>
+            </div>
             {privacyNote}
           </div>
         )}
 
         {summary && editing && !generating && (
-          <div className="mt-4 max-w-prose space-y-4 rounded-lg border border-ink-200 bg-ink-50 p-4 dark:border-ink-700 dark:bg-ink-900">
+          <div className="mt-4 space-y-4 rounded-lg border border-ink-200 bg-ink-50 p-4 dark:border-ink-700 dark:bg-ink-900">
             {requestField}
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap justify-center gap-2">
               <button type="button" onClick={() => onGenerate(true)} className={btnPrimary}>
                 <IconRefresh className="h-4 w-4" />
                 Rehacer
@@ -278,7 +280,7 @@ export const SummaryPanel: React.FC<SummaryPanelProps> = ({
         )}
 
         {summary && (
-          <div className={`mt-5 max-w-prose ${generating ? "opacity-60" : ""}`}>
+          <div className={`mt-5 ${generating ? "opacity-60" : ""}`}>
             <p className={bodyText}>{summary.overview}</p>
 
             {summary.points.length > 0 && (

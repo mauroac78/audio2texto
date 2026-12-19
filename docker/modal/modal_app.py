@@ -149,8 +149,14 @@ secrets = [modal.Secret.from_name(SECRET)]
 @modal.concurrent(max_inputs=120)
 @modal.asgi_app()
 def web():
+    from app.core.config import get_settings
+    from app.core.worker_info import write_worker_info
     from app.main import create_app
 
+    # La web corre sin placa y no ve los archivos de la GPU: «Acerca de» → «Servidor» muestra lo que
+    # se deja acá, que es con lo que se enciende process_queue
+    gpu_settings = {key.lower(): GPU_ENV[key] for key in ("DEVICE", "COMPUTE_TYPE", "ASR_MODE")}
+    write_worker_info(get_settings().model_copy(update=gpu_settings), gpu_name=f"NVIDIA {GPU}")
     return create_app()
 
 
