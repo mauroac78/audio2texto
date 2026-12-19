@@ -3,6 +3,17 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
+## [Sin publicar]
+
+### Mejoras
+
+- El instalador y el actualizador de Windows tienen una pantalla nueva: la lista de pasos, qué se está haciendo, una sola barra con el porcentaje y el tiempo que falta. El detalle técnico de Docker ya no llena la ventana: queda en el log, y la pantalla dice dónde está.
+- El tiempo restante de la construcción sale de lo que de verdad tardan los pasos largos, y el porcentaje avanza también durante ellos.
+
+### Para quien actualiza
+
+- La pantalla nueva se ve recién en la actualización siguiente a esta: la que la instala todavía usa la anterior.
+
 ## [0.7.1] - 2026-12-19
 
 Arreglo del actualizador de Windows.

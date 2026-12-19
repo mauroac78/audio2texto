@@ -32,8 +32,8 @@ Describe "install.ps1 -DryRun" {
     }
   }
   It "lists the 9 stages" {
-    foreach ($name in 'Detección y verificaciones', 'WSL2', 'Docker Desktop', 'Arranque de Docker', 'Código',
-      'Construcción de imágenes', 'Modelos', 'Levantar la app', 'Prueba de rendimiento') {
+    foreach ($name in 'Detección y verificaciones', 'WSL2', 'Docker Desktop', 'Arranque de Docker', 'Descarga de la app',
+      'Construcción de la app', 'Modelos', 'Inicio de la app', 'Prueba de rendimiento') {
       $out | Should Match ([regex]::Escape($name))
     }
   }

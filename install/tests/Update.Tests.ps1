@@ -132,7 +132,7 @@ Describe "Update stages and going back" {
   }
   It "builds the images before downloading models, so the new image knows the new models" {
     $names = @((Get-UpdatePlan -Mode Gpu) | ForEach-Object { $_.Name })
-    [array]::IndexOf($names, 'Construcción de imágenes') | Should BeLessThan ([array]::IndexOf($names, 'Modelos'))
+    [array]::IndexOf($names, 'Construcción de la app') | Should BeLessThan ([array]::IndexOf($names, 'Modelos'))
   }
   $backups = @(
     [pscustomobject]@{ Name = '2026-12-20_0905_0.2.0'; Version = '0.2.0'; UpdatedTo = '0.3.0' },
