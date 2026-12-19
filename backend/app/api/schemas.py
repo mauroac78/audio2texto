@@ -84,6 +84,8 @@ class JobSummary(BaseModel):
     owner_label: str | None = None
     is_favorite: bool = False
     edited_segments: int = 0
+    # What the recording is about; None: no summary has been written
+    summary_brief: str | None = None
     duration_seconds: float | None = None
     has_playback: bool = False
     word_count: int | None = None
@@ -331,15 +333,21 @@ class AudioPeaksResponse(BaseModel):
     peaks: list[float]
 
 
-class SummaryAction(BaseModel):
+class SummaryPoint(BaseModel):
     text: str
+    # Second of the recording where it is said; None when it is not known
+    start: float | None = None
+
+
+class SummaryAction(SummaryPoint):
     owner: str | None = None
     due: str | None = None
 
 
 class TranscriptSummary(BaseModel):
+    brief: str
     overview: str
-    points: list[str]
+    points: list[SummaryPoint]
     actions: list[SummaryAction]
     provider: str | None = None
     model: str

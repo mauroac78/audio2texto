@@ -81,6 +81,8 @@ export interface JobSummary {
   is_favorite: boolean;
   /** Fragments corrected by hand in the editor. */
   edited_segments?: number;
+  /** What the recording is about, from its summary; null when it has none. */
+  summary_brief?: string | null;
   duration_seconds?: number | null;
   has_playback?: boolean;
   word_count?: number | null;
@@ -231,10 +233,17 @@ export interface JobResult {
 /** Where the server runs: on Modal audios are processed in Modal's servers, not on this computer. */
 export type Deployment = "local" | "modal";
 
+export interface SummaryPoint {
+  text: string;
+  /** Second of the recording where it is said; null when it is not known. */
+  start: number | null;
+}
+
 export interface TranscriptSummary {
+  brief: string;
   overview: string;
-  points: string[];
-  actions: Array<{ text: string; owner: string | null; due: string | null }>;
+  points: SummaryPoint[];
+  actions: Array<SummaryPoint & { owner: string | null; due: string | null }>;
   provider: string | null;
   model: string;
   created_at: string;

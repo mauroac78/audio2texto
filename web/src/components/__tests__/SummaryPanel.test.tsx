@@ -10,11 +10,12 @@ import { SummaryPanel } from "../SummaryPanel";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const SUMMARY: TranscriptSummary = {
+  brief: "Reunión de presupuesto.",
   overview: "Se habló del presupuesto.",
-  points: ["Hay que bajar costos"],
+  points: [{ text: "Hay que bajar costos", start: 760.4 }],
   actions: [
-    { text: "Mandar el informe", owner: "Ana", due: "el viernes" },
-    { text: "Revisar los números", owner: null, due: null },
+    { text: "Mandar el informe", owner: "Ana", due: "el viernes", start: 3725 },
+    { text: "Revisar los números", owner: null, due: null, start: null },
   ],
   provider: "DeepSeek",
   model: "deepseek-flash",
@@ -39,7 +40,9 @@ afterEach(() => {
   host.remove();
 });
 
-function Harness() {
+const onSeek = vi.fn();
+
+function Harness({ canPlay = true }: { canPlay?: boolean }) {
   const [open, setOpen] = useState(true);
   const [revision, setRevision] = useState(1);
   const [client] = useState(() => ({ getSummary, createSummary }) as unknown as Audio2TextClient);
@@ -55,6 +58,7 @@ function Harness() {
           title="reunion.mp3"
           onGenerate={(force) => void generate(force)}
           onReload={() => void load()}
+          onSeek={canPlay ? onSeek : undefined}
         />
       )}
     </>
@@ -92,6 +96,18 @@ describe("SummaryPanel", () => {
     expect(host.textContent).not.toContain("cambió después");
     await click("Rehacer");
     expect(createSummary).toHaveBeenCalledWith("job-1", true);
+  });
+
+  it("plays from the minute of a point, only when there is audio", async () => {
+    getSummary.mockResolvedValue({ summary: SUMMARY, stale: false });
+    await mount();
+    await click("12:40");
+    expect(onSeek).toHaveBeenCalledWith(760.4);
+    expect(host.textContent).toContain("Revisar los números");
+
+    await act(async () => root.render(<Harness canPlay={false} />));
+    expect(button("12:40")).toBeUndefined();
+    expect(host.textContent).toContain("12:40");
   });
 
   it("says when the text changed after it", async () => {
@@ -149,8 +165,8 @@ describe("SummaryPanel", () => {
 describe("summaryAsText", () => {
   it("is ready to paste", () => {
     expect(summaryAsText(SUMMARY, "reunion.mp3")).toBe(
-      "Resumen: reunion.mp3\n\nSe habló del presupuesto.\n\nPuntos principales\n- Hay que bajar costos\n\n" +
-        "Tareas y acuerdos\n- Mandar el informe (Ana, el viernes)\n- Revisar los números"
+      "Resumen: reunion.mp3\n\nSe habló del presupuesto.\n\nPuntos principales\n- 12:40 · Hay que bajar costos\n\n" +
+        "Tareas y acuerdos\n- 1:02:05 · Mandar el informe (Ana, el viernes)\n- Revisar los números"
     );
   });
 });

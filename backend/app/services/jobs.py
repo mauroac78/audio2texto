@@ -215,6 +215,7 @@ def job_to_summary(
         owner_label=owner_label,
         is_favorite=bool(job.is_favorite),
         edited_segments=int(job.edited_segments or 0),
+        summary_brief=job.summary_brief,
         error=_job_error_info(job),
         **_extract_summary_config(job),
     )
@@ -238,6 +239,7 @@ def job_to_detail(job: Job, queue: JobQueue, session: Session | None = None) -> 
         is_paused=bool(job.is_paused),
         is_favorite=bool(job.is_favorite),
         edited_segments=int(job.edited_segments or 0),
+        summary_brief=job.summary_brief,
         file_size_bytes=job.file_size_bytes,
         language_probability=job.language_probability,
         queue_position=qpos,

@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { FavoriteButton } from "./FavoriteButton";
+import { JobBriefCard, useBriefPeek } from "./JobBrief";
 import { Menu } from "./Menu";
 import { ApiKeyInfo, Audio2TextClient, JobSummary } from "../api/client";
-import { IconAlert, IconAudioFile, IconMore, IconPause, IconPencil, IconPlus, IconRefresh, IconSearch, IconVideoFile } from "./icons";
+import { IconAlert, IconAudioFile, IconMore, IconPause, IconPencil, IconPlus, IconRefresh, IconSearch, IconSparkles, IconVideoFile } from "./icons";
 import { resolveMediaKind } from "../lib/mediaKind";
 import { PendingFavorites, settlePendingFavorite, withPendingFavorite } from "../lib/favorites";
 import {
@@ -237,6 +238,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
   // Paused jobs change only when somebody resumes them, maybe from another window: look less often
   const hasInProgress = jobs.some(isInProgress);
   const now = useNow(hasInProgress);
+  const { peek, rowProps } = useBriefPeek();
 
   useEffect(() => {
     if (!hasActive) return;
@@ -667,7 +669,8 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
             return (
               <li
                 key={job.id}
-                className={`relative rounded-xl border bg-white px-3 py-3 shadow-sm transition-colors focus-within:z-20 focus-within:border-brand-400 hover:border-brand-400 dark:bg-ink-900/90 dark:hover:border-brand-500/60 sm:px-4 ${
+                {...rowProps(job.id, job.summary_brief)}
+                className={`relative rounded-xl border bg-white px-3 py-3 shadow-sm transition-colors focus-within:z-20 focus-within:border-brand-400 hover:border-brand-400 dark:bg-ink-900/90 dark:hover:border-brand-500/60 sm:px-4 ${peek?.id === job.id ? "z-20" : ""} ${
                   isSelected
                     ? "border-brand-400 ring-1 ring-brand-400/40 dark:border-brand-500/60"
                     : "border-ink-200 dark:border-ink-800"
@@ -701,8 +704,11 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                     {/* The name is the row's link: its ::after covers the whole card */}
                     <button
                       type="button"
+                      data-job-name
                       onClick={() => onOpenJobInEditor(job.id)}
-                      title={job.original_filename}
+                      // With a summary the card shows the whole name
+                      title={job.summary_brief ? undefined : job.original_filename}
+                      aria-describedby={job.summary_brief ? `brief-${job.id}` : undefined}
                       className={`block max-w-full break-all rounded-sm text-left sm:truncate sm:break-normal text-sm font-semibold text-ink-900 after:absolute after:inset-0 after:rounded-xl after:content-[''] hover:text-brand-700 dark:text-ink-100 dark:hover:text-brand-300 ${focusRing}`}
                     >
                       <span className="sr-only">Abrir </span>
@@ -728,7 +734,25 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                           </span>
                         </>
                       )}
+                      {job.summary_brief && (
+                        <>
+                          <span aria-hidden="true"> · </span>
+                          <span className="inline-flex items-center gap-1 whitespace-nowrap align-bottom font-medium text-brand-700 dark:text-brand-300">
+                            <IconSparkles className="h-3.5 w-3.5" />
+                            Con resumen
+                          </span>
+                        </>
+                      )}
                     </p>
+                    {job.summary_brief && (
+                      // Read out with the name; on touch screens, where nothing hovers, also seen
+                      <p
+                        id={`brief-${job.id}`}
+                        className="sr-only [@media(hover:none)]:not-sr-only [@media(hover:none)]:mt-1 [@media(hover:none)]:text-sm [@media(hover:none)]:text-ink-700 dark:[@media(hover:none)]:text-ink-300"
+                      >
+                        {job.summary_brief}
+                      </p>
+                    )}
                     {failReason && (
                       <p className="mt-1 flex items-start gap-1.5 text-sm text-rose-800 dark:text-rose-300">
                         <IconAlert className="mt-0.5 h-4 w-4 shrink-0" />
@@ -830,6 +854,9 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                   <span className={`font-medium ${STATUS_TEXT_CLASS[job.status]}`}>{jobStatusLabel(job)}</span>
                   <span className="text-ink-600 dark:text-ink-400">· {relativeTime(job.created_at, now)}</span>
                 </p>
+                {job.summary_brief && peek?.id === job.id && (
+                  <JobBriefCard name={job.original_filename} brief={job.summary_brief} above={peek.above} />
+                )}
               </li>
             );
           })}

@@ -22,7 +22,7 @@ from app.db.session import create_session_factory
 from app.main import create_app
 from app.services.file_sync import LocalFileSync, is_synced_file
 from app.services.storage import StorageService
-from app.services.summary import source_hash
+from app.services.summary import source_hash, transcript_for_summary
 from app.worker.supervisor import WorkerSupervisor
 
 API_KEY = "a2t_modal_sync_key_123456789012345678901234"
@@ -240,10 +240,11 @@ def test_a_summary_outlives_the_web_container_that_wrote_it(tmp_path, modal_pair
     volume, _, web_settings, gpu_settings = modal_pair
     written: list[str] = []
 
-    def fake_summary(settings: Settings, transcript: str) -> dict:
+    def fake_summary(settings: Settings, result) -> dict:
+        transcript = transcript_for_summary(result)
         written.append(transcript)
         return {
-            "schema_version": 1, "overview": "De qué se habló", "points": [], "actions": [], "provider": "DeepSeek",
+            "schema_version": 2, "brief": "b", "overview": "De qué se habló", "points": [], "actions": [], "provider": "DeepSeek",
             "model": "m", "created_at": "2026-12-19T00:00:00+00:00", "source_hash": source_hash(transcript),
         }
 

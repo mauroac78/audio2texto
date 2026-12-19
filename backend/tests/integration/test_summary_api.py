@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
+from app.db.models import Job
 from app.main import create_app
 from app.worker.supervisor import WorkerSupervisor
 
@@ -28,7 +29,8 @@ class FakeService:
             def do_POST(self) -> None:  # noqa: N802
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 outer.requests.append({"path": self.path, "auth": self.headers["Authorization"], "body": body})
-                content = {"resumen": f"Resumen {len(outer.requests)}", "puntos": ["Uno"], "tareas": []}
+                content = {"resumen": f"Resumen {len(outer.requests)}", "puntos": [{"punto": "Uno", "minuto": "0:00"}],
+                           "tareas": [], "descripcion": f"Descripción {len(outer.requests)}"}
                 data = json.dumps({"choices": [{"message": {"content": json.dumps(content)}}]}).encode()
                 self.send_response(outer.status)
                 self.send_header("Content-Length", str(len(data)))
@@ -99,10 +101,17 @@ def test_summary_is_saved_goes_stale_and_is_written_again(tmp_path: Path, servic
         assert client.get(url, headers=headers).json() == {"summary": None, "stale": False}
         assert service.requests == []  # opening it sends nothing
 
+        def listed() -> str | None:
+            items = client.get("/api/v1/jobs", headers=headers).json()["items"]
+            return next(j["summary_brief"] for j in items if j["id"] == job_id)
+
+        assert listed() is None
         first = client.post(url, headers=headers, json={})
         assert first.status_code == 200, first.text
         assert first.json()["summary"]["overview"] == "Resumen 1"
         assert first.json()["stale"] is False
+        assert first.json()["summary"]["points"][0]["start"] is not None
+        assert listed() == "Descripción 1"
         assert service.requests[0]["auth"] == "Bearer sk-prueba"
         assert "secreto.wav" not in json.dumps(service.requests[0]["body"])  # the file name stays here
 
@@ -119,6 +128,15 @@ def test_summary_is_saved_goes_stale_and_is_written_again(tmp_path: Path, servic
         assert second["summary"]["overview"] == "Resumen 2" and second["stale"] is False
         assert "Otra cosa" in service.requests[1]["body"]["messages"][1]["content"]
         assert client.post(url, headers=headers, json={"force": True}).json()["summary"]["overview"] == "Resumen 3"
+
+        assert listed() == "Descripción 3"
+
+        # One written before the list showed it gets there when it is opened
+        with app.state.session_factory() as s:
+            s.get(Job, job_id).summary_brief = None
+            s.commit()
+        assert client.get(url, headers=headers).status_code == 200
+        assert listed() == "Descripción 3"
 
         # A failure keeps the saved one, and is never a 401 (it would sign the person out)
         service.status = 401

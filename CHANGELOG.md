@@ -3,6 +3,19 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
+## Sin publicar
+
+### Mejoras
+
+- **El resumen lleva al audio.** Cada punto y cada tarea muestran el minuto en que se dicen; al tocarlo se escucha desde ahí. Un minuto que no existe en la grabación no se muestra.
+- **La lista muestra qué transcripciones tienen resumen** («Con resumen») y, al pasar el mouse, de qué va cada grabación. En el celular la descripción se ve debajo del nombre.
+- Con los resúmenes configurados ya no aparece «Destacados», que elegía frases por palabras repetidas. Sin una clave sigue estando, como alternativa gratis.
+
+### Para quien actualiza
+
+- Hay una migración de base de datos (`0005_job_summary_brief`). En Docker se aplica sola; en Modal, corré `migrate` antes de publicar.
+- Los resúmenes ya hechos siguen sirviendo. Aparecen en la lista después de abrirlos una vez, y no tienen minutos hasta que los rehagas, que se cobra de nuevo.
+
 ## [0.8.0] - 2026-12-19
 
 Resúmenes opcionales con tu cuenta de DeepSeek.

@@ -1850,7 +1850,8 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                 <span className="hidden xl:inline">Resumen</span>
               </button>
             )}
-            {result && (
+            {/* The free alternative, chosen by repeated words, for when nobody can write summaries */}
+            {result && !summaryProvider && (
               <button
                 type="button"
                 onClick={() => setSidePanel((v) => (v === "ideas" ? null : "ideas"))}
@@ -2196,6 +2197,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
               title={detail.original_filename}
               onGenerate={(force) => void summary.generate(force)}
               onReload={() => void summary.load()}
+              onSeek={playbackUrl !== null ? (t) => seekTo(t, true) : undefined}
             />
           )}
 
