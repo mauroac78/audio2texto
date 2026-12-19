@@ -104,6 +104,13 @@ class Settings(BaseSettings):
     reuse_strict_compute: bool = Field(default=False)
     asr_params_version: int = Field(default=1)
 
+    # Summaries, written by an outside service only when someone asks for one. Without a key the
+    # button does not appear. Another service that speaks the same API works by changing the URL.
+    deepseek_api_key: str | None = Field(default=None, repr=False)
+    summary_base_url: str = Field(default="https://api.deepseek.com", pattern="^https?://")
+    summary_model: str = Field(default="deepseek-flash", min_length=1)
+    summary_timeout_seconds: float = Field(default=60.0, gt=0)
+
     # Subtitles
     sub_max_chars_per_line: int = Field(default=42)
     sub_max_lines: int = Field(default=2)
@@ -118,7 +125,7 @@ class Settings(BaseSettings):
     rate_limit_chunk_per_minute: int = Field(default=600, ge=1)
     trust_proxy_headers: bool = Field(default=False)
 
-    @field_validator("database_url", "bootstrap_api_key", "hf_token", "argos_packages_dir", "models_dir", "web_dist_dir", "work_dir", mode="before")
+    @field_validator("database_url", "bootstrap_api_key", "hf_token", "deepseek_api_key", "argos_packages_dir", "models_dir", "web_dist_dir", "work_dir", mode="before")
     @classmethod
     def _empty_str_to_none(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():

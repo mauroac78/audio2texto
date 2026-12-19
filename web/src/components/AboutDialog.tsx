@@ -124,10 +124,18 @@ export function AboutDialog({ open, systemStatus, deployment = "local", onClose 
                 ) : deployment === "local" ? (
                   <p>
                     Los archivos se procesan localmente en este servidor: el audio, el video, las transcripciones y
-                    las capturas no se envían a servicios externos. La conexión a internet solo se usa para
-                    descargar modelos cuando se instalan.
+                    las capturas{" "}
+                    {systemStatus?.summary_provider ? "se guardan acá" : "no se envían a servicios externos"}. La
+                    conexión a internet solo se usa para descargar modelos cuando se instalan
+                    {systemStatus?.summary_provider ? " y para hacer resúmenes" : ""}.
                   </p>
                 ) : null}
+                {systemStatus?.summary_provider && (
+                  <p>
+                    Solo si alguien toca «Resumir», el texto de esa transcripción se manda a {systemStatus.summary_provider}{" "}
+                    para escribir el resumen. El audio y el nombre del archivo no se mandan.
+                  </p>
+                )}
               </Section>
               <Section title="Construido con">
                 <p>

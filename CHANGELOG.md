@@ -3,6 +3,13 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
+## Sin publicar
+
+### Nuevo
+
+- **Resúmenes con tu cuenta de DeepSeek (opcional).** Cada transcripción terminada tiene un botón **Resumen**: un párrafo, los puntos principales y las tareas o acuerdos, con los nombres de los hablantes y siempre en español. Queda guardado, así que volver a abrirlo no cuesta nada; si después corregís el texto, avisa que quedó viejo y lo podés actualizar.
+- Solo aparece si quien administra cargó una clave (`DEEPSEEK_API_KEY`). Al tocar «Resumir» se manda el texto de esa transcripción, nunca el audio; si no se usa, no sale nada del servidor. Cómo se configura: [en la PC](docs/deployment.md#7-resúmenes-con-deepseek-opcional) y [en Modal](docs/modal.md#6-resúmenes-con-deepseek-opcional).
+
 ## [0.7.2] - 2026-12-19
 
 Pantalla nueva para el instalador y el actualizador de Windows.

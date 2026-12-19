@@ -19,6 +19,8 @@ api = [
     "pydantic>=2.8.0,<3.0.0",
     "pydantic-settings>=2.4.0,<3.0.0",
     "pyyaml>=6.0.1,<7.0.0",
+    # summaries (app/services/summary.py); also what FastAPI's TestClient needs
+    "httpx>=0.27.0,<1.0.0",
 ]
 postgres = [
     "psycopg[binary]>=3.2.0,<4.0.0",
@@ -60,7 +62,6 @@ bench = [
 ]
 dev = [
     "pytest>=8.3.0,<9.0.0",
-    "httpx>=0.27.0,<1.0.0",
 ]
 
 [tool.setuptools.packages.find]

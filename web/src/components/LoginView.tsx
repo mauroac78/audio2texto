@@ -88,7 +88,7 @@ function CommandBlock({ command }: { command: string }) {
 export function privacyNotice(deployment: Deployment): string {
   return deployment === "modal"
     ? "Tus grabaciones se procesan en servidores de Modal, en Estados Unidos. Quien administra Audio2text puede ver todos los trabajos."
-    : "Tus grabaciones se procesan en este servidor, sin enviarse a servicios en la nube.";
+    : "Tus grabaciones se procesan en este servidor: el audio no se manda a servicios en la nube.";
 }
 
 export const LoginView: React.FC<LoginViewProps> = ({

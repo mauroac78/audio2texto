@@ -63,6 +63,7 @@ import {
   IconTrash,
   IconKeyboard,
   IconSearch,
+  IconSparkles,
   IconUsers,
   IconX,
 } from "./icons";
@@ -71,13 +72,17 @@ import { MultiTrackTimeline, SeekRequest, TimelineControls } from "./MultiTrackT
 import { SegmentEditor, SpeakerChoice } from "./SegmentEditor";
 import { SelectionActions } from "./SelectionActions";
 import { SpeakerActions, SpeakerDrawer } from "./SpeakerDrawer";
+import { SummaryPanel } from "./SummaryPanel";
 import { Wave } from "./Wave";
+import { useSummary } from "../lib/summary";
 import { diffWords, DiffToken } from "../lib/wordDiff";
 
 interface TranscriptEditorViewProps {
   client: Audio2TextClient;
   jobId: string;
   theme: ThemeMode;
+  /** Who writes the summaries; without it the button does not appear. */
+  summaryProvider?: string | null;
   onBackToJobs: () => void;
   onOpenMetrics: (jobId: string) => void;
   onPlayingChange?: (playing: boolean) => void;
@@ -208,6 +213,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   client,
   jobId,
   theme,
+  summaryProvider = null,
   onBackToJobs,
   onOpenMetrics,
   onPlayingChange,
@@ -225,7 +231,10 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   const [segmentMode, setSegmentMode] = useState(false);
   const [langMode, setLangMode] = useState<LangMode>("both");
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [keyIdeasOpen, setKeyIdeasOpen] = useState(false);
+  // What takes the place of the text: the highlights or the summary
+  const [sidePanel, setSidePanel] = useState<"ideas" | "summary" | null>(null);
+  const panelOpen = sidePanel !== null;
+  const summary = useSummary(client, jobId, sidePanel === "summary", result?.revision);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [focusedSpeakerId, setFocusedSpeakerId] = useState<string | null>(null);
   const [focusNonce, setFocusNonce] = useState(0);
@@ -295,7 +304,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     setIsPlaying(false);
     setSeekRequest(null);
     setFocusedSpeakerId(null);
-    setKeyIdeasOpen(false);
+    setSidePanel(null);
     setResumeAt(null);
     setReviewCursor(-1);
     setEditingSegId(null);
@@ -539,7 +548,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     cancelPenHide();
     penHideRef.current = window.setTimeout(() => setPen(null), 250);
   };
-  useEffect(() => setPen(null), [segments, effLang, wideBoth, editingSegId, keyIdeasOpen]);
+  useEffect(() => setPen(null), [segments, effLang, wideBoth, editingSegId, panelOpen]);
   useEffect(() => cancelPenHide, []);
   const placePen = (span: HTMLElement | null) => {
     const scroller = docScrollRef.current;
@@ -600,8 +609,8 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
 
   useEffect(() => {
     pendingScrollRef.current = null;
-    if (tab === "segments" && !keyIdeasOpen && segments.length > 0) virtualizer.measure();
-  }, [tab, keyIdeasOpen, segments.length, virtualizer]);
+    if (tab === "segments" && !panelOpen && segments.length > 0) virtualizer.measure();
+  }, [tab, panelOpen, segments.length, virtualizer]);
 
   // Safe-zone auto scroll of the active word
   useEffect(() => {
@@ -651,7 +660,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
     (segIdx: number) => {
       if (segIdx < 0) return;
       if (isPlaying && autoFollow) setAutoFollow(false);
-      setKeyIdeasOpen(false);
+      setSidePanel(null);
       window.requestAnimationFrame(() => {
         if (tab === "segments") {
           virtualizer.scrollToIndex(segIdx, { align: "center" });
@@ -1735,7 +1744,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   const failure = detail.error ? describeCodedMessage(detail.error.code, detail.error.message, "La transcripción falló.") : null;
   const drawerOverlay = !isLarge;
   // The view toolbar uses the same column as the text below it, so its controls sit over what they change
-  const column = keyIdeasOpen
+  const column = panelOpen
     ? { outer: "", inner: "max-w-4xl px-6" }
     : tab === "segments"
     ? { outer: "px-3 sm:px-6", inner: "max-w-4xl" }
@@ -1828,14 +1837,27 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           )}
 
           <div className="ml-auto flex items-center gap-1.5">
+            {result && summaryProvider && (
+              <button
+                type="button"
+                onClick={() => setSidePanel((v) => (v === "summary" ? null : "summary"))}
+                aria-pressed={sidePanel === "summary"}
+                aria-label="Resumen"
+                title="Resumen, puntos principales y tareas"
+                className={topBtn(sidePanel === "summary")}
+              >
+                <IconSparkles className="h-4 w-4" />
+                <span className="hidden xl:inline">Resumen</span>
+              </button>
+            )}
             {result && (
               <button
                 type="button"
-                onClick={() => setKeyIdeasOpen((v) => !v)}
-                aria-pressed={keyIdeasOpen}
+                onClick={() => setSidePanel((v) => (v === "ideas" ? null : "ideas"))}
+                aria-pressed={sidePanel === "ideas"}
                 aria-label="Fragmentos destacados"
                 title="Los fragmentos que mejor resumen la grabación"
-                className={topBtn(keyIdeasOpen)}
+                className={topBtn(sidePanel === "ideas")}
               >
                 <IconBulb className="h-4 w-4" />
                 <span className="hidden xl:inline">Destacados</span>
@@ -1971,8 +1993,8 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
               className={`shrink-0 overflow-hidden border-b border-ink-200 bg-white [scrollbar-gutter:stable] dark:border-ink-800 dark:bg-ink-900 ${column.outer}`}
             >
               <div className={`mx-auto flex min-h-11 items-center gap-x-4 gap-y-2 overflow-x-auto py-1.5 [&>*]:shrink-0 sm:flex-wrap sm:overflow-visible ${column.inner}`}>
-                {keyIdeasOpen ? (
-                  <button type="button" onClick={() => setKeyIdeasOpen(false)} className={btnSecondarySm}>
+                {panelOpen ? (
+                  <button type="button" onClick={() => setSidePanel(null)} className={btnSecondarySm}>
                     <IconChevronLeft className="h-3.5 w-3.5" />
                     Volver al texto
                   </button>
@@ -2167,7 +2189,17 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
             </div>
           )}
 
-          {result && keyIdeasOpen && (
+          {result && sidePanel === "summary" && summaryProvider && (
+            <SummaryPanel
+              state={summary.state}
+              provider={summaryProvider}
+              title={detail.original_filename}
+              onGenerate={(force) => void summary.generate(force)}
+              onReload={() => void summary.load()}
+            />
+          )}
+
+          {result && sidePanel === "ideas" && (
             <KeyIdeasPanel
               result={visibleResult ?? result}
               canPlay={playbackUrl !== null}
@@ -2177,7 +2209,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           )}
 
           {/* Document view: paragraphs per speaker, original / translation / both side by side */}
-          {result && !keyIdeasOpen && tab === "document" && (
+          {result && !panelOpen && tab === "document" && (
             <div
               ref={docScrollRef}
               onPointerOver={(e) => {
@@ -2261,7 +2293,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           )}
 
           {/* Segments view: every fragment stays; search moves between matches instead of hiding the rest */}
-          {result && !keyIdeasOpen && tab === "segments" && (
+          {result && !panelOpen && tab === "segments" && (
             <div ref={segScrollRef} className="relative min-h-0 flex-1 overflow-y-auto px-3 pb-20 pt-4 [scrollbar-gutter:stable] sm:px-6">
               <div className="mx-auto max-w-4xl" style={{ height: `${virtualizer.getTotalSize()}px`, position: "relative" }}>
                 {virtualizer.getVirtualItems().map((vRow) => {

@@ -155,6 +155,12 @@ Describe "Merge-DockerEnv" {
     $t | Should Match "(?m)^MODELS_HOST_DIR=D:/Mis Apps/Martín/models$"
     $t | Should Match "(?m)^API_BIND_IP=127.0.0.1$"
   }
+  It "keeps the summaries key across updates, in both modes" {
+    foreach ($mode in "Cpu", "Gpu") {
+      $t = Merge-DockerEnv -ExistingText "POSTGRES_PASSWORD=x`nDEEPSEEK_API_KEY=sk-prueba" -Mode $mode -ModelsDir "C:\A\models"
+      $t | Should Match "(?m)^DEEPSEEK_API_KEY=sk-prueba$"
+    }
+  }
   It "writes the GPU keys and common keys" {
     $t = Merge-DockerEnv -ExistingText $null -Mode Gpu -ModelsDir "C:\A\models"
     $t | Should Match "(?m)^GPU_COMPUTE_TYPE=float16$"

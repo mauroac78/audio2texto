@@ -22,6 +22,7 @@ from app.db.session import create_session_factory
 from app.main import create_app
 from app.services.file_sync import LocalFileSync, is_synced_file
 from app.services.storage import StorageService
+from app.services.summary import source_hash
 from app.worker.supervisor import WorkerSupervisor
 
 API_KEY = "a2t_modal_sync_key_123456789012345678901234"
@@ -233,6 +234,34 @@ def test_a_job_goes_from_the_web_to_the_gpu_and_back_through_the_volume(tmp_path
         # Deleting the job deletes its files in the Volume
         assert client.delete(f"/api/v1/jobs/{job_id}", headers=headers).status_code in (200, 204)
         assert not any(p.startswith(f"jobs/{job_id}/") for p in volume.files)
+
+
+def test_a_summary_outlives_the_web_container_that_wrote_it(tmp_path, modal_pair, monkeypatch):
+    volume, _, web_settings, gpu_settings = modal_pair
+    written: list[str] = []
+
+    def fake_summary(settings: Settings, transcript: str) -> dict:
+        written.append(transcript)
+        return {
+            "schema_version": 1, "overview": "De qué se habló", "points": [], "actions": [], "provider": "DeepSeek",
+            "model": "m", "created_at": "2026-12-19T00:00:00+00:00", "source_hash": source_hash(transcript),
+        }
+
+    monkeypatch.setattr("app.api.routes.jobs.generate_summary", fake_summary)
+    headers = {"X-API-Key": API_KEY}
+    app = create_app(web_settings)
+    with TestClient(app) as client:
+        job_id = _upload(client, _wav(tmp_path))["id"]
+        WorkerSupervisor(settings=gpu_settings, engine=app.state.engine).run_until_empty()
+        made = client.post(f"/api/v1/jobs/{job_id}/summary", headers=headers, json={})
+        assert made.status_code == 200, made.text
+        assert f"jobs/{job_id}/summary.json" in volume.files
+
+    shutil.rmtree(web_settings.resolved_data_dir / "jobs")
+    with TestClient(create_app(web_settings)) as client:
+        assert client.get(f"/api/v1/jobs/{job_id}/summary", headers=headers).json() == made.json()
+        assert client.post(f"/api/v1/jobs/{job_id}/summary", headers=headers, json={}).json() == made.json()
+    assert len(written) == 1  # the new container did not pay for it again
 
 
 def test_a_reused_result_is_built_from_the_volume_and_published(tmp_path, modal_pair):

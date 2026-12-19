@@ -47,7 +47,7 @@ $env:PYTHONUTF8 = '1'
 python -c "import secrets; print('a2t_' + secrets.token_urlsafe(32), end='')" | Set-Clipboard
 ```
 
-**3. Creá el Secret** en la página de Modal: **Secrets → Create new secret → Custom**, con el nombre `a2t-secretos` y estas cuatro claves:
+**3. Creá el Secret** en la página de Modal: **Secrets → Create new secret → Custom**, con el nombre `a2t-secretos` y estas claves:
 
 | Clave | Valor |
 |---|---|
@@ -55,6 +55,7 @@ python -c "import secrets; print('a2t_' + secrets.token_urlsafe(32), end='')" | 
 | `DATABASE_URL_DIRECT` | La misma cadena sin `-pooler`; todo lo demás queda igual |
 | `HF_TOKEN` | El token de Hugging Face |
 | `BOOTSTRAP_API_KEY` | La clave del paso 2 |
+| `DEEPSEEK_API_KEY` | Opcional: tu clave de [DeepSeek](https://platform.deepseek.com/api_keys), para los [resúmenes](#6-resúmenes-con-deepseek-opcional) |
 
 Estos valores van solo ahí: nunca en el repositorio, en un chat ni en un comando.
 
@@ -104,7 +105,22 @@ Si la versión nueva agrega modelos (lo dice el [registro de cambios](../CHANGEL
 
 Para volver a una versión anterior que no tenga migraciones de por medio, hacé `git checkout vX.Y.Z`, compilá la web y publicá. La 0.7.0 es la primera que se puede publicar en Modal.
 
-## 6. Costos y tiempos
+## 6. Resúmenes con DeepSeek (opcional)
+
+Con una clave de DeepSeek, cada transcripción terminada tiene un botón **Resumen**: un párrafo, los puntos principales y las tareas o acuerdos. No hace falta crear nada más en Modal.
+
+1. Creá una clave en [platform.deepseek.com](https://platform.deepseek.com/api_keys) y cargale saldo a esa cuenta.
+2. En Modal, abrí **Secrets → a2t-secretos → Edit** y agregá `DEEPSEEK_API_KEY` con esa clave. No toques las demás.
+3. Publicá de nuevo: `python -m modal deploy docker/modal/modal_app.py`.
+
+Qué tener en cuenta:
+
+- Al tocar «Resumir» se manda a DeepSeek **el texto** de esa transcripción, con los nombres de los hablantes. El audio y el nombre del archivo no se mandan. Si nadie lo toca, no se manda nada.
+- Lo paga tu cuenta de DeepSeek, también cuando lo usa otra persona con su clave de Audio2text. El resumen queda guardado: volver a abrirlo no cuesta nada.
+- Para apagarlo, borrá `DEEPSEEK_API_KEY` del Secret y publicá de nuevo.
+- Para usar otro servicio compatible con OpenAI, agregá también `SUMMARY_BASE_URL` y `SUMMARY_MODEL`.
+
+## 7. Costos y tiempos
 
 Se paga a Modal por el tiempo que están prendidas la GPU y la web. Los precios están en [modal.com/pricing](https://modal.com/pricing). Como referencia, la primera tanda de pruebas (18/12/2026), con un audio de 1 hora y varios cortos, costó alrededor de **USD 0,12**.
 
@@ -117,7 +133,7 @@ Se paga a Modal por el tiempo que están prendidas la GPU y la web. Los precios 
 
 La revisión de cada 30 minutos despierta la base unos 5 minutos: son unas 4 horas por día, pensadas para entrar en el plan gratis de Neon.
 
-## 7. Si algo falla
+## 8. Si algo falla
 
 | Qué pasa | Qué hacer |
 |---|---|
@@ -134,7 +150,7 @@ Ver los registros:
 python -m modal app logs audio2text
 ```
 
-## 8. Apagar la app
+## 9. Apagar la app
 
 Este comando la saca de internet. Los archivos, los modelos y la base quedan guardados, y se vuelve a publicar con `modal deploy`:
 
@@ -144,7 +160,7 @@ python -m modal app stop audio2text
 
 Para borrar todo, eliminá además los Volumes `a2t-datos` y `a2t-modelos`, el Secret `a2t-secretos` y el proyecto de Neon. Eso no se puede deshacer.
 
-## 9. Cuidados
+## 10. Cuidados
 
 - **Un solo contenedor web** (`max_containers=1`): el límite de pedidos y las subidas en paralelo se llevan en memoria. No lo subas.
 - **`TRUST_PROXY_HEADERS` queda en `false`:** Modal ya entrega la IP real de cada persona. Activarlo permitiría falsificarla.

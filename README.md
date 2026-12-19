@@ -269,6 +269,7 @@ Ajustá según la PC destino:
 | `HF_TOKEN` | `hf_...` | `hf_...` | Solo para descargar los modelos de `pyannote` (no se usa en ejecución) |
 | `DEFAULT_DIARIZATION_MODEL` | `pyannote-community-1` | `pyannote-community-1` | O `pyannote-3.1` |
 | `TRANSLATOR_BACKEND` | `argos` | `hymt3` (o `argos`) | Traductor elegido por defecto; cada transcripción puede elegir entre los descargados |
+| `DEEPSEEK_API_KEY` | *(vacía)* | *(vacía)* | Opcional: habilita «Resumen» en cada transcripción. Al usarlo se manda el texto, nunca el audio, a DeepSeek ([cómo se configura](docs/deployment.md#7-resúmenes-con-deepseek-opcional)) |
 | `KEEP_PLAYBACK_AUDIO` | `false` (o `true` para reproductor web) | `false` / `true` | Guarda copia Opus 32 kbps |
 
 ---
