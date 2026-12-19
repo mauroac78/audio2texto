@@ -2,6 +2,7 @@
  * What «Acerca de» says about the latest versions, in the words of whoever uses the app. The full
  * history is in CHANGELOG.md. A test checks that the first one is the version being built, so a
  * release cannot go out without telling what changed.
+ * Small fixes in a row go together in the newest one, so they do not hide what matters.
  */
 export interface ReleaseNote {
   version: string;
@@ -12,14 +13,9 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
-    version: "0.10.2",
+    version: "0.10.3",
     date: "2026-12-19",
-    changes: ["El pie de la pantalla de ingreso queda centrado."],
-  },
-  {
-    version: "0.10.1",
-    date: "2026-12-19",
-    changes: ["Pantalla de ingreso más simple, sin comandos: las claves se crean en «Usuarios»."],
+    changes: ["Pantalla de ingreso más simple: sin comandos (las claves se crean en «Usuarios») y con el logo centrado."],
   },
   {
     version: "0.10.0",
