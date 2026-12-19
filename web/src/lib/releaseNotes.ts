@@ -12,6 +12,11 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "0.9.1",
+    date: "2026-12-19",
+    changes: ["«Acerca de» cuenta todo lo que hace la app y las novedades de cada versión."],
+  },
+  {
     version: "0.9.0",
     date: "2026-12-19",
     changes: [

@@ -140,7 +140,7 @@ export function AboutDialog({ open, systemStatus, deployment = "local", onClose 
                 </ul>
               </Section>
               <Section title="Novedades">
-                {RELEASE_NOTES.slice(0, 2).map((r) => (
+                {RELEASE_NOTES.slice(0, 3).map((r) => (
                   <div key={r.version}>
                     <p className="font-medium text-ink-900 dark:text-white">
                       Versión {r.version}{" "}
