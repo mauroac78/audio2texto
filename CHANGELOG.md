@@ -3,6 +3,25 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
+## [0.7.1] - 2026-12-19
+
+Arreglo del actualizador de Windows.
+
+### Arreglos
+
+- «Actualizar Audio2text» fallaba al abrirlo desde el menú Inicio: «No se puede mover el elemento porque está en uso». El actualizador bloqueaba la misma carpeta que tenía que reemplazar. La app no se veía afectada: volvía sola a la versión anterior.
+- Si otro programa tiene abierta la carpeta de la app, el actualizador dice qué cerrar.
+
+### Para quien actualiza
+
+- **Desde la 0.7.0 o una anterior, no uses el acceso del menú Inicio:** todavía tiene la falla. Corré este comando en PowerShell (si instalaste en otra carpeta, cambiá la ruta). Desde la 0.7.1, el menú Inicio vuelve a servir.
+
+  ```powershell
+  Set-Location C:\; & "C:\Audio2text\app\install\Actualizar-Audio2text.bat" -Update
+  ```
+
+- No hay migraciones de base de datos ni modelos nuevos para bajar. En Docker se vuelven a instalar las librerías, como en la 0.7.0.
+
 ## [0.7.0] - 2026-12-18
 
 Publicación en Modal, subidas más resistentes y transcripciones que siguen donde quedaron.
@@ -193,6 +212,7 @@ Pulido del editor: más espacio para el texto, más fácil de corregir y de usar
 
 Primera versión: transcripción local con Whisper, separación de voces con pyannote, traducción, editor con línea de tiempo, exportaciones e instalador para Windows con GPU.
 
+[0.7.1]: https://github.com/mauroac78/audio2texto/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/mauroac78/audio2texto/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/mauroac78/audio2texto/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/mauroac78/audio2texto/compare/v0.5.0...v0.5.1

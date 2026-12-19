@@ -160,3 +160,44 @@ Describe "Update stages and going back" {
     $r.Edited | Should Be 1
   }
 }
+
+Describe "Actualizar-Audio2text.bat" {
+  # El .bat real con un install.ps1 de prueba, que mueve app\ como la actualización de verdad.
+  function Invoke-Updater($Name, $StartIn, $NextBat = '') {
+    $root = Join-Path $TestDrive $Name
+    $install = Join-Path $root 'app\install'
+    foreach ($d in $install, "$install\lib", "$install\assets", "$root\local") { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+    Copy-Item -LiteralPath "$PSScriptRoot\..\Actualizar-Audio2text.bat" -Destination $install
+    $next = Join-Path $root 'nuevo.bat'
+    if ($NextBat) { [IO.File]::WriteAllText($next, $NextBat) } else { Copy-Item -LiteralPath "$PSScriptRoot\..\Actualizar-Audio2text.bat" -Destination $next }
+    Set-Content -LiteralPath "$install\install.ps1" -Encoding UTF8 -Value @"
+param([switch]`$Update)
+try { Move-Item -LiteralPath '$root\app' -Destination '$root\app-anterior' -ErrorAction Stop } catch { Write-Output 'EN USO'; exit 1 }
+New-Item -ItemType Directory -Path '$install' | Out-Null
+Copy-Item -LiteralPath '$next' -Destination '$install\Actualizar-Audio2text.bat'
+Write-Output 'MOVIDA'
+exit 7
+"@
+    $psi = New-Object Diagnostics.ProcessStartInfo 'cmd.exe', "/c `"`"$install\Actualizar-Audio2text.bat`" -Update`""
+    $psi.WorkingDirectory = Join-Path $root $StartIn
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.EnvironmentVariables['LOCALAPPDATA'] = "$root\local"
+    $p = [Diagnostics.Process]::Start($psi)
+    $out = $p.StandardOutput.ReadToEnd()
+    $p.WaitForExit()
+    return [pscustomobject]@{ Out = $out.Trim(); Code = $p.ExitCode }
+  }
+  It "can replace app\ when opened from inside it, as the Start menu does" {
+    $r = Invoke-Updater 'menu' 'app\install'
+    $r.Out | Should Be 'MOVIDA'
+    $r.Code | Should Be 7
+  }
+  It "does not go on reading the .bat of the new version" {
+    $new = "echo OTRO`r`n" * 600
+    $r = Invoke-Updater 'nueva' 'app\install' $new
+    $r.Out | Should Be 'MOVIDA'
+    $r.Code | Should Be 7
+  }
+}
