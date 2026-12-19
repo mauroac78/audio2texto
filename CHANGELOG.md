@@ -3,14 +3,32 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
-## Sin publicar
+## [0.7.0] - 2026-12-18
 
+Publicación en Modal, subidas más resistentes y transcripciones que siguen donde quedaron.
+
+### Nuevo
+
+- **Publicar en Modal.** Para compartir la app por internet sin dejar una PC prendida: la web y la GPU se prenden con el uso y se apagan solas, con la base de datos en Neon. En ese caso la app avisa, al entrar y al subir, que las grabaciones se procesan en servidores de Modal. Es opcional: la instalación local sigue sin nube. Guía en [docs/modal.md](docs/modal.md).
 - **Reanudar conserva lo hecho.** Una transcripción pausada (o cortada por una falla o un reinicio) sigue desde la última etapa terminada: si se estaba traduciendo, no vuelve a transcribir ni a identificar hablantes. Antes empezaba de cero.
-- **Termina antes.** El audio para escuchar se prepara mientras se transcribe y no al final. Además, una grabación muy larga ya no puede fallar por la demora de ese paso: si no se puede preparar, el texto se conserva.
-- El porcentaje avanza también mientras se identifican los hablantes y se traduce. Antes quedaba quieto y parecía trabado.
+- **El porcentaje avanza siempre.** También mientras se identifican los hablantes y se traduce. Antes quedaba quieto y parecía trabado.
+
+### Cambios
+
+- **Termina antes.** El audio para escuchar se prepara mientras se transcribe y no al final. Además, una grabación muy larga ya no puede fallar por la demora de ese paso: si no se puede preparar, el texto se conserva y se avisa.
+- Si se corta la conexión en una subida, cada trozo se reintenta solo y se sigue desde lo que de verdad llegó al servidor.
+- En Modal, los archivos suben por varias conexiones a la vez: 43 MB en 20 segundos, contra unos 0,3 MB por segundo de antes.
+
+### Arreglos
+
 - La espera en la cola ya no se cuenta a sí misma: con la cola vacía decía «Hay 1 antes».
 - La lista deja de consultar al servidor cuando se cierra.
-- Si se corta la conexión en una subida, cada trozo se reintenta solo.
+- Guardar una subida ya no frena los demás pedidos.
+
+### Para quien actualiza
+
+- No hay migraciones de base de datos ni modelos nuevos para bajar.
+- Como en la 0.6.0, en Docker se vuelven a instalar las librerías del procesamiento: la actualización tarda unos 10 minutos más en GPU.
 
 ## [0.6.0] - 2026-12-18
 
@@ -175,6 +193,7 @@ Pulido del editor: más espacio para el texto, más fácil de corregir y de usar
 
 Primera versión: transcripción local con Whisper, separación de voces con pyannote, traducción, editor con línea de tiempo, exportaciones e instalador para Windows con GPU.
 
+[0.7.0]: https://github.com/mauroac78/audio2texto/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/mauroac78/audio2texto/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/mauroac78/audio2texto/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/mauroac78/audio2texto/compare/v0.4.0...v0.5.0

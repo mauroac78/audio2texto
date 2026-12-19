@@ -1,4 +1,4 @@
-"""Audio2text en Modal (parte 2). Plan: docs/superpowers/plans/2026-12-18-modal.md.
+"""Audio2text en Modal (parte 2). Guía: docs/modal.md. Plan: docs/superpowers/plans/2026-12-18-modal.md.
 
 Partes:
 - ``web``: la API y la interfaz en CPU. Un solo contenedor (el límite de pedidos se lleva en

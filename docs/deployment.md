@@ -1,6 +1,6 @@
 # Audio2text — Guía de Despliegue con Docker y PostgreSQL (Etapa 2)
 
-Esta guía describe cómo desplegar **Audio2text** en contenedores Docker con **PostgreSQL 16** (cola `FOR UPDATE SKIP LOCKED`), caché de modelos montada en solo lectura (`HF_HUB_OFFLINE=1`), *rate limiting* activo y acceso remoto seguro.
+Esta guía describe cómo desplegar **Audio2text** en contenedores Docker con **PostgreSQL 16** (cola `FOR UPDATE SKIP LOCKED`), caché de modelos montada en solo lectura (`HF_HUB_OFFLINE=1`), *rate limiting* activo y acceso remoto seguro. Para publicarla en internet sin una PC prendida, ver la [guía de Modal](modal.md).
 
 ---
 
@@ -194,4 +194,5 @@ No actualiza si hay una transcripción procesándose: avisa y termina sin tocar 
 
 1. Subir el número en `backend/pyproject.toml` y `web/package.json` (la API y la web lo leen de ahí) y agregar la entrada en `CHANGELOG.md`.
 2. Unir a `master`, crear la etiqueta `vX.Y.Z` sobre el commit unido y publicar el release en GitHub con las notas del `CHANGELOG`. Los borradores y las versiones preliminares no se ofrecen.
+3. Si la app está publicada en Modal, publicarla también ahí: [docs/modal.md](modal.md#5-actualizar).
 

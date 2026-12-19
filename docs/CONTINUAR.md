@@ -7,7 +7,9 @@ Este archivo está en un repositorio público: acá no van claves, contraseñas 
 
 - **Parte 1, administrador: publicada como 0.6.0** (unida a `master`). Rol de administrador, pantalla **Usuarios**, trabajos privados con `SCOPE_JOBS_BY_KEY=true` y pausar o reanudar trabajos y el procesamiento. Detalle en [CHANGELOG.md](../CHANGELOG.md).
 - Probada en una instalación real con Docker, GPU y PostgreSQL: la migración `0004_admin_and_pause` se aplicó y siguieron todas las transcripciones.
-- Quedó sin probar a mano: pausar un trabajo *mientras se procesa* y los trabajos privados con dos claves. Los cubren tests de integración.
+- **Parte 2, publicar en Modal: lista como 0.7.0** en la rama `feat/modal` ([PR 11](https://github.com/mauroac78/audio2texto/pull/11)). Falta unirla a `master`, crear la etiqueta `v0.7.0`, publicar el release y volver a publicar en Modal. Cómo se publica: [modal.md](modal.md). Mediciones y decisiones: [plan](superpowers/plans/2026-12-18-modal.md).
+- De la 0.7.0 quedó sin probar: el porcentaje con los traductores que no son Hy-MT3 (modelos reales) y la actualización de una instalación con Docker.
+- Quedó sin probar a mano: los trabajos privados con dos claves. Los cubren tests de integración.
 - Diseño: [spec](superpowers/specs/2026-12-17-administrador-y-modal-design.md) y [plan](superpowers/plans/2026-12-17-administrador.md).
 
 ## Para retomar en otra PC
@@ -25,7 +27,6 @@ docker compose -f docker/docker-compose.yml exec api python -m app.cli keys set-
 
 ## Después
 
-- **Parte 2, publicar en Modal** (para compartir la app sin depender de una PC prendida): en la rama `feat/modal`, pasos 1 a 6 hechos (falta publicar y probar con GPU). Plan, resultados de la prueba inicial y avance en [plan](superpowers/plans/2026-12-18-modal.md). Base de datos en Neon (plan gratis); cuenta de Modal creada, todavía sin tarjeta, así que no se puede usar GPU.
 - **Parte 3, Prometheus y Grafana:** sección 6b del spec. Conviene después de Modal.
 
 ## Cuidados
