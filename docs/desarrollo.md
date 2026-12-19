@@ -239,7 +239,8 @@ Audio2text/
 - Cola persistida en SQLite (modo `WAL`) y supervisor de worker con `worker.lock`, *claim* atómico, *leases*, *heartbeat*, *reaper* automático de trabajos huérfanos y **un proceso hijo `spawn` por job** (el proceso de la API **nunca** importa librerías ML como `torch`, `ctranslate2`, `faster_whisper` o `pyannote.audio`).
 - Extracción segura con `ffprobe` + `ffmpeg` (whitelist de protocolos y demuxers, detección de pistas múltiples, WAV PCM 16 kHz mono, respaldo de duración desde el tamaño del WAV) y verificación previa de espacio en disco (`libre >= tamaño × 1,2 + MIN_FREE_DISK_BYTES`).
 - Transcripción ASR con `faster-whisper` + Silero VAD + timestamps por palabra + votación de idioma + detección de posibles alucinaciones (`flags: ["possible_hallucination"]`) + persistencia atómica inmediata de `result.json` (incluye `options`, `engine`, `metrics`).
-- Exportadores determinísticos sin reprocesar audio: `.txt`, `.srt`, `.vtt` y `.json`.
+- Exportadores determinísticos sin reprocesar audio: `.txt`, `.docx` (`services/docx_export.py`, escrito a mano, sin dependencias), `.srt`, `.vtt` y `.json`.
+- Búsqueda en el texto de todas las transcripciones (`services/transcript_search.py`): una copia sin tildes ni mayúsculas en la tabla `job_texts`, que se escribe al terminar, reutilizar o corregir un trabajo; el mantenimiento completa las que faltan.
 
 ### Subidas, reutilización e interfaz web
 - Subida directa en streaming (`<= 200 MB`) y **subida por bloques reanudable** (`> 200 MB` hasta `5 GB`: `POST / PATCH / GET / DELETE /api/v1/uploads` + `/complete` idempotente).

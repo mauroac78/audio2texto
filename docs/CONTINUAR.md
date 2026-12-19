@@ -16,6 +16,7 @@ Este archivo está en un repositorio público: acá no van claves, contraseñas 
 - **0.10.0:** cuadro para pedir lo que se quiera en el resumen (`request` y `answer` en `summary.json`). Sin migraciones.
 - **0.10.1 a 0.10.3:** pantalla de ingreso sin comandos para crear claves y con el logo y el pie centrados.
 - **0.11.0:** guía de la API ([api.md](api.md)) y página `/docs` con Swagger UI servido desde la app (`web/api-docs.html`). Falta probar el atajo en un celular.
+- **Sin publicar (rama `feat/buscar-word-varios`):** búsqueda en los textos (migración `0006_job_texts`), Word, varios archivos, aviso del navegador y dos GPU en Modal (`MAX_GPUS`). Falta probar las dos GPU en Modal real.
 - De la 0.7.0 quedó sin probar: el porcentaje con los traductores que no son Hy-MT3 (modelos reales). La actualización de una instalación con Docker se probó el 2026-12-19, de la 0.6.0 a la 0.7.1.
 - Quedó sin probar a mano: los trabajos privados con dos claves. Los cubren tests de integración.
 - Diseño: [spec](superpowers/specs/2026-12-17-administrador-y-modal-design.md) y [plan](superpowers/plans/2026-12-17-administrador.md).

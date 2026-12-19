@@ -3,6 +3,25 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
+## Sin publicar
+
+Encontrar, compartir y subir más rápido.
+
+### Novedades
+
+- **Buscar en lo que se dijo.** El buscador de la lista mira también el texto de todas las transcripciones, sin importar tildes ni mayúsculas. Muestra en qué minuto se dice y, al tocarlo, abre la grabación ahí.
+- **Exportar a Word.** Un documento con el resumen primero (si hay uno), quién habla y el minuto de cada parte.
+- **Subir varios archivos juntos,** con las mismas opciones para todos. La subida sigue aunque pases a otra pantalla de la app. Si un archivo no sirve, los demás siguen.
+- **Aviso cuando termina.** Una notificación del navegador, si la activás en «Nueva transcripción» y la página sigue abierta. No está disponible en Android.
+- **En Modal, dos audios a la vez,** cada uno en su GPU. En una PC se sigue procesando de a uno.
+
+### Para quien actualiza
+
+- Trae la migración `0006_job_texts`, que se aplica sola en Docker. En Modal, corré `migrate` antes de publicar.
+- Las transcripciones que ya tenías se agregan solas a la búsqueda. En la PC tarda unos minutos; en Modal, hasta media hora cada 50.
+- **En Modal, el texto de las transcripciones ahora también se guarda en la base de datos de Neon,** porque la búsqueda lo necesita. Antes ahí iba solo la lista de trabajos.
+- En Modal, el gasto máximo por hora de GPU se duplica cuando hay dos audios a la vez; el costo de cada audio casi no cambia. Se puede volver a uno: [cómo](docs/modal.md).
+
 ## [0.11.0] - 2026-12-19
 
 Usar Audio2text desde otra aplicación.

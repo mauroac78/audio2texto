@@ -13,7 +13,7 @@ Para que varias personas usen Audio2text por internet sin dejar una PC prendida.
 | `check_queue` | Retoma lo que quedó cortado, aplica la retención y prende la GPU si hace falta | Un momento cada 30 minutos |
 | Volume `a2t-datos` | Los archivos de los trabajos | Siempre guardado |
 | Volume `a2t-modelos` | Los modelos descargados | Siempre guardado |
-| Neon | Usuarios, trabajos y cola | Se prende con cada consulta |
+| Neon | Usuarios, trabajos, cola y el texto de las transcripciones, para buscar en ellas | Se prende con cada consulta |
 
 Todo está definido en [docker/modal/modal_app.py](../docker/modal/modal_app.py).
 

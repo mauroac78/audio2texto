@@ -677,13 +677,32 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   );
 
   // Opened from a search: show that moment, and leave the player there, once each is ready
-  const shownOpenAtRef = useRef(false);
+  const openAtReady = openAt !== null && segments.length > 0;
   useEffect(() => {
-    if (!openAt || shownOpenAtRef.current || segments.length === 0) return;
-    shownOpenAtRef.current = true;
+    const container = docScrollRef.current;
+    if (!openAt || !openAtReady || !container) return;
     const byId = segments.findIndex((s) => s.id === openAt.segment_id);
-    revealSegment(byId >= 0 ? byId : segments.findIndex((s) => s.end >= openAt.start));
-  }, [openAt, segments, revealSegment]);
+    const segIdx = byId >= 0 ? byId : segments.findIndex((s) => s.end >= openAt.start);
+    const show = () => container.querySelector(`[data-seg="${segIdx}"]`)?.scrollIntoView({ block: "center" });
+    show();
+    // The side menu is still folding: the text gets wider and the moment moves with each step.
+    // Until the person does something, or for a few seconds: a long text takes its time to settle
+    const observer = new ResizeObserver(show);
+    observer.observe(container);
+    // ...and then it may go from one column to two, which only changes the height of what is inside
+    for (const child of container.children) observer.observe(child);
+    const inputs = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    const stop = () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+      inputs.forEach((type) => window.removeEventListener(type, stop));
+    };
+    const timer = window.setTimeout(stop, 5000);
+    inputs.forEach((type) => window.addEventListener(type, stop, { passive: true }));
+    return stop;
+    // Only when it opens; later the person decides
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openAt, openAtReady]);
   useEffect(() => {
     if (openAt && playbackUrl) seekTo(openAt.start, false);
   }, [openAt, playbackUrl, seekTo]);
