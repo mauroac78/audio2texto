@@ -1924,6 +1924,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                 defaultVariant={effLang === "translation" ? "translated" : "original"}
                 viewingBoth={effLang === "both"}
                 summary={exportSummary}
+                hasSummary={Boolean(summary.state.summary ?? detail.summary_brief)}
                 onReview={() => stepReview(1)}
               />
             )}

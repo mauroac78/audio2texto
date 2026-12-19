@@ -739,14 +739,17 @@ export class Audio2TextClient {
 
   async exportBlob(
     jobId: string,
-    format: "txt" | "srt" | "vtt" | "json",
+    format: "txt" | "docx" | "srt" | "vtt" | "json",
     variant: "original" | "translated" = "original",
-    includeSpeakers = false
+    includeSpeakers = false,
+    /** Only for Word: start with the summary, when there is one. */
+    includeSummary = true
   ): Promise<{ blob: Blob; filename: string }> {
     const qs = new URLSearchParams({
       format,
       variant,
       include_speakers: String(includeSpeakers),
+      include_summary: String(includeSummary),
     });
     const resp = await this.fetchImpl(`${this.baseUrl}/jobs/${jobId}/export?${qs.toString()}`, {
       headers: { "X-API-Key": this.apiKey },

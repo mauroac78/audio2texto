@@ -19,15 +19,13 @@ import {
   UploadStage,
 } from "../lib/uploader";
 
-export type ExportFormat = "txt" | "srt" | "vtt" | "json";
+const EXPORT_FORMATS = ["txt", "docx", "srt", "vtt", "json"] as const;
+export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 const EXPORT_PREF_KEY = "a2t_pref_export_format";
 
 export function getPreferredExportFormat(): ExportFormat {
   const val = localStorage.getItem(EXPORT_PREF_KEY);
-  if (val === "txt" || val === "srt" || val === "vtt" || val === "json") {
-    return val;
-  }
-  return "txt";
+  return EXPORT_FORMATS.find((f) => f === val) ?? "txt";
 }
 
 interface UploadPanelProps {

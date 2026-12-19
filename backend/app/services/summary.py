@@ -74,7 +74,7 @@ def _is_deepseek(host: str) -> bool:
     return host == "deepseek.com" or host.endswith(".deepseek.com")
 
 
-def _speaker_label(result: JobResultPayload, speaker_id: str) -> str:
+def speaker_label(result: JobResultPayload, speaker_id: str) -> str:
     """The name shown on screen: the one given by hand, or "Voz 3" for SPEAKER_02."""
     name = (result.speaker_names.get(speaker_id) or "").strip()
     if name:
@@ -99,13 +99,13 @@ def transcript_for_summary(result: JobResultPayload) -> str:
         if lines and key == last_key:
             lines[-1] += f" {text}"
             continue
-        prefix = f"{_speaker_label(result, seg.speaker)}: " if seg.speaker else ""
+        prefix = f"{speaker_label(result, seg.speaker)}: " if seg.speaker else ""
         lines.append(f"{prefix}{DOUBTFUL_MARK + ' ' if doubtful else ''}{text}")
         last_key = key
     return "\n".join(lines)
 
 
-def _clock(seconds: float) -> str:
+def clock(seconds: float) -> str:
     total = max(0, int(seconds))
     hours, minutes, secs = total // 3600, total // 60 % 60, total % 60
     return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
@@ -126,9 +126,9 @@ def timed_transcript(result: JobResultPayload) -> tuple[str, dict[str, float]]:
         if lines and key == last_key and seg.start - line_start < MARK_EVERY_SECONDS:
             lines[-1] += f" {text}"
             continue
-        mark = _clock(seg.start)
+        mark = clock(seg.start)
         marks.setdefault(mark, seg.start)
-        prefix = f"{_speaker_label(result, seg.speaker)}: " if seg.speaker else ""
+        prefix = f"{speaker_label(result, seg.speaker)}: " if seg.speaker else ""
         lines.append(f"[{mark}] {prefix}{DOUBTFUL_MARK + ' ' if doubtful else ''}{text}")
         last_key, line_start = key, seg.start
     return "\n".join(lines), marks
@@ -226,7 +226,7 @@ def _start(value: Any, marks: dict[str, float]) -> float | None:
     if match is None:
         return None
     hours, minutes, secs = (int(x or 0) for x in match.groups())
-    return marks.get(_clock(hours * 3600 + minutes * 60 + secs))
+    return marks.get(clock(hours * 3600 + minutes * 60 + secs))
 
 
 _LINE_MARK = re.compile(r"\[((?:\d{1,2}:)?\d{1,3}:\d{2})\] ?")
@@ -241,7 +241,7 @@ def _answer(value: Any, marks: dict[str, float]) -> str | None:
 
     def keep(match: re.Match[str]) -> str:
         start = _start(match.group(1), marks)
-        return "" if start is None else f"[{_clock(start)}]{' ' if match.group(0).endswith(' ') else ''}"
+        return "" if start is None else f"[{clock(start)}]{' ' if match.group(0).endswith(' ') else ''}"
 
     lines = []
     for line in value.replace("\r\n", "\n").split("\n"):

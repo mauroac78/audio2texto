@@ -99,4 +99,32 @@ describe("ExportMenu", () => {
     expect(host.textContent).not.toContain("Incluye");
     expect(host.textContent).not.toContain("para revisar");
   });
+
+  it("offers to start the Word document with the summary, and only there", async () => {
+    const exportBlob = vi.fn(async () => ({ blob: new Blob(), filename: "a.docx" }));
+    const render = (hasSummary: boolean) =>
+      act(() =>
+        root.render(
+          <ExportMenu
+            client={{ exportBlob } as unknown as Audio2TextClient}
+            jobId="j1"
+            result={makeResult([seg(0, "Hola", "SPEAKER_00")])}
+            hasSummary={hasSummary}
+          />
+        )
+      );
+    render(true);
+    act(() => [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Exportar"))!.click());
+    expect(host.textContent).not.toContain("Empezar con el resumen");
+    act(() => (host.querySelector('input[value="docx"]') as HTMLInputElement).click());
+    const box = [...host.querySelectorAll("label")].find((l) => l.textContent === "Empezar con el resumen")!;
+    act(() => box.querySelector("input")!.click());
+    URL.createObjectURL = vi.fn(() => "blob:x");
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    await act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent === "Descargar")!.click());
+    expect(exportBlob).toHaveBeenCalledWith("j1", "docx", "original", true, false);
+    render(false);
+    expect(host.textContent).not.toContain("Empezar con el resumen");
+  });
 });

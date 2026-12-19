@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import io
 import json
 import subprocess
 import threading
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -119,6 +121,16 @@ def test_summary_is_saved_goes_stale_and_is_written_again(tmp_path: Path, servic
         assert client.get(url, headers=headers).json() == first.json()
         assert client.post(url, headers=headers, json={}).json() == first.json()
         assert len(service.requests) == 1
+
+        # The Word document starts with it, unless it is left out
+        def word(**params: object) -> str:
+            doc = client.get(f"/api/v1/jobs/{job_id}/export", headers=headers, params={"format": "docx", **params})
+            assert doc.status_code == 200 and 'filename="secreto.docx"' in doc.headers["content-disposition"]
+            with zipfile.ZipFile(io.BytesIO(doc.content)) as zf:
+                return zf.read("word/document.xml").decode()
+
+        assert "Resumen 1" in word() and "se corrigió después" not in word()
+        assert "Resumen 1" not in word(include_summary=False)
 
         # A correction makes it stale, and asking again writes a new one
         seg = client.get(f"/api/v1/jobs/{job_id}/result", headers=headers).json()["segments"][0]

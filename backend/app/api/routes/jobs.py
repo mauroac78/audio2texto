@@ -49,6 +49,7 @@ from app.pipeline.result_store import read_result_json, write_result_json
 from app.pipeline.types import JobResultPayload
 from app.queue.base import JobQueue
 from app.services.app_settings import is_queue_paused
+from app.services.docx_export import DOCX_MEDIA_TYPE, document_title, export_docx
 from app.services.jobs import (
     cancel_job,
     create_direct_upload_job,
@@ -509,9 +510,10 @@ def split_job_segment(
 @router.get("/{job_id}/export", summary="Bajar el texto o los subtítulos")
 def export_job(
     job_id: str,
-    format: str = Query(default="txt"),
+    format: str = Query(default="txt", description="txt, docx, srt, vtt o json"),
     variant: str = Query(default="original"),
     include_speakers: bool = Query(default=False),
+    include_summary: bool = Query(default=True, description="Solo en docx: empezar con el resumen, si hay uno"),
     owner: ApiKey = Depends(require_api_key),
     session: Session = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
@@ -526,6 +528,20 @@ def export_job(
         )
     storage.ensure_job_local(job.id)
     result = read_result_json(storage.from_relpath(job.result_relpath))
+    filename = safe_export_filename(job.original_filename, format)
+    headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    if format.lower() == "docx":
+        summary = read_summary(storage.job_summary_path(job.id)) if include_summary else None
+        document = export_docx(
+            result,
+            title=document_title(job.original_filename),
+            variant=variant,
+            include_speakers=include_speakers,
+            summary=summary,
+            summary_stale=bool(summary)
+            and summary.get("source_hash") != source_hash(transcript_for_summary(result)),
+        )
+        return Response(content=document, media_type=DOCX_MEDIA_TYPE, headers=headers)
     content, media_type = export_result(
         result=result,
         fmt=format,
@@ -536,12 +552,7 @@ def export_job(
         min_duration=settings.sub_min_duration,
         max_duration=settings.sub_max_duration,
     )
-    filename = safe_export_filename(job.original_filename, format)
-    return Response(
-        content=content.encode("utf-8"),
-        media_type=media_type,
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
+    return Response(content=content.encode("utf-8"), media_type=media_type, headers=headers)
 
 
 @router.get("/{job_id}/playback", summary="Escuchar el audio")
