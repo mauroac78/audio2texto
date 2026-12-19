@@ -3,6 +3,27 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
+## [0.11.0] - 2026-12-19
+
+Usar Audio2text desde otra aplicación.
+
+### Novedades
+
+- [Guía de la API](docs/api.md): cómo mandar un audio y recibir el texto desde otra aplicación, con ejemplos para copiar.
+
+### Arreglos
+
+- La página `/docs`, con la lista de pedidos de la API y un formulario para probarlos, no cargaba. Ahora carga, describe cada pedido en español y sus archivos salen de la propia instalación.
+
+### Para quien actualiza
+
+- No hay migraciones de base de datos ni modelos nuevos para bajar.
+- **Desde la 0.7.0 o una anterior, no uses el acceso del menú Inicio:** falla. Corré este comando en PowerShell (si instalaste en otra carpeta, cambiá la ruta):
+
+  ```powershell
+  Set-Location C:\; & "C:\Audio2text\app\install\Actualizar-Audio2text.bat" -Update
+  ```
+
 ## [0.10.3] - 2026-12-19
 
 Detalle visual en la pantalla de ingreso.

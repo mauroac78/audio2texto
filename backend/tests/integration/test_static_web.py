@@ -50,6 +50,32 @@ def test_serves_spa_index_assets_and_strict_csp_without_breaking_api_404(tmp_pat
         assert r_api_404.json()["error"]["code"] == "NOT_FOUND"
 
 
+def test_docs_page_comes_from_the_web_build_and_asks_for_the_key(tmp_path):
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<div id='root'></div>", encoding="utf-8")
+    (dist / "api-docs.html").write_text("<div id='api-docs'></div>", encoding="utf-8")
+    app = create_app(Settings(data_dir=tmp_path / "data", web_dist_dir=dist, embedded_worker=False))
+
+    with TestClient(app) as client:
+        docs = client.get("/docs")
+        assert docs.status_code == 200 and "api-docs" in docs.text
+        # Its files are ours: the policy is the same strict one as for the app
+        assert "script-src 'self';" in docs.headers["content-security-policy"]
+
+        schema = client.get("/openapi.json").json()
+        assert [(s["type"], s["in"], s["name"]) for s in schema["components"]["securitySchemes"].values()] == [
+            ("apiKey", "header", "X-API-Key")
+        ]
+        without_key = {
+            path for path, ops in schema["paths"].items() for op in ops.values() if not op.get("security")
+        }
+        assert without_key <= {"/api/v1/health", "/api/v1/system/status"}
+        assert {tag["name"] for tag in schema["tags"]} == {
+            tag for ops in schema["paths"].values() for op in ops.values() for tag in op["tags"]
+        }
+
+
 def test_index_html_is_never_cached_and_hashed_assets_are_immutable(tmp_path):
     dist = tmp_path / "dist"
     assets = dist / "assets"

@@ -39,6 +39,7 @@ Licencias verificadas contra los paquetes instalados el 2026-12-10. La lista que
 | FastAPI, Pydantic, SQLAlchemy, Alembic | Servidor y base de datos | MIT |
 | Uvicorn, HTTPX | Servidor web y cliente HTTP | BSD-3-Clause |
 | React, TanStack Virtual, Tailwind CSS | Interfaz web | MIT |
+| [Swagger UI](https://github.com/swagger-api/swagger-ui) | Página `/docs` de la API | Apache-2.0 |
 
 ## FFmpeg y la GPL
 

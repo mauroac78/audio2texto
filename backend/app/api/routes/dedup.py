@@ -30,7 +30,7 @@ from app.services.storage import StorageService
 router = APIRouter(tags=["dedup"])
 
 
-@router.post("/dedup/lookup", response_model=DedupLookupResponse)
+@router.post("/dedup/lookup", summary="Ver si un archivo ya se transcribió", response_model=DedupLookupResponse)
 def dedup_lookup_endpoint(
     body: DedupLookupRequest,
     owner: ApiKey = Depends(require_api_key),
@@ -51,7 +51,7 @@ def dedup_lookup_endpoint(
     return DedupLookupResponse.model_validate(res)
 
 
-@router.post("/jobs/from-existing", response_model=JobSummary)
+@router.post("/jobs/from-existing", summary="Crear un trabajo con un archivo ya subido", response_model=JobSummary)
 def create_from_existing_endpoint(
     body: CreateFromExistingRequest,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),

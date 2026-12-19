@@ -44,6 +44,7 @@ Abrí **Actualizar Audio2text** desde el menú Inicio. Respalda la base de datos
 
 - **Dar acceso a otras personas.** Un administrador crea una clave para cada una en **Usuarios**. Para que cada persona vea solo sus transcripciones, poné `SCOPE_JOBS_BY_KEY=true` en `docker/.env` y volvé a levantar la app. [Más detalles](docs/deployment.md#9-usuarios-administrador-y-trabajos-privados).
 - **Activar los resúmenes.** Agregá tu clave de DeepSeek: [en la PC](docs/deployment.md#7-resúmenes-con-deepseek-opcional) o [en Modal](docs/modal.md#6-resúmenes-con-deepseek-opcional).
+- **Usarla desde otra aplicación.** Un script o un celular pueden mandar un audio y recibir el texto: [guía de la API](docs/api.md).
 - **Entrar desde otro lugar.** Con una red privada o un dominio propio: [acceso remoto](docs/deployment.md#4-acceso-remoto-seguro).
 
 ## Privacidad
@@ -56,6 +57,7 @@ Abrí **Actualizar Audio2text** desde el menú Inicio. Respalda la base de datos
 
 - [Instalación con Docker, instalador, actualizador y acceso remoto](docs/deployment.md)
 - [Publicar en Modal](docs/modal.md)
+- [Usar Audio2text desde otra aplicación (API)](docs/api.md)
 - [Guía de desarrollo](docs/desarrollo.md): instalar desde el código, estructura, pruebas y mediciones
 - [Registro de cambios](CHANGELOG.md)
 - [Licencias de terceros](THIRD_PARTY_NOTICES.md)

@@ -13,6 +13,14 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "0.11.0",
+    date: "2026-12-19",
+    changes: [
+      "Guía para mandar audios y recibir el texto desde otra aplicación, por ejemplo un celular.",
+      "La página /docs muestra todos los pedidos que acepta la app y permite probarlos.",
+    ],
+  },
+  {
     version: "0.10.3",
     date: "2026-12-19",
     changes: ["Pantalla de ingreso más simple: sin comandos (las claves se crean en «Usuarios») y con el logo centrado."],

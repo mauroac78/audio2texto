@@ -28,6 +28,22 @@ from app.worker.supervisor import WorkerSupervisor
 
 logger = get_logger("app.main")
 
+API_DESCRIPTION = """La misma API que usa la página de Audio2text, para usarla desde otra aplicación.
+
+Tocá **Authorize** y pegá tu clave para probar los pedidos desde acá. Son pedidos de verdad: lo que
+mandes, cambies o borres queda hecho.
+
+[Guía con ejemplos](https://github.com/mauroac78/audio2texto/blob/master/docs/api.md)"""
+
+API_TAGS = [
+    {"name": "jobs", "description": "Mandar un audio, ver cómo va y bajar el texto"},
+    {"name": "uploads", "description": "Subir archivos grandes por partes"},
+    {"name": "dedup", "description": "Reutilizar un archivo que ya se transcribió"},
+    {"name": "auth", "description": "Comprobar una clave"},
+    {"name": "system", "description": "Estado del servidor, modelos e idiomas"},
+    {"name": "admin", "description": "Claves y cola de procesamiento (solo administradores)"},
+]
+
 
 class _ImmutableStaticFiles(StaticFiles):
     """Vite build assets carry a content hash in their filename, so they can be cached forever."""
@@ -91,7 +107,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 supervisor.stop()
             engine.dispose()
 
-    app = FastAPI(title="Audio2text API", version=app_version(), lifespan=lifespan)
+    # FastAPI's own /docs loads its files from another site, which the CSP below blocks
+    app = FastAPI(
+        title="API de Audio2text",
+        description=API_DESCRIPTION,
+        version=app_version(),
+        openapi_tags=API_TAGS,
+        docs_url=None,
+        redoc_url=None,
+        lifespan=lifespan,
+    )
     register_error_handlers(app)
 
     if cfg.cors_origins_list:
@@ -174,6 +199,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         # index.html must always be revalidated so a rebuilt UI shows up on the next load
         no_cache = {"Cache-Control": "no-cache"}
+
+        api_docs_html = web_dist / "api-docs.html"
+        if api_docs_html.is_file():
+
+            @app.get("/docs", include_in_schema=False)
+            def serve_api_docs() -> FileResponse:
+                return FileResponse(api_docs_html, headers=no_cache)
 
         @app.get("/{full_path:path}", include_in_schema=False)
         def serve_spa(full_path: str) -> FileResponse:

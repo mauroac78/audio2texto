@@ -269,6 +269,8 @@ Audio2text/
 
 ### API de edición
 
+Para mandar audios y bajar el texto desde otra aplicación, mirá la [guía de la API](api.md). La lista completa está en `/docs`, que se compila con la web (`web/api-docs.html`).
+
 Cada cambio lleva `base_revision`; una revisión vieja responde `409 RESULT_CONFLICT`.
 
 - `PATCH /api/v1/jobs/{id}/segments/{segment_id}`, `POST .../segments/{segment_id}/revert` y `POST .../segments/{segment_id}/split`. Con `reviewed: false` y `restore_flags` se devuelven solo las marcas de revisión.
