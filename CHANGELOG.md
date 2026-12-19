@@ -3,6 +3,12 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
+## Sin publicar
+
+### Cambios
+
+- El pie de la pantalla de ingreso (servidor y «Acerca de») queda centrado.
+
 ## [0.10.1] - 2026-12-19
 
 Pantalla de ingreso más simple.
