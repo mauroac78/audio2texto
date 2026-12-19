@@ -3,7 +3,9 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
-## Sin publicar
+## [0.9.0] - 2026-12-19
+
+El resumen lleva al audio, y la lista dice de qué va cada grabación.
 
 ### Mejoras
 
@@ -15,6 +17,14 @@ Los números siguen [versionado semántico](https://semver.org/lang/es/): el del
 
 - Hay una migración de base de datos (`0005_job_summary_brief`). En Docker se aplica sola; en Modal, corré `migrate` antes de publicar.
 - Los resúmenes ya hechos siguen sirviendo. Aparecen en la lista después de abrirlos una vez, y no tienen minutos hasta que los rehagas, que se cobra de nuevo.
+- Los minutos se probaron con un servicio simulado, todavía no con el DeepSeek real.
+- **Desde la 0.7.0 o una anterior, no uses el acceso del menú Inicio:** falla. Corré este comando en PowerShell (si instalaste en otra carpeta, cambiá la ruta):
+
+  ```powershell
+  Set-Location C:\; & "C:\Audio2text\app\install\Actualizar-Audio2text.bat" -Update
+  ```
+
+- No hay modelos nuevos para bajar.
 
 ## [0.8.0] - 2026-12-19
 
