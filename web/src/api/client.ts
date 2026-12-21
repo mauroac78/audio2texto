@@ -74,6 +74,8 @@ export interface JobSummary {
   translate_to?: string | null;
   /** Translator that translated (or will translate) the job. */
   translator?: string | null;
+  /** A finished transcript being translated into this language (queued or running meanwhile). */
+  translating_to?: string | null;
   device?: string | null;
   compute_type?: string | null;
   created_at: string;
@@ -727,6 +729,15 @@ export class Audio2TextClient {
 
   revokeKey(keyId: string): Promise<ApiKeyInfo> {
     return this.request(`/admin/keys/${keyId}/revoke`, { method: "POST" });
+  }
+
+  /** Translate a finished transcript from its saved text; it replaces the translation it may have. */
+  translateJob(jobId: string, translateTo: string, translator?: string | null): Promise<JobSummary> {
+    return this.request(`/jobs/${jobId}/translate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ translate_to: translateTo, translator: translator || null }),
+    });
   }
 
   retryJob(jobId: string): Promise<JobSummary> {

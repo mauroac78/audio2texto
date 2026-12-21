@@ -11,16 +11,17 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import UploadFile
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from app.api.schemas import JobDetail, JobErrorInfo, JobOptions, JobSummary, SearchMatch
+from app.api.schemas import JobDetail, JobErrorInfo, JobOptions, JobSummary, SearchMatch, TranslateRequest
 from app.core.config import ALLOWED_EXTENSIONS, Settings
 from app.core.errors import AppError
-from app.db.models import ACTIVE_JOB_STATUSES, ApiKey, IdempotencyKey, Job, TERMINAL_JOB_STATUSES
+from app.db.models import ACTIVE_JOB_STATUSES, ApiKey, IdempotencyKey, Job, JobLayer, TERMINAL_JOB_STATUSES
 from app.models.manager import ModelManager
 from app.pipeline.result_store import read_result_json
 from app.queue.base import JobQueue
+from app.queue.sql_base import TRANSLATE_EXISTING
 from app.services.dedup import (
     build_job_reuse_info,
     copy_frames_if_available,
@@ -182,6 +183,7 @@ def _extract_summary_config(job: Job) -> dict[str, Any]:
         ),
         "translate_to": opts.get("translate_to"),
         "translator": eng.get("translation") or opts.get("translator"),
+        "translating_to": (opts.get(TRANSLATE_EXISTING) or {}).get("translate_to"),
         "device": eng.get("device") or eff.get("device"),
         "compute_type": eng.get("compute_type") or eff.get("compute_type"),
         "duration_seconds": job.duration_seconds,
@@ -803,6 +805,8 @@ def cancel_job(
     job: Job,
     storage: StorageService,
 ) -> Job:
+    if job.status in ACTIVE_JOB_STATUSES and (job.options or {}).get(TRANSLATE_EXISTING):
+        return _cancel_translation(session, job)
     if job.status in TERMINAL_JOB_STATUSES:
         raise AppError(
             code="JOB_NOT_CANCELLABLE",
@@ -833,6 +837,33 @@ def cancel_job(
     raise AppError("CONFLICT", f"Job '{job.id}' is changing; try again.", status_code=409)
 
 
+def _cancel_translation(session: Session, job: Job) -> Job:
+    """Waiting: completed again at once. Running: the worker stops it and puts it back."""
+    for _ in range(3):
+        now = datetime.now(timezone.utc)
+        if job.status == "queued":
+            options = {k: v for k, v in (job.options or {}).items() if k != TRANSLATE_EXISTING}
+            if _update_job_in_status(
+                session,
+                job,
+                ["queued"],
+                status="completed",
+                stage="finalizing",
+                progress_pct=100,
+                options=options,
+                is_paused=False,
+                cancel_requested=False,
+                updated_at=now,
+            ):
+                return job
+        elif job.status == "running":
+            if _update_job_in_status(session, job, ["running"], cancel_requested=True, status="cancelling", updated_at=now):
+                return job
+        else:
+            return job
+    raise AppError("CONFLICT", f"Job '{job.id}' is changing; try again.", status_code=409)
+
+
 def _update_job_in_status(session: Session, job: Job, statuses: list[str], **values: Any) -> bool:
     """Write only if the job is still in one of `statuses`; `job` is reloaded either way."""
     result = session.execute(
@@ -857,6 +888,85 @@ def set_job_paused(session: Session, job: Job, paused: bool) -> Job:
             message=f"Job '{job.id}' cannot be paused or resumed in status '{job.status}'.",
             status_code=409,
         )
+    return job
+
+
+def request_translation(
+    session: Session,
+    job: Job,
+    body: TranslateRequest,
+    model_manager: ModelManager,
+    storage: StorageService,
+) -> Job:
+    """Put a finished transcript in the queue to translate its saved text (no audio needed).
+
+    It replaces the translation it may have. Corrections and speaker names stay.
+    """
+    if job.status != "completed" or not job.result_relpath:
+        raise AppError(
+            code="JOB_NOT_TRANSLATABLE",
+            message="Solo se puede traducir una transcripción terminada.",
+            status_code=409,
+        )
+    source = (job.detected_language or "").strip().lower()
+    target = body.translate_to.strip().lower()
+    if source and source == target:
+        raise AppError(
+            code="TRANSLATION_SKIPPED_SAME_LANGUAGE",
+            message="La grabación ya está en ese idioma.",
+            status_code=400,
+            details={"source": source, "target": target},
+        )
+    capabilities = model_manager.get_capabilities()
+    translators = {str(t["id"]): t for t in capabilities.get("translators", [])}
+    requested = (body.translator or "").strip().lower() or None
+    if requested is not None and requested not in translators:
+        raise AppError(
+            code="TRANSLATOR_UNAVAILABLE",
+            message=f"El traductor '{requested}' no está instalado en este servidor.",
+            status_code=400,
+            details={"translator": requested, "available": sorted(translators)},
+        )
+    settings = model_manager.settings
+    chosen = requested or capabilities.get("default_translator") or settings.translator_backend.strip().lower()
+    entry = model_manager.get_translator_entry(chosen)
+    if entry is not None:
+        model_manager._assert_commercial_policy(entry)
+    pairs = translators[chosen]["pairs"] if chosen in translators else capabilities.get("translation_pairs", [])
+    if (source, target) not in {(str(p["source"]).lower(), str(p["target"]).lower()) for p in pairs}:
+        raise AppError(
+            code="TRANSLATION_PAIR_UNSUPPORTED",
+            message=f"Translation pair '{source} -> {target}' is not supported by backend '{chosen}'.",
+            status_code=400,
+            details={"source": source, "target": target, "backend": chosen},
+        )
+
+    now = datetime.now(timezone.utc)
+    options = {**(job.options or {}), TRANSLATE_EXISTING: {"translate_to": target, "translator": chosen}}
+    if not _update_job_in_status(
+        session,
+        job,
+        ["completed"],
+        status="queued",
+        stage=None,
+        progress_pct=0,
+        options=options,
+        attempts=0,
+        worker_id=None,
+        lease_expires_at=None,
+        started_at=None,
+        cancel_requested=False,
+        is_paused=False,
+        error_code=None,
+        error_message=None,
+        updated_at=now,
+    ):
+        raise AppError("CONFLICT", f"Job '{job.id}' is changing; try again.", status_code=409)
+    # Its old translation is no longer what this job holds: no other upload may reuse it
+    session.execute(delete(JobLayer).where(JobLayer.job_id == job.id, JobLayer.layer == "translation"))
+    session.commit()
+    # The worker writes a new result.json: this process must read that one, not its own copy
+    storage.forget_local_result(job.id)
     return job
 
 

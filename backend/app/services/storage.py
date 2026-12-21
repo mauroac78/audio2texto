@@ -133,6 +133,13 @@ class StorageService:
             self.sync.fetch(relpath, path)
         return path
 
+    def forget_local_result(self, job_id: str) -> None:
+        """The GPU is about to write this job's result.json again: read it anew once it is done."""
+        if not self.sync.remote:
+            return
+        self._complete_jobs.discard(job_id)
+        self.job_result_path(job_id).unlink(missing_ok=True)
+
     def ensure_job_local(self, job_id: str, include_frames: bool = False) -> None:
         """Copy the job's files (not its input) that are missing here; local copies win.
 

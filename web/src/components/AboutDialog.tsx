@@ -49,7 +49,7 @@ function features(summaryProvider: string | null | undefined): Array<[string, st
   return [
     ["Transcribe", "audio y video, desde notas cortas hasta grabaciones de varias horas, y detecta el idioma."],
     ["Distingue las voces", "y muestra quién habla en cada momento. Podés ponerles nombre, unirlas o separarlas."],
-    ["Traduce", "el texto y lo muestra junto al original."],
+    ["Traduce", "el texto y lo muestra junto al original, también después de transcribir y sin volver a subir el audio."],
     ...(summaryProvider
       ? ([["Resume", "cada grabación, con los puntos principales y el minuto para escucharlos, y te responde lo que le pidas sobre el texto."]] as Array<
           [string, string]

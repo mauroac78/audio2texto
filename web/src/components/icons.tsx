@@ -13,6 +13,13 @@ const base = (className?: string) => ({
   "aria-hidden": true,
 });
 
+export const IconLanguage: React.FC<IconProps> = ({ className }) => (
+  <svg {...base(className)}>
+    <path d="M4 5h9M8.5 3v2M11 5c-.7 4-3.2 7.2-7 9M6 9c1.2 2 2.9 3.6 5 4.6" />
+    <path d="M13 21l4-9 4 9M14.4 18h5.2" />
+  </svg>
+);
+
 export const IconPlus: React.FC<IconProps> = ({ className }) => (
   <svg {...base(className)}>
     <path d="M12 5v14M5 12h14" />

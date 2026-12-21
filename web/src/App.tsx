@@ -291,6 +291,7 @@ export function App() {
             refreshSignal={refreshSignal}
             isAdmin={isAdmin}
             onQueuePausedChange={setQueuePaused}
+            capabilities={systemStatus?.capabilities ?? null}
           />
         )}
 
@@ -345,6 +346,7 @@ export function App() {
             openAt={openAt}
             theme={theme}
             summaryProvider={systemStatus?.summary_provider ?? null}
+            capabilities={systemStatus?.capabilities ?? null}
             onBackToJobs={() => navigate("jobs")}
             onOpenMetrics={setMetricsJobId}
             onPlayingChange={setEditorPlaying}

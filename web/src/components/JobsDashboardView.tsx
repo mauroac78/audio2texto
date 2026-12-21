@@ -4,7 +4,8 @@ import { FavoriteButton } from "./FavoriteButton";
 import { JobBriefCard, useBriefPeek } from "./JobBrief";
 import { Menu } from "./Menu";
 import { SearchMatches } from "./SearchMatches";
-import { ApiKeyInfo, Audio2TextClient, JobSummary, SearchMatch } from "../api/client";
+import { TranslateDialog } from "./TranslateDialog";
+import { ApiKeyInfo, Audio2TextClient, JobSummary, SearchMatch, SystemStatus } from "../api/client";
 import { IconAlert, IconAudioFile, IconMore, IconPause, IconPencil, IconPlus, IconRefresh, IconSearch, IconSparkles, IconVideoFile } from "./icons";
 import { resolveMediaKind } from "../lib/mediaKind";
 import { PendingFavorites, settlePendingFavorite, withPendingFavorite } from "../lib/favorites";
@@ -37,6 +38,8 @@ interface JobsDashboardViewProps {
   /** Shows whose each job is, the filter by user and the pause of the whole queue */
   isAdmin?: boolean;
   onQueuePausedChange?: (paused: boolean) => void;
+  /** What the server can do; offers «Traducir» when it has a translator. */
+  capabilities?: SystemStatus["capabilities"] | null;
 }
 
 type StatusFilter = "all" | "favorites" | "active" | "completed" | "failed" | "cancelled";
@@ -124,6 +127,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
   refreshSignal,
   isAdmin = false,
   onQueuePausedChange,
+  capabilities = null,
 }) => {
   const [jobs, setJobs] = useState<JobSummary[]>([]);
   const [total, setTotal] = useState(0);
@@ -137,6 +141,7 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<{ message: string; detail: string | null } | null>(null);
   const [pendingDelete, setPendingDelete] = useState<JobSummary[] | null>(null);
+  const [toTranslate, setToTranslate] = useState<JobSummary | null>(null);
   /** "all", "mine" or the id of somebody's key */
   const [ownerFilter, setOwnerFilter] = useState("all");
   const [owners, setOwners] = useState<ApiKeyInfo[]>([]);
@@ -416,6 +421,24 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
         onCancel={cancelDelete}
       />
 
+      <TranslateDialog
+        open={toTranslate !== null}
+        sourceLanguage={toTranslate?.detected_language}
+        currentTranslation={toTranslate?.translate_to}
+        capabilities={capabilities}
+        onClose={() => setToTranslate(null)}
+        onTranslate={async (target, translator) => {
+          if (!toTranslate) return;
+          try {
+            await client.translateJob(toTranslate.id, target, translator);
+          } catch (err) {
+            throw new Error(describeError(err, "No se pudo empezar a traducir. Probá de nuevo.").message);
+          }
+          setToTranslate(null);
+          await fetchJobs();
+        }}
+      />
+
       <ConfirmDialog
         open={pendingPause !== null}
         title="¿Pausar esta transcripción?"
@@ -673,6 +696,14 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
               ...(job.status === "completed"
                 ? [{ label: "Ver métricas", onSelect: () => onOpenMetrics(job.id) }]
                 : []),
+              ...(job.status === "completed" && (capabilities?.translation_pairs?.length ?? 0) > 0
+                ? [
+                    {
+                      label: job.translate_to ? "Traducir a otro idioma…" : "Traducir…",
+                      onSelect: () => setToTranslate(job),
+                    },
+                  ]
+                : []),
               ...(job.status === "failed" || job.status === "cancelled"
                 ? [
                     {
@@ -790,7 +821,11 @@ export const JobsDashboardView: React.FC<JobsDashboardViewProps> = ({
                             {held
                               ? "En pausa"
                               : job.status === "queued"
-                              ? "En cola, esperando turno"
+                              ? job.translating_to
+                                ? `En cola para traducir al ${languageName(job.translating_to).toLowerCase()}`
+                                : "En cola, esperando turno"
+                              : job.translating_to && job.status === "running" && !job.is_paused
+                              ? `Traduciendo al ${languageName(job.translating_to).toLowerCase()}`
                               : job.is_paused && job.status === "running"
                               ? "Pausando…"
                               : job.status === "cancelling"

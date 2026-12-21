@@ -37,6 +37,7 @@ from app.api.schemas import (
     SummaryRequest,
     SummaryResponse,
     TranscriptChangeResponse,
+    TranslateRequest,
 )
 from app.core.config import Settings
 from app.core.errors import AppError
@@ -59,6 +60,7 @@ from app.services.jobs import (
     job_to_summary,
     list_jobs,
     owner_labels,
+    request_translation,
     retry_job,
     safe_export_filename,
     set_job_paused,
@@ -764,6 +766,28 @@ def retry_job_endpoint(
     job = get_job_or_404(session, job_id, owner, settings)
     updated = retry_job(session, job, storage)
     return job_to_summary(updated)
+
+
+@router.post(
+    "/{job_id}/translate",
+    summary="Traducir una transcripción terminada",
+    response_model=JobSummary,
+    status_code=202,
+)
+def translate_job_endpoint(
+    job_id: str,
+    body: TranslateRequest,
+    owner: ApiKey = Depends(require_api_key),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    storage: StorageService = Depends(get_storage),
+    model_manager: ModelManager = Depends(get_model_manager),
+) -> JobSummary:
+    """Traduce el texto guardado, con las correcciones y los nombres de los hablantes. No hace falta
+    el audio. Si ya tenía una traducción, la reemplaza. Mientras traduce, el trabajo está en cola o
+    en curso; si se cancela o falla, vuelve a quedar como estaba."""
+    job = get_job_or_404(session, job_id, owner, settings)
+    return job_to_summary(request_translation(session, job, body, model_manager, storage))
 
 
 @router.delete("/{job_id}", summary="Borrar un trabajo", status_code=204)

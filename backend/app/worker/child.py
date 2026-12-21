@@ -688,3 +688,134 @@ def run_job_in_child(payload: dict[str, Any], event_queue: Any) -> None:
                     "warnings": warnings,
                 }
             )
+
+
+# Flags of split parts that describe the translation that existed before: a new one replaces them
+_OLD_TRANSLATION_FLAGS = ("translation_pending", "translation_check")
+
+
+def _new_translation_in_originals(segments: list[Segment]) -> None:
+    """Undoing a correction brings back the new translation, not the one replaced (or none).
+
+    The parts of a split fragment share the original of the whole fragment: it gets the new
+    translations of every part, in order.
+    """
+    groups: dict[int, list[Segment]] = {}
+    for seg in segments:
+        if seg.original is None:
+            continue
+        if seg.split_of is not None:
+            groups.setdefault(int(seg.split_of), []).append(seg)
+        else:
+            seg.original = {**seg.original, "translated_text": seg.translated_text}
+    for parts in groups.values():
+        joined = " ".join((p.translated_text or "").strip() for p in parts if (p.translated_text or "").strip())
+        for part in parts:
+            part.original = {**(part.original or {}), "translated_text": joined or None}
+
+
+def run_translation_in_child(payload: dict[str, Any], event_queue: Any) -> None:
+    """Translate a finished transcript as it is now (corrections and speaker names included).
+
+    Only the saved text is needed: neither the audio nor the original file. Every other part of
+    result.json stays as it was.
+    """
+    result_path = Path(payload["result_path"])
+    request: dict[str, Any] = payload["translate_existing"]
+    existing_warnings: list[dict[str, Any]] = list(payload.get("existing_warnings") or [])
+    try:
+        event_queue.put({"type": "progress", "stage": "translating", "progress_pct": 1})
+        saved = read_result_json(result_path)
+        src_lang = (saved.detected_language or "").strip().lower()
+        tgt_lang = str(request["translate_to"]).strip().lower()
+        if src_lang == tgt_lang:
+            raise AppError(
+                "TRANSLATION_SKIPPED_SAME_LANGUAGE",
+                f"The recording is already in '{tgt_lang}'.",
+                status_code=400,
+            )
+        backend = str(request.get("translator") or payload.get("translator_backend", "argos"))
+        engine = create_translation_engine(
+            backend,
+            models_dir=Path(payload["models_dir"]),
+            device=str(payload["device"]),
+            compute_type=str(payload["compute_type"]),
+            offline=bool(payload.get("hf_hub_offline", True)),
+            allow_noncommercial=bool(payload.get("allow_noncommercial_models", False)),
+            argos_packages_dir=(
+                Path(payload["argos_packages_dir"]) if payload.get("argos_packages_dir") else None
+            ),
+        )
+        if not engine.supports_pair(src_lang, tgt_lang):
+            raise AppError(
+                "TRANSLATION_PAIR_UNSUPPORTED",
+                f"Translation pair '{src_lang} -> {tgt_lang}' is not supported by backend '{engine.backend_name}'.",
+                status_code=400,
+            )
+        source_segments = [
+            replace(
+                s,
+                translated_text=None,
+                flags=[f for f in s.flags if f not in _OLD_TRANSLATION_FLAGS],
+            )
+            for s in saved.segments
+        ]
+        kept = [s for s in source_segments if not s.discarded]
+        t0 = time.perf_counter()
+        translated, _ = translate_segments(
+            engine=engine,
+            segments=kept,
+            source_lang=src_lang,
+            target_lang=tgt_lang,
+            max_tokens=int(payload.get("translation_max_tokens", 256)),
+            on_progress=_stage_progress(event_queue, "translating", 1, 95),
+        )
+        seconds = round(time.perf_counter() - t0, 3)
+        by_id = {s.id: s.translated_text for s in translated}
+        segments = [replace(s, translated_text=by_id.get(s.id)) if not s.discarded else s for s in source_segments]
+        _new_translation_in_originals(segments)
+
+        event_queue.put({"type": "progress", "stage": "finalizing", "progress_pct": 95})
+        metrics = dict(saved.metrics or {})
+        stage_seconds = dict(metrics.get("stage_seconds") or {})
+        stage_seconds["translating"] = seconds
+        metrics["stage_seconds"] = stage_seconds
+        if saved.duration_seconds:
+            metrics["rtf"] = round(sum(stage_seconds.values()) / max(0.001, saved.duration_seconds), 4)
+        engine_info = {**(saved.engine or {}), "translation": engine.backend_name}
+        options = {**(saved.options or {}), "translate_to": tgt_lang, "translator": backend}
+        result = replace(
+            saved,
+            segments=segments,
+            translated_to=tgt_lang,
+            translation_backend=engine.backend_name,
+            translated_full_text=" ".join(
+                (s.translated_text or "").strip() for s in segments if not s.discarded and (s.translated_text or "").strip()
+            ),
+            warnings=[w for w in saved.warnings if not str(w.get("code", "")).startswith("TRANSLATION_")],
+            options=options,
+            engine=engine_info,
+            metrics=metrics,
+            # Whoever has the transcript open must load it again before changing it
+            revision=saved.revision + 1,
+        )
+        write_result_json(result_path, result)
+        event_queue.put(
+            {
+                "type": "completed",
+                "detected_language": saved.detected_language,
+                "language_probability": saved.language_probability,
+                "duration_seconds": saved.duration_seconds,
+                "media_type": str(payload.get("known_media_type") or "audio"),
+                "engine": engine_info,
+                "metrics": metrics,
+                "warnings": [w for w in existing_warnings if not str(w.get("code", "")).startswith("TRANSLATION_")],
+                "playback_generated": False,
+            }
+        )
+    except AppError as exc:
+        event_queue.put({"type": "failed", "error_code": exc.code, "error_message": exc.message})
+    except Exception as exc:  # noqa: BLE001
+        kind = "oom" if _is_oom_error(exc) else "failed"
+        code = "OOM_ERROR" if kind == "oom" else "TRANSLATION_FAILED"
+        event_queue.put({"type": kind, "error_code": code, "error_message": f"{type(exc).__name__}: {exc}"[:500]})

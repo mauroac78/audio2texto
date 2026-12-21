@@ -84,6 +84,10 @@ El servidor **no avisa cuando termina**: hay que preguntar. Cada 10 o 15 segundo
 | `include_speakers` | `true` agrega quién habla |
 | `include_summary` | Solo en `docx`: empieza con el resumen, si hay uno. `false` lo deja afuera |
 
+### Traducir una transcripción ya hecha
+
+`POST /api/v1/jobs/{id}/translate` con `{"translate_to": "en"}` (y, si querés elegir, `"translator"`). Traduce el texto guardado, con las correcciones y los nombres de los hablantes; no hace falta el audio. Contesta `202` y el trabajo pasa a `queued` y `running` con `translating_to`. Al terminar vuelve a `completed` con la traducción nueva, que reemplaza a la anterior si había. Si se cancela o falla, vuelve a `completed` como estaba, y en el segundo caso con el aviso `TRANSLATION_FAILED` en `warnings`.
+
 ### Buscar en todas las transcripciones
 
 `GET /api/v1/jobs?q=presupuesto junio` devuelve las que tienen esas palabras en el nombre o en lo que se dijo. Cada una trae en `matches` hasta tres momentos (`start` en segundos y `text`) y en `match_count`, cuántos hay.

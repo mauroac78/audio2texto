@@ -22,6 +22,21 @@ describe("createFinishedTracker", () => {
   });
 });
 
+describe("createFinishedTracker: translating a finished transcript", () => {
+  it("remembers the language it was being translated into", () => {
+    const take = createFinishedTracker();
+    take([job("a", "running", { translating_to: "en" }), job("b", "queued", { translating_to: "fr" })]);
+    const ended = take([
+      job("a", "completed", { translate_to: "en", translating_to: null }),
+      job("b", "completed", { translate_to: null, translating_to: null }),
+    ]);
+    expect(ended.map((j) => [j.id, j.translating_to, j.translate_to])).toEqual([
+      ["a", "en", "en"],
+      ["b", "fr", null],
+    ]);
+  });
+});
+
 describe("notices", () => {
   const shown: Array<{ title: string; options: NotificationOptions; onclick?: () => void; close: () => void }> = [];
   let answer: NotificationPermission;
@@ -67,6 +82,18 @@ describe("notices", () => {
     expect(open).toHaveBeenCalledWith("a");
     await setNotifyEnabled(false);
     expect(notifyEnabled()).toBe(false);
+  });
+
+  it("says whether the translation is ready", async () => {
+    await setNotifyEnabled(true);
+    notifyFinished(
+      [
+        job("a", "completed", { translating_to: "en", translate_to: "en" }),
+        job("b", "completed", { translating_to: "fr", translate_to: null }),
+      ],
+      vi.fn()
+    );
+    expect(shown.map((n) => n.title)).toEqual(["Traducción lista", "La traducción no terminó"]);
   });
 
   it("stays quiet while the person is looking at the page, and off when the browser refuses", async () => {

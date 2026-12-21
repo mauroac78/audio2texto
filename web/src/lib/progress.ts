@@ -51,14 +51,18 @@ interface TimedJob {
   status: string;
   is_paused?: boolean;
   created_at: string;
+  updated_at?: string | null;
   started_at?: string | null;
+  translating_to?: string | null;
 }
 
 /** Elapsed processing time (running) or waiting time (queued); null once the job is finished. */
 export function elapsedInfo(job: TimedJob, nowMs: number): { label: string; seconds: number } | null {
   const running = job.status === "running" || job.status === "cancelling";
   if ((!running && job.status !== "queued") || isHeld(job)) return null;
-  const from = Date.parse((running && job.started_at) || job.created_at);
+  // A finished transcript waiting to be translated has been waiting since it was asked for, not uploaded
+  const queuedSince = job.translating_to ? job.updated_at ?? job.created_at : job.created_at;
+  const from = Date.parse((running && job.started_at) || queuedSince);
   if (!Number.isFinite(from)) return null;
   return {
     label: running ? "Procesando hace" : "En espera hace",

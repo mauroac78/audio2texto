@@ -41,6 +41,8 @@ class CountingDispatcher(JobDispatcher):
         ("POST", "/api/v1/jobs", 202, True),
         ("POST", "/api/v1/jobs/from-existing", 200, True),
         ("POST", "/api/v1/jobs/abc/retry", 202, True),
+        ("POST", "/api/v1/jobs/abc/translate", 202, True),
+        ("POST", "/api/v1/jobs/abc/translate", 409, False),
         ("POST", "/api/v1/jobs/abc/resume", 200, True),
         ("POST", "/api/v1/jobs/abc/cancel", 200, True),
         ("POST", "/api/v1/uploads/abc/complete", 202, True),
