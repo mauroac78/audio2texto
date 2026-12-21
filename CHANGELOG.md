@@ -3,7 +3,9 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
-## Sin publicar
+## [0.13.0] - 2026-12-21
+
+Traducir después.
 
 ### Novedades
 
