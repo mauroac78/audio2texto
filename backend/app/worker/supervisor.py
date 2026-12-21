@@ -24,7 +24,7 @@ from app.services.dedup import copy_frames_if_available, record_completed_job_la
 from app.services.retention import RetentionService
 from app.services.storage import StorageService
 from app.services.transcript_search import save_search_text
-from app.worker.child import run_job_in_child
+from app.worker.child import run_job_in_child, run_translation_in_child
 from app.worker.lock import WorkerLock
 
 logger = get_logger("app.worker.supervisor")
@@ -78,6 +78,9 @@ class WorkerSupervisor:
     def _execute_claimed_job(self, claimed: ClaimedJob) -> None:
         job_id = claimed.job_id
         opts = claimed.options or {}
+        if opts.get("_translate_existing"):
+            self._translate_finished_job(claimed)
+            return
         reused_asr_from = opts.get("_reused_asr_from")
         reused_diar_from = opts.get("_reused_diarization_from")
         base_result_job_id = reused_diar_from or reused_asr_from
@@ -329,6 +332,132 @@ class WorkerSupervisor:
                 error_code="INTERNAL_ERROR",
                 error_message="Worker child exited unexpectedly without reporting an outcome.",
             )
+
+    def _translate_finished_job(self, claimed: ClaimedJob) -> None:
+        """Translate a finished transcript from its saved text: no audio, no other stage.
+
+        However it ends, the transcript is completed again: with the translation, or as it was
+        and a warning that says why not.
+        """
+        job_id = claimed.job_id
+        request = dict(claimed.options["_translate_existing"])
+        result_path = self.storage.job_result_path(job_id)
+        with create_session_factory(self.engine)() as s:
+            job = s.get(Job, job_id)
+            media_type = job.media_type if job is not None else None
+        if not result_path.is_file():
+            self.queue.end_translation(job_id, {"code": "TRANSLATION_FAILED", "message": "The transcript is missing."})
+            return
+        ctx = multiprocessing.get_context("spawn")
+        outcome: dict[str, Any] | None = None
+        stopped_by: StopRequest | None = None
+        for attempt_idx, compute_type in enumerate(dict.fromkeys(c for _, c in self._build_oom_ladder())):
+            ipc_queue = ctx.Queue()
+            payload = {
+                "job_id": job_id,
+                "result_path": str(result_path),
+                "translate_existing": request,
+                "existing_warnings": claimed.existing_warnings,
+                "known_media_type": media_type,
+                "models_dir": str(self.settings.resolved_models_dir),
+                "device": self.settings.device,
+                "compute_type": compute_type,
+                "hf_hub_offline": self.settings.hf_hub_offline,
+                "translator_backend": self.settings.translator_backend,
+                "translation_max_tokens": self.settings.translation_max_tokens,
+                "allow_noncommercial_models": self.settings.allow_noncommercial_models,
+                "argos_packages_dir": (
+                    str(self.settings.argos_packages_dir) if self.settings.argos_packages_dir is not None else None
+                ),
+            }
+            proc = ctx.Process(target=run_translation_in_child, args=(payload, ipc_queue), daemon=False)
+            proc.start()
+            outcome, stopped_by = self._follow_child(job_id, proc, ipc_queue)
+            proc.join(timeout=5)
+            ipc_queue.close()
+            if stopped_by is not None or not (outcome and outcome.get("type") == "oom"):
+                break
+            if attempt_idx == 0:
+                logger.warning("CUDA OOM while translating; retrying with less memory", extra={"job_id": job_id})
+
+        if stopped_by == "pause":
+            self.queue.requeue_paused(job_id, self.worker_id)
+            return
+        if stopped_by == "cancel":
+            self.queue.end_translation(job_id, None)
+            return
+        if outcome and outcome.get("type") == "completed":
+            self.storage.sync.commit()
+            self.queue.complete_job(
+                job_id=job_id,
+                result_relpath=self.storage.to_relpath(result_path),
+                detected_language=str(outcome["detected_language"]),
+                language_probability=float(outcome["language_probability"]),
+                duration_seconds=float(outcome["duration_seconds"]),
+                media_type=str(outcome["media_type"]),
+                engine=dict(outcome["engine"]),
+                metrics=dict(outcome["metrics"]),
+                warnings=list(outcome["warnings"]),
+                options_update={"translate_to": request.get("translate_to"), "translator": request.get("translator")},
+            )
+            with create_session_factory(self.engine)() as session:
+                self._save_search_text(session, job_id, result_path)
+            return
+        reason = (
+            str(outcome.get("error_message") or "")
+            if outcome
+            else "The translation stopped without saying why."
+        )
+        code = str(outcome.get("error_code")) if outcome else "TRANSLATION_FAILED"
+        if not code.startswith("TRANSLATION_"):
+            code = "TRANSLATION_FAILED"
+        self.queue.end_translation(job_id, {"code": code, "message": reason[:500]})
+
+    def _follow_child(
+        self, job_id: str, proc: Any, ipc_queue: Any
+    ) -> tuple[dict[str, Any] | None, StopRequest | None]:
+        """Pass on the child's progress until it ends, is stopped, or takes too long."""
+        last_heartbeat = time.monotonic()
+        started = last_heartbeat
+        last_pct = -1
+        outcome: dict[str, Any] | None = None
+        # Only text: an hour of audio takes a few minutes; this is a limit, not an estimate
+        limit = self.settings.job_timeout_base_seconds + 600.0 * self.settings.job_timeout_factor
+        while True:
+            while True:
+                try:
+                    msg = ipc_queue.get_nowait()
+                except stdlib_queue.Empty:
+                    break
+                if msg.get("type") == "progress":
+                    pct = int(msg["progress_pct"])
+                    if pct != last_pct:
+                        self.queue.update_progress(job_id=job_id, stage=str(msg["stage"]), progress_pct=pct)
+                        last_pct = pct
+                elif msg.get("type") in {"completed", "failed", "oom"}:
+                    outcome = msg
+            now = time.monotonic()
+            if now - last_heartbeat >= self.settings.heartbeat_interval_seconds:
+                self.queue.renew_lease(job_id, self.worker_id)
+                last_heartbeat = now
+            stop = self.queue.stop_requested(job_id)
+            if stop == "pause":
+                outcome = _pending_outcome(ipc_queue) or outcome
+                if outcome and outcome.get("type") in {"completed", "failed"}:
+                    stop = None
+            timed_out = now - started > limit
+            if stop is not None or timed_out:
+                proc.terminate()
+                proc.join(timeout=10)
+                if proc.is_alive():
+                    proc.kill()
+                    proc.join(timeout=5)
+                if timed_out and stop is None:
+                    return {"type": "failed", "error_code": "TRANSLATION_FAILED", "error_message": "The translation took too long."}, None
+                return None, stop
+            if not proc.is_alive():
+                return _pending_outcome(ipc_queue) or outcome, None
+            time.sleep(0.1)
 
     def _save_search_text(self, session: Session, job_id: str, result_path: Path) -> None:
         try:

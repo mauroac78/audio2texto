@@ -16,6 +16,7 @@ const MESSAGES: Record<string, string> = {
   NOT_FOUND: "Esa transcripción ya no existe. Actualizá la lista.",
   JOB_ACTIVE: "La transcripción todavía se está procesando. Esperá a que termine o cancelala primero.",
   JOB_NOT_READY: "La transcripción todavía no terminó.",
+  JOB_NOT_TRANSLATABLE: "Solo se puede traducir una transcripción terminada. Si ya se está traduciendo, esperá a que termine.",
   RESULT_CONFLICT: "Esta transcripción cambió en otra ventana. Recargá la página para ver la versión actual.",
   JOB_NOT_RETRYABLE: "Esta transcripción no se puede reintentar.",
   JOB_NOT_CANCELLABLE: "Esta transcripción ya terminó; no hay nada que cancelar.",

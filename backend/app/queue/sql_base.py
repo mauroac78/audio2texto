@@ -33,6 +33,28 @@ NOT_WAITING_SQL = """NOT EXISTS (
 )"""
 
 
+# In a job's options: a finished transcript to be translated, {"translate_to", "translator"}
+TRANSLATE_EXISTING = "_translate_existing"
+
+
+def restore_after_translation(job: Job, warning: dict[str, Any] | None, now: datetime) -> None:
+    """Put a finished transcript back as completed after a translation that did not end."""
+    job.options = {k: v for k, v in (job.options or {}).items() if k != TRANSLATE_EXISTING}
+    job.status = "completed"
+    job.stage = "finalizing"
+    job.progress_pct = 100
+    job.is_paused = False
+    job.cancel_requested = False
+    job.worker_id = None
+    job.lease_expires_at = None
+    job.error_code = None
+    job.error_message = None
+    if warning is not None:
+        others = [w for w in (job.warnings or []) if not str(w.get("code", "")).startswith("TRANSLATION_")]
+        job.warnings = [*others, warning]
+    job.updated_at = now
+
+
 def build_claimed_job(row: Any) -> ClaimedJob:
     """Convert a RETURNING row from claim_next into a ClaimedJob instance."""
     raw_options = row[3]
@@ -106,12 +128,16 @@ class BaseSQLJobQueue:
         metrics: dict[str, Any],
         warnings: list[dict[str, Any]],
         playback_relpath: str | None = None,
+        options_update: dict[str, Any] | None = None,
     ) -> None:
         now = datetime.now(timezone.utc)
         with self.Session() as session:
             job = session.get(Job, job_id)
             if job is None:
                 return
+            if options_update is not None:
+                options = {k: v for k, v in (job.options or {}).items() if k != TRANSLATE_EXISTING}
+                job.options = {**options, **options_update}
             job.status = "completed"
             job.is_paused = False
             job.stage = "finalizing"
@@ -166,6 +192,19 @@ class BaseSQLJobQueue:
             job.lease_expires_at = None
             job.completed_at = now
             job.updated_at = now
+            session.commit()
+
+    def end_translation(self, job_id: str, warning: dict[str, Any] | None) -> None:
+        """A finished transcript whose translation did not end: completed again, as it was.
+
+        ``warning`` says why (none when it was cancelled).
+        """
+        now = datetime.now(timezone.utc)
+        with self.Session() as session:
+            job = session.get(Job, job_id)
+            if job is None:
+                return
+            restore_after_translation(job, warning, now)
             session.commit()
 
     def stop_requested(self, job_id: str) -> StopRequest | None:
@@ -235,7 +274,21 @@ class BaseSQLJobQueue:
                 storage.cleanup_work_dir(job.id)
                 input_exists = storage.relpath_exists(job.input_relpath)
 
-                if job.status == "cancelling":
+                if (job.options or {}).get(TRANSLATE_EXISTING) and (
+                    job.status == "cancelling" or job.attempts >= self.max_attempts
+                ):
+                    # Translating a finished transcript: it goes back to completed, as it was
+                    restore_after_translation(
+                        job,
+                        None
+                        if job.status == "cancelling"
+                        else {"code": "TRANSLATION_FAILED", "message": "The worker stopped while translating."},
+                        now,
+                    )
+                elif (job.options or {}).get(TRANSLATE_EXISTING):
+                    for field, value in _BACK_IN_QUEUE.items():
+                        setattr(job, field, value)
+                elif job.status == "cancelling":
                     job.status = "cancelled"
                     job.is_paused = False
                     job.lease_expires_at = None

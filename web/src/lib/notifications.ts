@@ -32,26 +32,40 @@ export async function setNotifyEnabled(on: boolean): Promise<boolean> {
   return allowed;
 }
 
-/** Remembers which jobs were being processed, and tells which ones have ended since the last look. */
+/**
+ * Remembers which jobs were being processed, and tells which ones have ended since the last look.
+ * A finished transcript that was being translated comes back with ``translating_to`` still set.
+ */
 export function createFinishedTracker(): (jobs: JobSummary[]) => JobSummary[] {
-  const active = new Set<string>();
+  const active = new Map<string, string | null>();
   return (jobs) => {
     const finished: JobSummary[] = [];
     for (const job of jobs) {
       // An administrator sees everybody's jobs: the notices are only for their own
       if (job.is_mine === false) continue;
-      if (ACTIVE.has(job.status)) active.add(job.id);
-      else if (active.delete(job.id) && job.status !== "cancelled") finished.push(job);
+      if (ACTIVE.has(job.status)) active.set(job.id, job.translating_to ?? null);
+      else if (active.has(job.id)) {
+        const translatingTo = active.get(job.id) ?? null;
+        active.delete(job.id);
+        if (job.status !== "cancelled") finished.push(translatingTo ? { ...job, translating_to: translatingTo } : job);
+      }
     }
     return finished;
   };
+}
+
+function noticeTitle(job: JobSummary): string {
+  if (job.translating_to) {
+    return job.translate_to === job.translating_to ? "Traducción lista" : "La traducción no terminó";
+  }
+  return job.status === "completed" ? "Transcripción lista" : "No se pudo transcribir";
 }
 
 /** One notice per job, only when the person is looking at something else. */
 export function notifyFinished(jobs: JobSummary[], onOpen: (jobId: string) => void): void {
   if (jobs.length === 0 || !notifyEnabled() || (!document.hidden && document.hasFocus())) return;
   for (const job of jobs) {
-    const title = job.status === "completed" ? "Transcripción lista" : "No se pudo transcribir";
+    const title = noticeTitle(job);
     try {
       const notice = new Notification(title, { body: job.original_filename, tag: job.id, icon: "/favicon.png" });
       notice.onclick = () => {

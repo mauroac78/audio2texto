@@ -3,6 +3,18 @@
 Los cambios de cada versión de Audio2text, de la más nueva a la más vieja.
 Los números siguen [versionado semántico](https://semver.org/lang/es/): el del medio sube con funciones nuevas y el último solo con arreglos.
 
+## [0.13.0] - 2026-12-21
+
+Traducir después.
+
+### Novedades
+
+- **Traducir una transcripción ya hecha,** sin volver a subir el audio. Está en el editor (botón «Traducir») y en el menú «⋯» de la lista. Usa el texto como está, con tus correcciones y los nombres de los hablantes. Si ya tenía una traducción, la reemplaza. Si la cancelás o falla, la transcripción queda como estaba.
+
+### Para quien actualiza
+
+- No hay migraciones de base de datos ni modelos nuevos para bajar.
+
 ## [0.12.0] - 2026-12-19
 
 Encontrar, compartir y subir más rápido.

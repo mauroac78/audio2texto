@@ -8,7 +8,7 @@ Convierte grabaciones de audio y video en texto que se puede leer, corregir, bus
 
 - **Transcribe** audio y video, desde notas cortas hasta grabaciones de varias horas (hasta 5 GB), y detecta el idioma.
 - **Distingue las voces:** muestra quién habla en cada momento. Podés ponerles nombre, unirlas o separarlas.
-- **Traduce** el texto y lo muestra junto al original.
+- **Traduce** el texto y lo muestra junto al original, también después de transcribir, sin volver a subir el audio.
 - **Ayuda a revisar:** el texto sigue al audio palabra por palabra, señala lo dudoso y guarda el original de todo lo que corregís.
 - **Resume** cada grabación, con el minuto de cada punto, y responde lo que le pidas sobre el texto. Es opcional y usa tu cuenta de DeepSeek.
 - **Busca** en lo que se dijo en todas las grabaciones y abre la que elijas en ese minuto.

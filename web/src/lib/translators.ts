@@ -46,6 +46,26 @@ export function translatorsFor(
   );
 }
 
+/**
+ * Languages a recording in `source` can be translated into, each with whether every way there goes
+ * through English. Without `source`, every target any pair offers.
+ */
+export function translationTargets(
+  pairs: Array<{ source: string; target: string; pivot?: boolean }>,
+  source: string
+): Array<[string, boolean]> {
+  const src = source.toLowerCase();
+  const targets = new Map<string, boolean>();
+  for (const p of pairs) {
+    const tgt = p.target.toLowerCase();
+    if (src && (p.source.toLowerCase() !== src || tgt === src)) continue;
+    const prev = targets.get(tgt);
+    const pivot = Boolean(p.pivot);
+    targets.set(tgt, prev === undefined ? pivot : prev && pivot);
+  }
+  return Array.from(targets.entries());
+}
+
 /** The one chosen if it can still be used, else the server default, else the first that can. */
 export function pickTranslator(
   options: TranslatorInfo[],

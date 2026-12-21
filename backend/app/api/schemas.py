@@ -77,6 +77,8 @@ class JobSummary(BaseModel):
     diarization_model: str | None = None
     translate_to: str | None = None
     translator: str | None = None
+    # A finished transcript being translated into this language (it is queued or running meanwhile)
+    translating_to: str | None = None
     device: str | None = None
     compute_type: str | None = None
     created_at: UtcDatetime
@@ -246,6 +248,12 @@ class CreateFromExistingRequest(BaseModel):
     sha256: str = Field(min_length=64, max_length=64)
     filename: str = Field(min_length=1, max_length=512)
     options: JobOptions = Field(default_factory=JobOptions)
+
+
+class TranslateRequest(BaseModel):
+    translate_to: str = Field(min_length=2, max_length=16, description="Idioma al que se traduce, por ejemplo «en»")
+    # An id from capabilities "translators"; None = the server default
+    translator: str | None = Field(default=None, max_length=32)
 
 
 class FavoriteUpdateRequest(BaseModel):

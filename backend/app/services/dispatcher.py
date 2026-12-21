@@ -20,7 +20,7 @@ logger = get_logger("app.services.dispatcher")
 # Successful POSTs after which a job may be ready to run: a new job, a retried or resumed one,
 # the queue resumed, or a cancelled job that another one was waiting for
 READY_ROUTES = re.compile(
-    r"^/api/v1/(?:jobs|jobs/from-existing|jobs/[^/]+/(?:cancel|resume|retry)"
+    r"^/api/v1/(?:jobs|jobs/from-existing|jobs/[^/]+/(?:cancel|resume|retry|translate)"
     r"|uploads/[^/]+/complete|admin/queue/resume)/?$"
 )
 

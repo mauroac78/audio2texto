@@ -13,6 +13,13 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "0.13.0",
+    date: "2026-12-21",
+    changes: [
+      "Una transcripción ya hecha se puede traducir sin volver a subir el audio: botón «Traducir» en el editor y en el menú de la lista.",
+    ],
+  },
+  {
     version: "0.12.0",
     date: "2026-12-19",
     changes: [

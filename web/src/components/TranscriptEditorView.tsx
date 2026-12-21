@@ -9,6 +9,7 @@ import {
   SegmentChanges,
   SegmentItem,
   SegmentUpdateResult,
+  SystemStatus,
   TranscriptChangeResult,
   VideoFrameEntry,
 } from "../api/client";
@@ -63,6 +64,7 @@ import {
   IconPencil,
   IconTrash,
   IconKeyboard,
+  IconLanguage,
   IconSearch,
   IconSparkles,
   IconUsers,
@@ -74,6 +76,7 @@ import { SegmentEditor, SpeakerChoice } from "./SegmentEditor";
 import { SelectionActions } from "./SelectionActions";
 import { SpeakerActions, SpeakerDrawer } from "./SpeakerDrawer";
 import { SummaryPanel } from "./SummaryPanel";
+import { TranslateDialog } from "./TranslateDialog";
 import { Wave } from "./Wave";
 import { useSummary } from "../lib/summary";
 import { diffWords, DiffToken } from "../lib/wordDiff";
@@ -86,6 +89,8 @@ interface TranscriptEditorViewProps {
   summaryProvider?: string | null;
   /** Open at this moment instead of the beginning (a result of the search). */
   openAt?: SearchMatch | null;
+  /** What the server can do; offers «Traducir» when it has a translator. */
+  capabilities?: SystemStatus["capabilities"] | null;
   onBackToJobs: () => void;
   onOpenMetrics: (jobId: string) => void;
   onPlayingChange?: (playing: boolean) => void;
@@ -217,6 +222,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
   theme,
   summaryProvider = null,
   openAt = null,
+  capabilities = null,
   onBackToJobs,
   onOpenMetrics,
   onPlayingChange,
@@ -297,6 +303,7 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
 
   // Load detail / result, polling while the job is active; "Reintentar" bumps the attempt
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const [translateOpen, setTranslateOpen] = useState(false);
   useEffect(() => {
     setDetail(null);
     setResult(null);
@@ -1884,6 +1891,23 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                 <span className="hidden xl:inline">Resumen</span>
               </button>
             )}
+            {result && detail.status === "completed" && (capabilities?.translation_pairs?.length ?? 0) > 0 && (
+              <button
+                type="button"
+                onClick={() => setTranslateOpen(true)}
+                aria-haspopup="dialog"
+                aria-label={hasTranslation ? "Traducir a otro idioma" : "Traducir"}
+                title={
+                  hasTranslation
+                    ? "Traducir a otro idioma; reemplaza la traducción actual"
+                    : "Traducir el texto, sin volver a subir el audio"
+                }
+                className={topBtn(false)}
+              >
+                <IconLanguage className="h-4 w-4" />
+                <span className="hidden xl:inline">Traducir</span>
+              </button>
+            )}
             {/* The free alternative, chosen by repeated words, for when nobody can write summaries */}
             {result && !summaryProvider && (
               <button
@@ -2165,7 +2189,11 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
               <div className="w-full max-w-md rounded-2xl border border-ink-200 bg-white p-6 shadow-sm dark:border-ink-800 dark:bg-ink-900">
                 <div className="flex items-start justify-between gap-4">
                   <h2 className="text-base font-semibold text-ink-900 dark:text-white">
-                    {detail.status === "running" && !detail.is_paused ? "Transcribiendo" : jobStatusLabel(detail)}
+                    {detail.translating_to && !detail.is_paused && detail.status !== "cancelling"
+                      ? `Traduciendo al ${languageName(detail.translating_to).toLowerCase()}`
+                      : detail.status === "running" && !detail.is_paused
+                      ? "Transcribiendo"
+                      : jobStatusLabel(detail)}
                   </h2>
                   {elapsed && (
                     <div className="text-right">
@@ -2205,7 +2233,9 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
                 </div>
                 <p className="mt-3 text-sm text-ink-600 dark:text-ink-400">
                   {remaining !== null ? `Quedan ${formatRemaining(remaining)} (estimado). ` : ""}
-                  Podés cerrar esta pantalla: el texto, el audio y la línea de tiempo aparecen solos al terminar.
+                  {detail.translating_to
+                    ? "Podés cerrar esta pantalla: la traducción aparece sola al terminar. Si la cancelás desde la lista, la transcripción queda como estaba."
+                    : "Podés cerrar esta pantalla: el texto, el audio y la línea de tiempo aparecen solos al terminar."}
                 </p>
               </div>
             </div>
@@ -2627,6 +2657,24 @@ export const TranscriptEditorView: React.FC<TranscriptEditorViewProps> = ({
           </button>
         </div>
       </Dialog>
+
+      <TranslateDialog
+        open={translateOpen}
+        sourceLanguage={result?.detected_language ?? detail.detected_language}
+        currentTranslation={result?.translated_to}
+        capabilities={capabilities}
+        onClose={() => setTranslateOpen(false)}
+        onTranslate={async (target, translator) => {
+          try {
+            await client.translateJob(detail.id, target, translator);
+          } catch (err) {
+            throw new Error(describeError(err, "No se pudo empezar a traducir. Probá de nuevo.").message);
+          }
+          setTranslateOpen(false);
+          // Back to following the job: the progress shows, and the new text arrives when it ends
+          setLoadAttempt((n) => n + 1);
+        }}
+      />
 
       <Dialog
         open={shortcutsOpen}

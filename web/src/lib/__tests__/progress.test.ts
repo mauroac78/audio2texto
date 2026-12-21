@@ -31,6 +31,15 @@ describe("elapsedInfo", () => {
     ).toEqual({ label: "Procesando hace", seconds: 210 });
   });
 
+  it("counts a translation's wait from when it was asked for, not from the upload", () => {
+    expect(
+      elapsedInfo(
+        { status: "queued", created_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-09T19:04:00Z", translating_to: "en" },
+        now
+      )
+    ).toEqual({ label: "En espera hace", seconds: 60 });
+  });
+
   it("counts waiting time from created_at while queued", () => {
     expect(
       elapsedInfo({ status: "queued", created_at: "2026-12-09T19:04:20Z", started_at: null }, now)

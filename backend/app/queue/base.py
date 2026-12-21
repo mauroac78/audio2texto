@@ -44,6 +44,7 @@ class JobQueue(Protocol):
         metrics: dict[str, Any],
         warnings: list[dict[str, Any]],
         playback_relpath: str | None = None,
+        options_update: dict[str, Any] | None = None,
     ) -> None: ...
 
     def fail_job(
@@ -55,6 +56,8 @@ class JobQueue(Protocol):
     ) -> None: ...
 
     def mark_cancelled(self, job_id: str) -> None: ...
+
+    def end_translation(self, job_id: str, warning: dict[str, Any] | None) -> None: ...
 
     def stop_requested(self, job_id: str) -> StopRequest | None: ...
 
